@@ -59,6 +59,23 @@ Protocol) stay as URLs; quote the passage in the note that needs it.
 - A peer that reports only packets that carry MIDI (ignoring guards) can never be
   confirmed as caught up; the anchor rule cannot help there and retransmitting at
   guardtime is the safe behaviour.
+- **ALSA splits long SysEx in 256 octet events**: hardware ports deliver
+  `SND_SEQ_EVENT_SYSEX` events of `MAX_MIDI_EVENT_BUF` (256) octets, and only the
+  first carries `0xF0`, only the last `0xF7`. Never treat one event as a whole
+  command (`mididata_to_alsaevents_t::ev_to_mididata_f()`, issue #113);
+  `tests/test_aseq_sysex.cpp` covers the chunkings. A single ALSA event is
+  limited to ~55 kB by the 2000 cell client pool, so bigger dumps need
+  `[rawmidi]`. Details: `docs/RFC6295_notes.md`, "ALSA sequencer SysEx".
+- **One MIDI command per packet.** `send_midi_packet()` writes the list verbatim
+  and no delta times, but RFC 6295 wants a delta between commands and
+  `parse_packet()` reads one, so two commands in a packet are misparsed (here and
+  by Apple's driver). `send_midi()` sends one command per packet and cuts a long
+  SysEx into segments of 1022 data octets, one packet each (`MAX_MIDI_IN_PACKET`
+  in `lib/rtppeer.cpp`), which keeps packets under the MTU and out of the 4 kB
+  packet buffer.
+- **`[rawmidi]` writes are queued**, because the fd is non-blocking and the
+  device drains at 3125 octets/s: `local_rawmidi_peer_t::write_pending()` retries
+  from a 10 ms timer. A single `write()` silently loses the tail of a dump.
 
 ## Log levels
 
