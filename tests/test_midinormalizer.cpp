@@ -198,10 +198,88 @@ void test_midinormalizer_long_packet_into_several() {
   ASSERT_GTE(i, nbytes);
 }
 
+using packets_t = std::vector<std::vector<uint8_t>>;
+
+static packets_t normalize(std::vector<uint8_t> data) {
+  rtpmididns::midi_normalizer_t normalizer;
+  packets_t packets;
+  normalizer.normalize_stream(
+      rtpmidid::packet_t(data), [&packets](const rtpmidid::packet_t &packet) {
+        packets.emplace_back(packet.get_data(),
+                             packet.get_data() + packet.get_size());
+      });
+  return packets;
+}
+
+static std::string hex(const std::vector<uint8_t> &data) {
+  std::string ret;
+  for (auto byte : data) {
+    ret += FMT::format("{:02X} ", byte);
+  }
+  return ret;
+}
+
+/// MIDI clock (0xF8) is a System Real-Time message. It can appear between the
+/// data octets of another command, must be forwarded immediately and must not
+/// disturb the command in progress (issue #149: a raw MIDI device's clock made
+/// the parser get stuck, so no clock and no later notes went through).
+void test_midinormalizer_realtime_clock() {
+  // NoteOn C4, with a clock between its data octets, then the transport and
+  // active sensing messages a clock master sends.
+  auto packets = normalize({0x90, 0x40, 0xF8, 0x7F, 0xFA, 0xF8, 0xFC, 0xFE});
+
+  ASSERT_EQUAL(packets.size(), 6);
+  ASSERT_EQUAL(hex(packets[0]), hex({0xF8}));
+  // The clock did not eat the rest of the NoteOn.
+  ASSERT_EQUAL(hex(packets[1]), hex({0x90, 0x40, 0x7F}));
+  ASSERT_EQUAL(hex(packets[2]), hex({0xFA}));
+  ASSERT_EQUAL(hex(packets[3]), hex({0xF8}));
+  ASSERT_EQUAL(hex(packets[4]), hex({0xFC}));
+  ASSERT_EQUAL(hex(packets[5]), hex({0xFE}));
+}
+
+/// Realtime messages may also appear inside a SysEx. They are not part of the
+/// dump: pass them through and keep collecting the command.
+void test_midinormalizer_realtime_inside_sysex() {
+  auto packets = normalize({0xF0, 0x01, 0xF8, 0x02, 0xF7});
+
+  ASSERT_EQUAL(packets.size(), 2);
+  ASSERT_EQUAL(hex(packets[0]), hex({0xF8}));
+  ASSERT_EQUAL(hex(packets[1]), hex({0xF0, 0x01, 0x02, 0xF7}));
+}
+
+/// System Common messages have a fixed size too. They used to be treated as
+/// invalid, which also wedged the parser.
+void test_midinormalizer_system_common() {
+  // MTC quarter frame, song position pointer, song select, tune request.
+  auto packets = normalize({0xF1, 0x10, 0xF2, 0x01, 0x02, 0xF3, 0x05, 0xF6});
+
+  ASSERT_EQUAL(packets.size(), 4);
+  ASSERT_EQUAL(hex(packets[0]), hex({0xF1, 0x10}));
+  ASSERT_EQUAL(hex(packets[1]), hex({0xF2, 0x01, 0x02}));
+  ASSERT_EQUAL(hex(packets[2]), hex({0xF3, 0x05}));
+  ASSERT_EQUAL(hex(packets[3]), hex({0xF6}));
+}
+
+/// A truncated command (a lost octet) must not poison the rest of the stream:
+/// the next status octet starts a fresh command.
+void test_midinormalizer_resync_after_truncated_command() {
+  // NoteOn C4 without its velocity, then a complete NoteOff C4.
+  auto packets = normalize({0x90, 0x40, 0x80, 0x40, 0x7F});
+
+  ASSERT_EQUAL(packets.size(), 1);
+  ASSERT_EQUAL(hex(packets[0]), hex({0x80, 0x40, 0x7F}));
+}
+
 int main(int argc, char **argv) {
-  test_case_t testcase{TEST(test_midinormalizer_note_on_off),
-                       TEST(test_midinormalizer_sysex),
-                       TEST(test_midinormalizer_long_packet_into_several)};
+  test_case_t testcase{
+      TEST(test_midinormalizer_note_on_off),
+      TEST(test_midinormalizer_sysex),
+      TEST(test_midinormalizer_long_packet_into_several),
+      TEST(test_midinormalizer_realtime_clock),
+      TEST(test_midinormalizer_realtime_inside_sysex),
+      TEST(test_midinormalizer_system_common),
+      TEST(test_midinormalizer_resync_after_truncated_command)};
 
   testcase.run(argc, argv);
   return testcase.exit_code();

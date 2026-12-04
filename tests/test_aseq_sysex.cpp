@@ -485,6 +485,93 @@ void test_sysex_from_alsa_arrives_complete_at_peer() {
   ASSERT_EQUAL(to_hex(received), to_hex(sysex));
 }
 
+/// System Real-Time messages are one octet long. They used to be missing from
+/// the ALSA bridge (issue #149: MIDI clock from a hardware port reached
+/// aseqdump but not the network peer).
+void test_realtime_events_decode_to_status_octets() {
+  struct case_t {
+    snd_seq_event_type type;
+    uint8_t status;
+  };
+  const case_t cases[] = {
+      {SND_SEQ_EVENT_CLOCK, 0xF8},    {SND_SEQ_EVENT_START, 0xFA},
+      {SND_SEQ_EVENT_CONTINUE, 0xFB}, {SND_SEQ_EVENT_STOP, 0xFC},
+      {SND_SEQ_EVENT_SENSING, 0xFE},
+  };
+
+  mididata_to_alsaevents_t decoder;
+  for (const auto &c : cases) {
+    snd_seq_event_t ev{};
+    ev.type = c.type;
+    rtpmidid::io_bytes_writer_static<16> writer;
+    bool got = false;
+    decoder.ev_to_mididata_f(&ev, writer, [&c, &got](const mididata_t &midi) {
+      got = true;
+      ASSERT_EQUAL(midi.end - midi.start, 1);
+      ASSERT_EQUAL(int(midi.start[0]), int(c.status));
+    });
+    ASSERT_TRUE(got);
+  }
+}
+
+/// End to end for issue #149: a MIDI Clock event from ALSA must arrive at the
+/// network peer as a 0xF8, one packet per clock, and repeated clocks must not
+/// get lost along the way.
+void test_clock_from_alsa_arrives_at_peer() {
+  // Decode the ALSA events exactly as src/local_alsa_*.cpp do.
+  mididata_to_alsaevents_t decoder;
+  segments_t segments;
+  for (int i = 0; i < 4; i++) {
+    snd_seq_event_t ev{};
+    ev.type = SND_SEQ_EVENT_CLOCK;
+    rtpmidid::io_bytes_writer_static<1024> writer;
+    decoder.ev_to_mididata_f(&ev, writer, [&segments](const mididata_t &midi) {
+      segments.emplace_back(midi.start, midi.end);
+    });
+  }
+  ASSERT_EQUAL(segments.size(), 4);
+
+  rtpmidid::rtppeer_t sender("sender");
+  rtpmidid::rtppeer_t receiver("receiver");
+  receiver.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
+  // The receiver drops packets from an unknown SSRC.
+  sender.local_ssrc = receiver.remote_ssrc;
+  sender.status = rtpmidid::rtppeer_t::status_e::CONNECTED;
+
+  std::vector<bytes_t> packets;
+  auto send_event_c = sender.send_event.connect(
+      [&packets](const rtpmidid::io_bytes_reader &data,
+                 rtpmidid::rtppeer_t::port_e) {
+        packets.emplace_back(data.start, data.end);
+      });
+
+  bytes_t received;
+  auto midi_event_c = receiver.midi_event.connect(
+      [&received](const rtpmidid::io_bytes_reader &data) {
+        received.insert(received.end(), data.start, data.end);
+      });
+
+  for (auto &segment : segments) {
+    sender.send_midi(rtpmidid::io_bytes_reader(segment.data(), segment.size()));
+  }
+  ASSERT_EQUAL(packets.size(), segments.size());
+
+  // 12 octets of RTP header, then the MIDI list header (J=1, LEN=1) and the
+  // 0xF8, then the 3 octet journal header.
+  for (auto &packet : packets) {
+    ASSERT_EQUAL(packet.size(), 12u + 1u + 1u + 3u);
+    ASSERT_EQUAL(int(packet[12]), 0x41);
+    ASSERT_EQUAL(int(packet[13]), 0xF8);
+  }
+
+  for (auto &packet : packets) {
+    rtpmidid::io_bytes_reader data(packet.data(), packet.size());
+    receiver.data_ready(std::move(data), rtpmidid::rtppeer_t::MIDI_PORT);
+  }
+
+  ASSERT_EQUAL(to_hex(received), to_hex(bytes_t{0xF8, 0xF8, 0xF8, 0xF8}));
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_sysex_single_complete_event),
@@ -501,6 +588,8 @@ int main(int argc, char **argv) {
       TEST(test_sysex_interrupted_by_another_message),
       TEST(test_sysex_open_with_nothing_sent),
       TEST(test_sysex_from_alsa_arrives_complete_at_peer),
+      TEST(test_realtime_events_decode_to_status_octets),
+      TEST(test_clock_from_alsa_arrives_at_peer),
   };
 
   testcase.run(argc, argv);

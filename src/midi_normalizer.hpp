@@ -48,7 +48,8 @@ public:
 
 protected:
   std::vector<uint8_t> m_buffer;
-  ssize_t waiting_for_size = -1; // -1 is unknown, 0 is SysEx (until byte F7),
-                                 // 1-3 is the size of the packet
+  ssize_t waiting_for_size = -1; // -1 is no command in progress, 0 is SysEx
+                                 // (until byte F7), 1-3 is the whole message
+                                 // size including the status octet
 };
 } // namespace rtpmididns
