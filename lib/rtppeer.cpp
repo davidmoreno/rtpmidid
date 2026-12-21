@@ -65,8 +65,8 @@ static bool is_sysex_command(const io_bytes_reader &events) {
  *       expects next to be free. It almost always is, but can fail.
  */
 rtppeer_t::rtppeer_t(std::string _name)
-    : local_ssrc(::rtpmidid::rand_u32() & 0x0FFFF),
-      local_name(std::move(_name)), seq_nr(::rtpmidid::rand_u32() & 0x0FFFF) {
+    : local_ssrc(::rtpmidid::rand_u32()), local_name(std::move(_name)),
+      seq_nr(::rtpmidid::rand_u32() & 0x0FFFF) {
   timestamp_start = get_timestamp();
 
   seq_nr_ack = seq_nr;

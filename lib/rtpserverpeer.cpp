@@ -39,6 +39,10 @@ rtpserverpeer_t::rtpserverpeer_t(io_bytes_reader &&buffer,
 
   // Setup some callbacks
   setup_connections();
+  // A peer that never completes the handshake (only one of the two INs arrived)
+  // is not a session: drop it, or a retrying peer would leave one behind per
+  // attempt.
+  arm_timer(std::chrono::seconds(5), false);
   // Start the journal timers before any packet arrives, so a connection that
   // completes during the first data_ready() is not missed.
   journal_timer = std::make_unique<journal_timer_t>(*peer);
@@ -60,13 +64,6 @@ void rtpserverpeer_t::setup_connections() {
   midi_event_connection = peer->midi_event.connect(
       [this](const io_bytes_reader &data) { server->midi_event(data); });
 
-  timer_connection = poller.add_timer_event(std::chrono::seconds(5), [this]() {
-    if (peer->status == rtppeer_t::status_e::CONTROL_CONNECTED) {
-      DEBUG("Timeout waiting for MIDI connection. Disconnecting.");
-      peer->disconnect();
-    }
-  });
-
   ck_event_connection =
       peer->ck_event.connect([this](float) { rearm_ck_timeout(); });
 }
@@ -87,12 +84,30 @@ rtpserverpeer_t::~rtpserverpeer_t() {
   id = -2;
 }
 
-void rtpserverpeer_t::rearm_ck_timeout() {
+void rtpserverpeer_t::arm_timer(std::chrono::milliseconds delay,
+                                bool is_ck_timeout) {
   timer_connection.disable();
+  timer_deadline = std::chrono::steady_clock::now() + delay;
+  timer_armed = true;
+  timer_is_ck_timeout = is_ck_timeout;
+  // Keep the peer alive while disconnecting it: `disconnect()` emits
+  // DISCONNECTED, the server removes this rtpserverpeer_t, and that drops the
+  // last reference to the rtppeer_t while `disconnect()` is still running
+  // inside it (it calls reset() after sending the goodbyes).
+  auto keepalive = peer;
+  timer_connection =
+      poller.add_timer_event(delay, [this, keepalive, is_ck_timeout]() {
+        timer_armed = false;
+        if (is_ck_timeout || !keepalive->is_connected()) {
+          DEBUG("Connection timeout. Disconnecting.");
+          keepalive->disconnect();
+        }
+      });
+}
 
+void rtpserverpeer_t::rearm_ck_timeout() {
   // If no signal in 60 secs, remove the peer
-  timer_connection = poller.add_timer_event(std::chrono::seconds(60),
-                                            [this]() { peer->disconnect(); });
+  arm_timer(std::chrono::seconds(60), true);
 }
 
 rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
@@ -108,6 +123,18 @@ rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
   other.ck_event_connection.disconnect();
   other.midi_event_connection.disconnect();
   other.timer_connection.disable();
+  // Keep the original deadline: this object was moved (vector growth) and it
+  // must not get a fresh timeout, or peers would never be reaped while the
+  // peers vector keeps changing.
+  if (other.timer_armed) {
+    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        other.timer_deadline - std::chrono::steady_clock::now());
+    if (remaining < std::chrono::milliseconds(1)) {
+      remaining = std::chrono::milliseconds(1);
+    }
+    arm_timer(remaining, other.timer_is_ck_timeout);
+    other.timer_armed = false;
+  }
   other.id = -1;
 
   setup_connections();

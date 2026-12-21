@@ -45,6 +45,11 @@ public:
   rtppeer_t::midi_event_t::connection_t midi_event_connection;
 
   poller_t::timer_t timer_connection;
+  /// Deadline of `timer_connection`, so a move of this object (vector growth)
+  /// does not restart the timeout.
+  std::chrono::steady_clock::time_point timer_deadline;
+  bool timer_armed = false;
+  bool timer_is_ck_timeout = false;
 
 public:
   rtpserverpeer_t(io_bytes_reader &&buffer, const network_address_t &addr,
@@ -57,6 +62,7 @@ public:
   void setup_connections();
   void sendto(const io_bytes_reader &buff, rtppeer_t::port_e port);
   void status_change(rtppeer_t::status_e st);
+  void arm_timer(std::chrono::milliseconds delay, bool is_ck_timeout);
   void rearm_ck_timeout();
 };
 } // namespace rtpmidid
