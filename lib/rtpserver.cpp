@@ -81,7 +81,21 @@ rtpserver_t::~rtpserver_t() {
   }
 }
 
+/// The source address of a packet, as the address of the peer control port.
+///
+/// Apple's protocol puts the data port right after the control port, so an IN
+/// or data packet arriving at our MIDI port comes from the peer data port, and
+/// must still identify the same peer as the IN arriving at our control port.
+static int peer_control_port(const network_address_t &addr,
+                             rtppeer_t::port_e port) {
+  if (port == rtppeer_t::MIDI_PORT) {
+    return addr.port() - 1;
+  }
+  return addr.port();
+}
+
 rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
+                                                  const network_address_t &addr,
                                                   rtppeer_t::port_e port) {
   // Commands may be by SSRC or initiator_id
   auto command =
@@ -95,7 +109,7 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
     auto initiator_id = buffer.read_uint32();
     buffer.position = buffer.start;
 
-    return find_peer_by_initiator_id(initiator_id);
+    return find_peer_by_initiator_id(initiator_id, addr, port);
   }
   case rtppeer_t::BY: {
     buffer.position = buffer.start + 12;
@@ -134,9 +148,25 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_ssrc(uint32_t ssrc) {
   return nullptr;
 }
 
-rtpserverpeer_t *rtpserver_t::find_peer_by_initiator_id(uint32_t initiator_id) {
+/// Find the peer that sent this IN/OK/NO.
+///
+/// A session is identified by the initiator token *and* the transport it comes
+/// from (source IP and control port). The token alone is not enough: peers are
+/// free to send the same token always (0 is common), and matching only by token
+/// made a retry from a new source port land on the old peer, so the OK went to
+/// the old address and the retry never completed (issue #143). Matching the
+/// transport too means a retry from a new port is a new peer that can complete,
+/// while a retry from the same port is the same peer and is not announced
+/// again.
+rtpserverpeer_t *
+rtpserver_t::find_peer_by_initiator_id(uint32_t initiator_id,
+                                       const network_address_t &addr,
+                                       rtppeer_t::port_e port) {
+  auto control_port = peer_control_port(addr, port);
   for (auto &peerdata : peers) {
-    if (peerdata.peer->initiator_id == initiator_id) {
+    if (peerdata.peer->initiator_id == initiator_id &&
+        peerdata.address.port() == control_port &&
+        peerdata.address.same_ip(addr)) {
       return &peerdata;
     }
   }
@@ -147,13 +177,19 @@ void rtpserver_t::data_ready(const io_bytes_reader &data,
                              const network_address_t &addr,
                              rtppeer_t::port_e port) {
   io_bytes_reader buffer(data);
-  auto peer = find_peer_by_packet(buffer, port);
+  auto peer = find_peer_by_packet(buffer, addr, port);
   if (peer) {
     peer->peer->data_ready(std::move(buffer), port);
   } else {
     if (rtppeer_t::is_command(buffer) && buffer.start[2] == 'I' &&
         buffer.start[3] == 'N') {
-      create_peer_from(std::move(buffer), addr, port);
+      // Store the control address, even when the IN arrived at the MIDI port:
+      // replies and outgoing MIDI are addressed from it (`sendto` adds one for
+      // the MIDI port), so keeping the MIDI source there would send our MIDI to
+      // the wrong port.
+      auto control_addr = addr.dup();
+      control_addr.set_port(peer_control_port(addr, port));
+      create_peer_from(std::move(buffer), control_addr, port);
     } else
       DEBUG("Unknown peer {}, and not connect on control. Ignoring {} port.",
             addr.to_string(), port);
@@ -163,13 +199,28 @@ void rtpserver_t::data_ready(const io_bytes_reader &data,
 }
 
 void rtpserver_t::sendto(const io_bytes_reader &pb, rtppeer_t::port_e port,
-                         network_address_t &address, int remote_base_port) {
-  if (port == rtppeer_t::MIDI_PORT) {
-    address.set_port(remote_base_port + 1);
-    midi.sendto(packet_t(pb.start, pb.size()), address);
+                         const network_address_t &address,
+                         int remote_base_port) {
+  // Build the destination on the stack. The stored address is the peer control
+  // address, used to identify the peer, so sending MIDI data must not turn it
+  // into the data address; copying it with `dup()` would be a heap allocation
+  // per outgoing packet, and this path runs for every packet we send.
+  sockaddr_storage storage{};
+  memcpy(&storage, address.get_address(), address.get_socklen());
+  auto dest_port =
+      port == rtppeer_t::MIDI_PORT ? remote_base_port + 1 : remote_base_port;
+  if (storage.ss_family == AF_INET) {
+    reinterpret_cast<sockaddr_in *>(&storage)->sin_port = htons(dest_port);
   } else {
-    address.set_port(remote_base_port);
-    control.sendto(packet_t(pb.start, pb.size()), address);
+    reinterpret_cast<sockaddr_in6 *>(&storage)->sin6_port = htons(dest_port);
+  }
+  auto to = network_address_t::create_const(
+      sockaddr_storage_to_sockaddr(&storage), address.get_socklen());
+
+  if (port == rtppeer_t::MIDI_PORT) {
+    midi.sendto(packet_t(pb.start, pb.size()), to);
+  } else {
+    control.sendto(packet_t(pb.start, pb.size()), to);
   }
 }
 

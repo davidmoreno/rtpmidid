@@ -74,6 +74,8 @@ public:
 
   int port() const;
   std::string ip() const;
+  /// True if both addresses point to the same host, ignoring the port.
+  bool same_ip(const network_address_t &other) const;
   std::string hostname() const;
   std::string to_string() const;
   sockaddr const *get_address() const { return addr; }

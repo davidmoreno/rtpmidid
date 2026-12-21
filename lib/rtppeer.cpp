@@ -187,6 +187,7 @@ void rtppeer_t::parse_command_ok(io_bytes_reader &buffer, port_e port) {
        remote_name, initiator_id,
        this->initiator_id == initiator_id ? "ok" : "nok", remote_ssrc, port);
 
+  auto old_status = status;
   if (port == MIDI_PORT) {
     status = status_e(int(status) | int(MIDI_CONNECTED));
   } else if (port == CONTROL_PORT) {
@@ -195,7 +196,11 @@ void rtppeer_t::parse_command_ok(io_bytes_reader &buffer, port_e port) {
     ERROR("Got data on unknown PORT! {}", port);
   }
   DEBUG("New status is {}", status);
-  status_change_event(status);
+  // Only a real change is a status change: a retransmitted OK must not look
+  // like a new connection to the listeners above.
+  if (status != old_status) {
+    status_change_event(status);
+  }
 }
 
 /**
@@ -207,14 +212,10 @@ void rtppeer_t::parse_command_ok(io_bytes_reader &buffer, port_e port) {
  * connected to me.
  */
 void rtppeer_t::parse_command_in(io_bytes_reader &buffer, port_e port) {
-  if (status == CONNECTED) {
-    WARNING("This peer is already connected. But OK, I will accept it anew. "
-            "Might happen on some split brain situations.");
-  }
   auto protocol = buffer.read_uint32();
-  initiator_id = buffer.read_uint32();
-  remote_ssrc = buffer.read_uint32();
-  remote_name = buffer.read_str0();
+  auto new_initiator_id = buffer.read_uint32();
+  auto new_remote_ssrc = buffer.read_uint32();
+  auto new_remote_name = buffer.read_str0();
 
   if (protocol != 2) {
     throw exception(
@@ -222,6 +223,20 @@ void rtppeer_t::parse_command_in(io_bytes_reader &buffer, port_e port) {
         "https://github.com/davidmoreno/rtpmidid/. Got protocol {}",
         protocol);
   }
+
+  // The same peer may send IN again: a lost OK, or a restart of its session on
+  // the same address and control port (the server only matches a peer when the
+  // initiator token and the transport agree). Accept it, but it is not a new
+  // connection: announcing CONNECTED again would make every listener above
+  // allocate another peer and another ALSA port for the same remote (#143).
+  if (status != NOT_CONNECTED) {
+    DEBUG("Peer {} re-sent IN, status {} -> accepting anew", remote_name,
+          status);
+  }
+
+  initiator_id = new_initiator_id;
+  remote_ssrc = new_remote_ssrc;
+  remote_name = new_remote_name;
 
   INFO("Got connection request from remote_name=\"{}\", initiator_id={:X}  "
        "ssrc={:X}, local_name=\"{}\", at port={}",
@@ -237,12 +252,14 @@ void rtppeer_t::parse_command_in(io_bytes_reader &buffer, port_e port) {
 
   send_event(response, port);
 
+  auto old_status = status;
   if (port == MIDI_PORT)
     status = status_e(int(status) | int(MIDI_CONNECTED));
   if (port == CONTROL_PORT)
     status = status_e(int(status) | int(CONTROL_CONNECTED));
 
-  status_change_event(status);
+  if (status != old_status)
+    status_change_event(status);
 }
 
 void rtppeer_t::parse_command_by(io_bytes_reader &buffer, port_e port) {

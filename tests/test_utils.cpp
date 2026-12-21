@@ -108,13 +108,16 @@ rtpmidid::io_bytes_managed hex_to_bin(const std::string &str) {
   return buffer;
 }
 
-test_client_t::test_client_t(int local_port, int remote_port) {
+test_client_t::test_client_t(int local_port, int remote_port,
+                             const std::string &local_addr,
+                             const std::string &remote_addr)
+    : remote_addr(remote_addr) {
   sockfd = socket(AF_INET, SOCK_DGRAM, 0);
 
   struct sockaddr_in servaddr;
   memset(&servaddr, 0, sizeof(servaddr));
   servaddr.sin_family = AF_INET;
-  servaddr.sin_addr.s_addr = INADDR_ANY;
+  inet_aton(local_addr.c_str(), &servaddr.sin_addr);
   servaddr.sin_port = htons(local_port);
   if (bind(sockfd, (const struct sockaddr *)&servaddr, sizeof(servaddr)) < 0) {
     throw rtpmidid::exception(
@@ -122,7 +125,7 @@ test_client_t::test_client_t(int local_port, int remote_port) {
   }
   socklen_t len = sizeof(servaddr);
   ::getsockname(sockfd, (struct sockaddr *)&servaddr, &len);
-  this->local_port = htons(servaddr.sin_port);
+  this->local_port = ntohs(servaddr.sin_port);
   this->remote_port = remote_port;
 
   DEBUG("Test client port {}", this->local_port);
@@ -134,7 +137,7 @@ void test_client_t::send(rtpmidid::io_bytes_reader &&msg) {
   servaddr.sin_family = AF_INET;
   servaddr.sin_addr.s_addr = INADDR_ANY;
   servaddr.sin_port = htons(remote_port);
-  inet_aton("127.0.0.1", &servaddr.sin_addr);
+  inet_aton(remote_addr.c_str(), &servaddr.sin_addr);
 
   auto len = ::sendto(sockfd, msg.start, msg.size(), 0,
                       (struct sockaddr *)&servaddr, sizeof(servaddr));

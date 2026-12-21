@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include <rtpmidid/iobytes.hpp>
@@ -28,10 +29,15 @@ public:
   int sockfd;
   int local_port;
   int remote_port;
-  // UDP connection to this "localhost":port
-  test_client_t(int local_port, int remote_port);
+  // UDP connection to "localhost":port
+  test_client_t(int local_port, int remote_port,
+                const std::string &local_addr = "0.0.0.0",
+                const std::string &remote_addr = "127.0.0.1");
   void send(rtpmidid::io_bytes_reader &&data);
   void recv(rtpmidid::io_bytes_reader &&data);
+
+private:
+  std::string remote_addr;
 };
 
 rtpmidid::io_bytes_managed hex_to_bin(const std::string &str);

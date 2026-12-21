@@ -72,6 +72,24 @@ std::string network_address_t::ip() const {
   return name.data();
 }
 
+bool network_address_t::same_ip(const network_address_t &other) const {
+  if (!addr || !other.addr || addr->sa_family != other.addr->sa_family) {
+    return false;
+  }
+  if (addr->sa_family == AF_INET) {
+    return memcmp(&reinterpret_cast<const sockaddr_in *>(addr)->sin_addr,
+                  &reinterpret_cast<const sockaddr_in *>(other.addr)->sin_addr,
+                  sizeof(struct in_addr)) == 0;
+  }
+  if (addr->sa_family == AF_INET6) {
+    return memcmp(
+               &reinterpret_cast<const sockaddr_in6 *>(addr)->sin6_addr,
+               &reinterpret_cast<const sockaddr_in6 *>(other.addr)->sin6_addr,
+               sizeof(struct in6_addr)) == 0;
+  }
+  return false;
+}
+
 std::string network_address_t::hostname() const {
   if (!addr) {
     return "null";

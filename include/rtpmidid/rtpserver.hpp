@@ -63,12 +63,15 @@ public:
   void data_ready(const io_bytes_reader &data, const network_address_t &addr,
                   rtppeer_t::port_e port);
   void sendto(const io_bytes_reader &b, rtppeer_t::port_e port,
-              network_address_t &address, int remote_base_port);
+              const network_address_t &address, int remote_base_port);
 
   rtpserverpeer_t *find_peer_data_by_id(int id);
   rtpserverpeer_t *find_peer_by_packet(io_bytes_reader &b,
+                                       const network_address_t &addr,
                                        rtppeer_t::port_e port);
-  rtpserverpeer_t *find_peer_by_initiator_id(uint32_t initiator_id);
+  rtpserverpeer_t *find_peer_by_initiator_id(uint32_t initiator_id,
+                                             const network_address_t &addr,
+                                             rtppeer_t::port_e port);
   rtpserverpeer_t *find_peer_by_ssrc(uint32_t ssrc);
 };
 } // namespace rtpmidid

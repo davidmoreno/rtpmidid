@@ -162,10 +162,163 @@ void test_connect_disconnect_send() {
   ASSERT_EQUAL(midi_io.pos(), 6);
 }
 
+static std::string command_of(const rtpmidid::io_bytes_reader &data) {
+  if (data.size() < 4)
+    return "";
+  return std::string(reinterpret_cast<const char *>(data.start + 2), 2);
+}
+
+// A peer that re-sends IN on the same address and control port is the same
+// peer: no new connection, no new listeners, no new ALSA port above. This is
+// what made issue #143 grow without limit.
+void test_duplicate_in_is_not_a_new_connection() {
+  rtpmidid::rtpserver_t server("test", "0");
+
+  int connected_events = 0;
+  auto connection = server.status_change_event.connect(
+      [&connected_events](std::shared_ptr<rtpmidid::rtppeer_t>,
+                          rtpmidid::rtppeer_t::status_e status) {
+        if (status == rtpmidid::rtppeer_t::CONNECTED)
+          connected_events++;
+      });
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(connected_events, 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  // Retry the handshake, as a peer does when an OK is lost, as many times as
+  // needed: nothing may be created.
+  for (int i = 0; i < 3; i++) {
+    control.send(
+        rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+    midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  }
+
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(connected_events, 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+}
+
+// A peer that does send the same token always, but retries from a new source
+// port, is a new attempt: the OK must go to the new address, so it can
+// complete.
+void test_in_from_new_port_is_a_new_peer() {
+  rtpmidid::rtpserver_t server("test", "0");
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  // Same token, new source ports.
+  test_client_t control2(0, server.port());
+  test_client_t midi2(control2.local_port + 1, server.port() + 1);
+  control2.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+
+  ASSERT_EQUAL(server.peers.size(), 2);
+  bool found_new = false;
+  for (auto &peer : server.peers) {
+    if (peer.address.port() == control2.local_port) {
+      found_new = true;
+      ASSERT_EQUAL(peer.peer->status,
+                   rtpmidid::rtppeer_t::status_e::CONTROL_CONNECTED);
+    }
+  }
+  ASSERT_TRUE(found_new);
+
+  // And the reply went to the new port, not to the old peer.
+  rtpmidid::io_bytes_static<64> response;
+  rtpmidid::io_bytes_reader response_reader(response.start, response.size());
+  control2.recv(std::move(response_reader));
+  ASSERT_EQUAL(command_of(response_reader), "OK");
+
+  midi2.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 2);
+  for (auto &peer : server.peers) {
+    if (peer.address.port() == control2.local_port) {
+      ASSERT_EQUAL(peer.peer->status, rtpmidid::rtppeer_t::status_e::CONNECTED);
+    }
+  }
+}
+
+// The MIDI IN may arrive first. The peer is the same, and it must be stored
+// with the control address: outgoing MIDI data is sent to control + 1.
+void test_midi_in_first_keeps_control_address() {
+  rtpmidid::rtpserver_t server("test", "0");
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->remote_address.port(), control.local_port);
+  ASSERT_EQUAL(server.peers[0].address.port(), control.local_port);
+
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+  // Sending MIDI to the peer must not turn the stored address into the data
+  // address.
+  ASSERT_EQUAL(server.peers[0].address.port(), control.local_port);
+
+  rtpmidid::io_bytes_static<64> midi_out;
+  rtpmidid::io_bytes_reader data(midi_msg.start, midi_msg.size());
+  server.peers[0].peer->send_midi(data);
+  rtpmidid::io_bytes_reader midi_reader(midi_out.start, midi_out.size());
+  midi.recv(std::move(midi_reader));
+  ASSERT_GTE(midi_reader.size(), 16);
+  ASSERT_EQUAL(server.peers[0].address.port(), control.local_port);
+}
+
+// Peers that always send the same token (0 is common) must still be told apart
+// by their address.
+void test_same_token_other_ip_is_a_new_peer() {
+  rtpmidid::rtpserver_t server("test", "0");
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  test_client_t control2(0, server.port(), "127.0.0.2");
+  test_client_t midi2(control2.local_port + 1, server.port() + 1, "127.0.0.2");
+  control2.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi2.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+
+  ASSERT_EQUAL(server.peers.size(), 2);
+  bool found_other_ip = false;
+  for (auto &peer : server.peers) {
+    if (peer.address.ip() == "::ffff:127.0.0.2")
+      found_other_ip = true;
+  }
+  ASSERT_TRUE(found_other_ip);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_several_connect_to_server),
       TEST(test_connect_disconnect_send),
+      TEST(test_duplicate_in_is_not_a_new_connection),
+      TEST(test_in_from_new_port_is_a_new_peer),
+      TEST(test_midi_in_first_keeps_control_address),
+      TEST(test_same_token_other_ip_is_a_new_peer),
   };
 
   testcase.run(argc, argv);
