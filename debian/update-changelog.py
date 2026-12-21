@@ -47,6 +47,18 @@ def readchangelog(fd):
         line = line.strip()
         if not line:
             continue
+        match = ITEM_RE.match(line)
+        if match:
+            block["items"].append(match.group(1))
+            continue
+        match = DATETIME_RE.match(line)
+        if match:
+            block["author"] = match.group(1)
+            block["datetime"] = match.group(2)
+            continue
+        # Check the version header after the item line: an item such as
+        # "  * Foo (bar baz) qux" also matches VERSION_RE, and would otherwise
+        # start a bogus changelog block.
         match = VERSION_RE.match(line)
         if match:
             block = {
@@ -58,15 +70,6 @@ def readchangelog(fd):
                 "items": [],
             }
             blocks.append(block)
-            continue
-        match = ITEM_RE.match(line)
-        if match:
-            block["items"].append(match.group(1))
-            continue
-        match = DATETIME_RE.match(line)
-        if match:
-            block["author"] = match.group(1)
-            block["datetime"] = match.group(2)
             continue
         # this must be a continuation of last item
         block["items"][len(block["items"]) - 1] += f" {line}"

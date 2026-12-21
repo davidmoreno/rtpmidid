@@ -8,6 +8,10 @@ JOBS:=$(shell nproc)
 # stalls the parallelist waiting to compile the Pre Compiled Headers.
 CMAKE_EXTRA_ARGS := -DCMAKE_CXX_COMPILER=${CXX} -DENABLE_PCH=OFF
 
+# Set to 1 to also build librtpmidid0, librtpmidid0-dev, dbgsym packages and
+# source packages. By default only the main rtpmidid binary package is built.
+RTPMIDID_EXTRAS ?= 0
+
 # the final directory after proper install of normal files
 ifeq ($(PREFIX),)
     PREFIX := /usr/local
@@ -32,7 +36,8 @@ help:
 	@echo " setup     -- Creates the socket control file"
 	@echo " clean     -- Cleans project"
 	@echo " deb       -- Generate deb package"
-	@echo " packages  -- Build all packages (DEB, RPM and MPC) in Docker containers"
+	@echo " packages  -- Build main rtpmidid packages (DEB, RPM) in Docker containers"
+	@echo " packages-extras -- Build packages including libraries, dbgsyms, source RPMs and MPC"
 	@echo " test      -- Runs all test"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
 	@echo " man       -- Generate man pages"
@@ -63,7 +68,12 @@ build-dev:
 build-deb:
 	mkdir -p build
 	cd build &&	cmake .. -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTS=OFF -GNinja $(CMAKE_EXTRA_ARGS) -DLDD=system
+ifeq ($(RTPMIDID_EXTRAS),1)
 	cd build && ninja
+else
+	# The main package only needs the daemon; do not build the shared library.
+	cd build && ninja rtpmidid2-daemon
+endif
 
 build-make:
 	mkdir -p build
@@ -130,6 +140,13 @@ statemachines:
 		--header include/rtpmidid/ \
 		--source lib/
 
+ifeq ($(RTPMIDID_EXTRAS),1)
+DPKG_BUILD_OPTS := --no-sign
+else
+DPKG_BUILD_OPTS := --no-sign -b
+export DEB_BUILD_OPTIONS := $(strip $(DEB_BUILD_OPTIONS) noautodbgsym)
+endif
+
 .PHONY: deb
 deb:
 	@# Changelog should already be updated on host before Docker build
@@ -137,11 +154,14 @@ deb:
 	@if [ -d .git ] && [ ! -f /.dockerenv ]; then \
 		python3 debian/update-changelog.py || true; \
 	fi
-	dpkg-buildpackage --no-sign
+	RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) dpkg-buildpackage $(DPKG_BUILD_OPTS)
 
-.PHONY: packages docker-mpc
+.PHONY: packages packages-extras docker-mpc
 packages:
 	make -C packaging all
+
+packages-extras:
+	make -C packaging all-extras
 
 # Akai MPC standalone package: not a deb/rpm, a tarball with an install.sh
 # inside it. ARCH is armv7 (Gen1) or aarch64 (Gen2). See packaging/README.md.
@@ -154,12 +174,12 @@ docker-push:
 
 .PHONY: install
 
-install: install-rtpmidid install-librtpmidid0 install-librtpmidid0-dev
+install: build install-rtpmidid install-librtpmidid0 install-librtpmidid0-dev
 
 USR=$(DESTDIR)$(PREFIX)
 ETC=$(DESTDIR)$(SYSCONFDIR)
 
-install-rtpmidid: build man
+install-rtpmidid: man
 	mkdir -p $(USR)/bin/
 	cp build/src/rtpmidid $(USR)/bin/
 	cd cli && make compile
@@ -175,7 +195,7 @@ install-rtpmidid: build man
 	cp build/man/rtpmidid.1 $(USR)/share/man/man1/
 	cp build/man/rtpmidid-cli.1 $(USR)/share/man/man1/
 
-install-librtpmidid0: build
+install-librtpmidid0:
 	mkdir -p $(USR)/lib/
 	cp -a build/lib/lib*so* $(USR)/lib/
 	mkdir -p $(USR)/share/doc/librtpmidid0/
@@ -183,7 +203,7 @@ install-librtpmidid0: build
 	cp README.librtpmidid.md $(USR)/share/doc/librtpmidid0/
 	cp LICENSE-lib.txt $(USR)/share/doc/librtpmidid0/LICENSE.txt
 
-install-librtpmidid0-dev: build
+install-librtpmidid0-dev:
 	mkdir -p $(USR)/lib/ $(USR)/include/
 	cp -a build/lib/lib*.a $(USR)/lib/
 	cp -a include/rtpmidid $(USR)/include/

@@ -23,7 +23,7 @@ rtpmidid (26.12) stable; urgency=medium
   * Local copies of RFC 6295/4696/3550 under docs/rfcs, recovery journal spec in docs/architecture/recovery-journal.md, and AGENTS.md working notes
   * Many more tests: recovery journal codec, receiver, sender and timers, ALSA SysEx chunking, raw MIDI writes, server peer timeouts, and signal/timer lifetimes
 
- -- David Moreno <dmoreno@coralbits.com>  Mon, 21 Dec 2026 21:48:46 +0100
+ -- David Moreno <dmoreno@coralbits.com>  Mon, 21 Dec 2026 23:44:42 +0100
 
 rtpmidid (26.01) stable; urgency=medium
 

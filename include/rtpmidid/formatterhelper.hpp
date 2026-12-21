@@ -80,5 +80,7 @@
     }                                                                          \
   }
 
-BASIC_FORMATTER(size_t, "{}", (uint32_t)v);
-BASIC_FORMATTER(ssize_t, "{}", (int32_t)v);
+// Do NOT specialize formatter for size_t / ssize_t: the standard already
+// formats them, and on 32-bit platforms size_t is unsigned int and ssize_t is
+// int, so those specializations hijack int/unsigned int and break format specs
+// such as {:08X} (compile error in the consteval format string checker).

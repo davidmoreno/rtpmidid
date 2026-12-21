@@ -13,11 +13,21 @@ export DH_VERBOSE = 1
 #export DEB_LDFLAGS_MAINT_APPEND = -Wl,--as-needed
 
 
+# Only the main rtpmidid package is built by default. Set RTPMIDID_EXTRAS=1 to
+# also build librtpmidid0, librtpmidid0-dev and automatic -dbgsym packages.
+RTPMIDID_EXTRAS ?= 0
+ifeq ($(RTPMIDID_EXTRAS),1)
+DH_PACKAGES =
+else
+DH_PACKAGES = -Nlibrtpmidid0 -Nlibrtpmidid0-dev
+export DEB_BUILD_OPTIONS := $(strip $(DEB_BUILD_OPTIONS) noautodbgsym)
+endif
+
 %:
-	dh $@
+	dh $@ $(DH_PACKAGES)
 
 override_dh_auto_build:
-	make build-deb
+	make build-deb RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS)
 
 override_dh_auto_install:
 
@@ -27,14 +37,16 @@ override_dh_install:
 	# We shouldn't ship service file in /etc/systemd/system
 	rm -rf debian/rtpmidid/etc/systemd
 
+ifeq ($(RTPMIDID_EXTRAS),1)
 	make install-librtpmidid0 DESTDIR=debian/librtpmidid0/ SYSCONFDIR=etc PREFIX=usr
 	make install-librtpmidid0-dev DESTDIR=debian/librtpmidid0-dev/ SYSCONFDIR=etc PREFIX=usr
 
 	# Move the unversioned symlink into the -dev package.
 	mv debian/librtpmidid0/usr/lib/*so debian/librtpmidid0-dev/usr/lib
+endif
 
 	# Remove unrequired LICENSE.txt files, copyright file suffices.
-	rm debian/*/usr/share/doc/*/LICENSE.txt
+	rm -f debian/*/usr/share/doc/*/LICENSE.txt
 
 # Disable tests, as valgrind is failing when cross compiling for armhf, not
 # looked into it yet.

@@ -15,7 +15,14 @@ mkdir -p $BUILD_DIR
 # Copy source to build directory
 # Try rsync first (preserves permissions best), fallback to cp
 if command -v rsync >/dev/null 2>&1; then
-    rsync -a /source/ $BUILD_DIR/ || cp -a /source/. $BUILD_DIR/
+    rsync -a \
+        --exclude='/build' \
+        --exclude='/build-*' \
+        --exclude='/packaging/dist' \
+        --exclude='/packaging/publish' \
+        --exclude='*.deb' \
+        --exclude='*.rpm' \
+        /source/ $BUILD_DIR/ || cp -a /source/. $BUILD_DIR/
 else
     cp -a /source/. $BUILD_DIR/
 fi

@@ -63,7 +63,14 @@ grep -q "^Version:        ${VERSION}$" rtpmidid.spec || {
     echo "ERROR: failed to set Version: ${VERSION} in the spec file" >&2
     exit 1
 }
-rpmbuild -ba rtpmidid.spec
+# Default: only the main rtpmidid binary package, no -libs, -devel or SRPM.
+# Set RTPMIDID_EXTRAS=1 to build all side products.
+if [ "${RTPMIDID_EXTRAS:-0}" = "1" ]; then
+    RPMBUILD_ARGS="-ba --with extras"
+else
+    RPMBUILD_ARGS="-bb"
+fi
+rpmbuild $RPMBUILD_ARGS rtpmidid.spec
 
 # Copy RPM files to /output for extraction
 mkdir -p /output

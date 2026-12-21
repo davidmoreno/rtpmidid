@@ -8,6 +8,11 @@
 DISTRO ?=
 ARCH ?=
 RELEASES_DIR ?= $(PACKAGING_DIR)/dist
+PUBLISH_DIR ?= $(PACKAGING_DIR)/publish
+
+# Set to 1 to also build the side products (librtpmidid0, librtpmidid0-dev,
+# automatic -dbgsym packages and source RPMs). `make all-extras` sets this.
+RTPMIDID_EXTRAS ?= 0
 
 # Version of the source tree from git tags, e.g. v26.01-18-g84719 ->
 # 26.01~18~g84719. Computed on the host on purpose: inside the container the
@@ -16,15 +21,16 @@ RELEASES_DIR ?= $(PACKAGING_DIR)/dist
 RTPMIDID_VERSION = $(shell git -C $(SOURCE_DIR) describe --match 'v[0-9]*' --tags --abbrev=5 HEAD 2>/dev/null | sed -e 's/^v//' -e 's/-/~/g')
 
 # Available distributions (Debian/Ubuntu)
-DEB_DISTROS := debian-trixie debian-bookworm ubuntu-24.04 ubuntu-25.10
+DEB_DISTROS := debian-trixie debian-bookworm ubuntu-26.04 ubuntu-26.10
 
 # Available distributions (Fedora/RPM)
-RPM_DISTROS := fedora-43
+RPM_DISTROS := fedora-44 fedora-43
 
 # All distributions
 DISTROS := $(DEB_DISTROS) $(RPM_DISTROS)
 
-# Available architectures for Debian/Ubuntu
+# Available architectures for Debian/Ubuntu.
+# Raspberry Pi: armhf (32-bit Raspberry Pi OS / Ubuntu) and arm64 (64-bit).
 DEB_ARCHES := amd64 arm64 armhf riscv64
 
 # Available architectures for Fedora (RPM uses different names)
@@ -82,7 +88,7 @@ DOCKER_BUILD_ARGS = $(if $(filter fedora-%,$(DISTRO)),--build-arg FEDORA_VERSION
 SOURCE_DIR = $(shell dirname $(shell pwd))
 PACKAGING_DIR = $(shell pwd)
 
-.PHONY: help deb deb-all deb-% rpm rpm-all rpm-% mpc mpc-all mpc-% all _collect-publish
+.PHONY: help deb deb-all deb-% rpm rpm-all rpm-% mpc mpc-all mpc-% all all-extras _collect-publish
 
 help:
 	@echo "Docker Package Builder (Debian/Ubuntu and Fedora)"
@@ -95,7 +101,8 @@ help:
 	@echo "  make rpm-all   # Build all RPM packages"
 	@echo "  make mpc [ARCH=<arch>]  # Build the Akai MPC zip (reuses the cached daemon)"
 	@echo "  make mpc-all   # Build both MPC hardware generations"
-	@echo "  make all       # Build all packages"
+	@echo "  make all       # Build main rtpmidid packages (DEB, RPM) and publish them"
+	@echo "  make all-extras # Build all packages incl. libs, dbgsyms, source RPMs and MPC"
 	@echo ""
 	@echo "Debian/Ubuntu distributions: $(DEB_DISTROS)"
 	@echo "Fedora distributions: $(RPM_DISTROS)"
@@ -110,6 +117,7 @@ help:
 	@echo "  make deb-all"
 	@echo "  make rpm-all"
 	@echo "  make all"
+	@echo "  make all-extras"
 
 # Default target - build for the default distro/arch unless told otherwise
 deb:
@@ -120,7 +128,7 @@ deb-all:
 	@for distro in $(DEB_DISTROS); do \
 		for arch in $(DEB_ARCHES); do \
 			echo "Building for $$distro/$$arch..."; \
-			$(MAKE) deb-$$distro-$$arch || true; \
+			$(MAKE) deb-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || true; \
 		done; \
 	done
 
@@ -205,6 +213,7 @@ _deb-internal:
 		--platform $$platform \
 		-v $(SOURCE_DIR):/source:z \
 		-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+		-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 		-u builder \
 		$(IMAGE_NAME) \
 		$(BUILD_SCRIPT) || \
@@ -214,6 +223,7 @@ _deb-internal:
 			--platform $$platform \
 			-v $(SOURCE_DIR):/source:z \
 			-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+			-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 			$(IMAGE_NAME) \
 			$(BUILD_SCRIPT) \
 	); \
@@ -259,7 +269,7 @@ rpm-all:
 	@for distro in $(RPM_DISTROS); do \
 		for arch in $(RPM_ARCHES); do \
 			echo "Building for $$distro/$$arch..."; \
-			$(MAKE) rpm-$$distro-$$arch || true; \
+			$(MAKE) rpm-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || true; \
 		done; \
 	done
 
@@ -314,6 +324,7 @@ _rpm-internal:
 		-v $(SOURCE_DIR):/source:z \
 		-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
 		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
+		-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 		-u builder \
 		$(IMAGE_NAME) \
 		$(BUILD_SCRIPT) || \
@@ -324,6 +335,7 @@ _rpm-internal:
 			-v $(SOURCE_DIR):/source:z \
 			-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
 			-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
+			-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 			$(IMAGE_NAME) \
 			$(BUILD_SCRIPT) \
 	); \
@@ -419,16 +431,25 @@ _mpc-internal:
 		exit 1; \
 	fi
 
-# Build all packages (DEB, RPM and MPC)
-all: deb-all rpm-all mpc-all _collect-publish
+# Default: build only the main rtpmidid package (DEB and RPM) for all
+# configured distros/arches, then collect them for publishing.
+all: deb-all rpm-all _collect-publish
+
+# Everything, including libraries, debug symbols, source RPMs and MPC zips.
+all-extras:
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile deb-all RTPMIDID_EXTRAS=1
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile rpm-all RTPMIDID_EXTRAS=1
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile mpc-all
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile _collect-publish
 
 # Collect main rtpmidid packages for publishing
-# Only collects the main package (rtpmidid), not librtpmidid0 or dev packages
-# All packages are placed in a single directory with distro and arch in filename
+# Only collects the main package (rtpmidid), not libraries, dev, dbgsym or
+# source packages. All files are placed in a single directory with distro and
+# arch in the filename.
 _collect-publish:
 	@echo "Collecting main rtpmidid packages for publishing..."
-	@PUBLISH_DIR=$(PACKAGING_DIR)/publish; \
-	mkdir -p $$PUBLISH_DIR; \
+	@rm -rf $(PUBLISH_DIR); \
+	mkdir -p $(PUBLISH_DIR); \
 	\
 	# Process DEB packages \
 	for distro in $(DEB_DISTROS); do \
@@ -450,7 +471,7 @@ _collect-publish:
 					distro_safe=$$(echo $$distro | sed 's/\./_/g'); \
 					# Construct new filename: rtpmidid-<distro>-<arch>-<version>.deb \
 					new_name="rtpmidid-$$distro_safe-$$arch-$$version.deb"; \
-					cp -v $$main_pkg $$PUBLISH_DIR/$$new_name; \
+					cp -v $$main_pkg $(PUBLISH_DIR)/$$new_name; \
 					echo "  Collected: $$distro/$$arch -> $$new_name"; \
 				fi; \
 			fi; \
@@ -477,7 +498,7 @@ _collect-publish:
 					distro_safe=$$(echo $$distro | sed 's/\./_/g'); \
 					# Construct new filename: rtpmidid-<distro>-<arch>-<version>-<release>.rpm \
 					new_name="rtpmidid-$$distro_safe-$$arch-$$version_release.rpm"; \
-					cp -v $$main_pkg $$PUBLISH_DIR/$$new_name; \
+					cp -v $$main_pkg $(PUBLISH_DIR)/$$new_name; \
 					echo "  Collected: $$distro/$$arch -> $$new_name"; \
 				fi; \
 			fi; \
@@ -489,13 +510,13 @@ _collect-publish:
 		dist_dir=$(RELEASES_DIR)/mpc-$$arch; \
 		for archive in $$dist_dir/rtpmidid-*-mpc-$$arch.zip; do \
 			[ -f "$$archive" ] || continue; \
-			cp -v "$$archive" $$PUBLISH_DIR/; \
+			cp -v "$$archive" $(PUBLISH_DIR)/; \
 			echo "  Collected: mpc/$$arch -> $$(basename $$archive)"; \
 		done; \
 	done; \
 	\
 	echo ""; \
-	echo "Packages ready for publishing in: $$PUBLISH_DIR"; \
+	echo "Packages ready for publishing in: $(PUBLISH_DIR)"; \
 	echo "  All packages in single directory with distro and arch in filename"
 
 clean:

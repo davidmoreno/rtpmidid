@@ -2,16 +2,27 @@
 
 This directory contains the Docker-based build system for creating Debian and RPM packages across multiple distributions and architectures, and the zip package for Akai MPC standalone devices.
 
+By default only the main `rtpmidid` package is built: no `librtpmidid0`,
+`librtpmidid0-dev`, `-dbgsym` or source RPM packages. The collected files for
+uploading are placed in `packaging/publish/` with the distribution name in the
+filename.
+
 ## Usage
 
 ### From the project root
 
 ```bash
-# Build all packages (DEB, RPM and MPC)
+# Build the main rtpmidid DEB and RPM packages and collect them in
+# packaging/publish/
 make packages
+
+# Same, but also build the side products (libraries, debug symbols, source
+# RPMs and MPC zips)
+make packages-extras
 
 # Or use the packaging Makefile directly
 make -C packaging all
+make -C packaging all-extras
 ```
 
 ### From the packaging directory
@@ -21,7 +32,7 @@ make -C packaging all
 make deb
 
 # Build for specific distribution and architecture
-make deb DISTRO=ubuntu-24.04 ARCH=arm64
+make deb DISTRO=ubuntu-26.04 ARCH=arm64
 
 # Build all Debian packages
 make deb-all
@@ -31,7 +42,7 @@ make deb-all
 make rpm
 
 # Build RPM packages for an explicit distribution and architecture
-make rpm DISTRO=fedora-43 ARCH=x86_64
+make rpm DISTRO=fedora-44 ARCH=x86_64
 
 # Build all RPM packages
 make rpm-all
@@ -45,8 +56,18 @@ make mpc ARCH=aarch64
 # Build both MPC generations
 make mpc-all
 
-# Build all packages (DEB, RPM and MPC)
+# Build the main DEB and RPM packages for all distros/arches and collect them
+# in packaging/publish/
 make all
+
+# Build everything: main packages plus librtpmidid0, librtpmidid0-dev, dbgsyms,
+# source RPMs and MPC zips. packaging/publish/ still receives only the main
+# rtpmidid packages.
+make all-extras
+
+# Build side products for one distro/arch only
+make deb DISTRO=ubuntu-26.04 ARCH=arm64 RTPMIDID_EXTRAS=1
+make rpm DISTRO=fedora-44 ARCH=x86_64 RTPMIDID_EXTRAS=1
 ```
 
 ## Supported Distributions
@@ -55,12 +76,13 @@ make all
 
 - `debian-trixie` - Debian Trixie
 - `debian-bookworm` - Debian Bookworm (uses libfmt instead of C++20 `<format>`)
-- `ubuntu-24.04` - Ubuntu 24.04 LTS
-- `ubuntu-25.10` - Ubuntu 25.10
+- `ubuntu-26.04` - Ubuntu 26.04 LTS
+- `ubuntu-26.10` - Ubuntu 26.10 (latest interim)
 
 ### Fedora (RPM packages)
 
-- `fedora-43` - Fedora 43 (the pinned release used by `make rpm-all`)
+- `fedora-44` - Fedora 44 (current)
+- `fedora-43` - Fedora 43 (one behind; the pinned releases used by `make rpm-all`)
 
 Any other `fedora-<release>` works too: RPM builds use the generic
 `docker/Dockerfile.fedora` template with `--build-arg FEDORA_VERSION=<release>`,
@@ -75,6 +97,12 @@ arguments picks the host release and architecture.
 - `arm64` - ARM 64-bit
 - `armhf` - ARM 32-bit (ARMv7)
 - `riscv64` - RISC-V 64-bit
+
+Raspberry Pi is covered by the Debian/Ubuntu packages: Raspberry Pi OS is
+Debian-based (bookworm/trixie), so 32-bit systems use the `armhf` package and
+64-bit systems the `arm64` package. The same two architectures cover 32-bit and
+64-bit Ubuntu on the Pi. `debian/rules` skips the test suite on `armhf` because
+valgrind cannot cross-run there.
 
 ### Fedora
 
@@ -179,10 +207,24 @@ and uninstall leaving units behind.
 Built packages are extracted to `packaging/dist/<distro>/<arch>/` directory.
 
 - Debian packages: `*.deb` files
-- RPM packages: `*.rpm` files (binary and source RPMs)
+- RPM packages: `*.rpm` files (binary and source RPMs when built with
+  `RTPMIDID_EXTRAS=1`)
 - MPC packages: `packaging/dist/mpc-<arch>/rtpmidid-<version>-mpc-<arch>.zip`
-  (`_collect-publish` copies it to `packaging/publish/` with the same name, next
-  to the debs and rpms)
+
+`make all` and `make all-extras` also collect the files intended for release
+into a single `packaging/publish/` directory, with the distribution and
+architecture in the filename and dots in distribution names replaced by
+underscores:
+
+- `rtpmidid-<distro>-<arch>-<version>.deb`
+- `rtpmidid-<distro>-<arch>-<version>-<release>.rpm`
+- `rtpmidid-<version>-mpc-<arch>.zip` (when built, e.g. by `make mpc-all` or
+  `make all-extras`)
+
+Only the main `rtpmidid` package is collected: `librtpmidid0`,
+`librtpmidid0-dev`, `-dbgsym` packages and source RPMs are never copied to the
+publish directory. The publish directory is recreated on each collection so it
+never keeps stale side products.
 
 ## Adding New Distributions
 
