@@ -82,7 +82,7 @@ void poller_t::close() {
 poller_t::listener_t poller_t::add_fd_inout(int fd,
                                             std::function<void(int)> f) {
   private_data->fd_events[fd] = f;
-  struct epoll_event ev {};
+  struct epoll_event ev{};
   memset(&ev, 0, sizeof(ev));
 
   ev.events = EPOLLIN | EPOLLOUT;
@@ -97,7 +97,7 @@ poller_t::listener_t poller_t::add_fd_inout(int fd,
 
 poller_t::listener_t poller_t::add_fd_in(int fd, std::function<void(int)> f) {
   private_data->fd_events[fd] = f;
-  struct epoll_event ev {};
+  struct epoll_event ev{};
   memset(&ev, 0, sizeof(ev));
 
   ev.events = EPOLLIN;
@@ -112,7 +112,7 @@ poller_t::listener_t poller_t::add_fd_in(int fd, std::function<void(int)> f) {
 
 poller_t::listener_t poller_t::add_fd_out(int fd, std::function<void(int)> f) {
   private_data->fd_events[fd] = f;
-  struct epoll_event ev {};
+  struct epoll_event ev{};
   memset(&ev, 0, sizeof(ev));
 
   ev.events = EPOLLOUT;
@@ -203,18 +203,15 @@ static void run_expired_timer_events(std::vector<timer_event_t> &events) {
   // }
 
   while (events.size() > 0 && ms_to_now(events[0].when) <= 0) {
-    // Take the callback out of the vector before running it: the callback may
-    // register or cancel timers (a timer firing reaps a peer, which resizes the
-    // peers vector and re-arms its peers' timers), which reallocates `events`
-    // and would destroy the std::function that is executing.
+    // Timers are one-shot: take the callback out and remove the entry before
+    // running it. The callback may register or cancel timers (a timer firing
+    // reaps a peer, which resizes the peers vector and re-arms its peers'
+    // timers), which reallocates `events` and would destroy the std::function
+    // that is executing; and a callback that does not touch its timer_t must
+    // not leave an entry that would be run again.
     auto callback = std::move(events.front().callback);
-    poller_t::timer_t id(events.front().id);
+    events.erase(events.begin());
     callback();
-
-    // There is no need for this erase, as the operator= for the timer_t
-    // ensures removal. This is this way to allow use of RTTI on more
-    // complex items.
-    // private_data->timer_events.erase(firstI);
   }
 }
 

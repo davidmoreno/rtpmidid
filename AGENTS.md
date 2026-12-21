@@ -95,8 +95,10 @@ is a good place to see them move; `notes_unknown` counts how often it happens.
   destruction. **Always store it** in a member or local that outlives the
   subscription; dropping it silently unsubscribes (cost me one confusing debug
   session).
-- `poller.add_timer_event()` is **one-shot**. Callbacks must re-arm themselves,
-  and the returned `timer_t` must live somewhere real: a discarded temporary
+- `poller.add_timer_event()` is **one-shot**: the entry is removed before the
+  callback runs, so a callback that does not re-arm is simply done (it may
+  register/cancel timers, or destroy its own owner, from inside the callback).
+  The returned `timer_t` must live somewhere real: a discarded temporary
   cancels the timer immediately, and a `shared_ptr` captured by its own callback
   keeps it armed after the owner is gone (use-after-free).
 - Tests use `tests/test_case.hpp` (`TEST`, `ASSERT_*`) and `tests/test_utils.hpp`
