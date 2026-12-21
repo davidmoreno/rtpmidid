@@ -203,10 +203,13 @@ static void run_expired_timer_events(std::vector<timer_event_t> &events) {
   // }
 
   while (events.size() > 0 && ms_to_now(events[0].when) <= 0) {
-    // Will ensure remove via RTTI
-    auto firstI = events.begin();
-    poller_t::timer_t id(firstI->id);
-    firstI->callback();
+    // Take the callback out of the vector before running it: the callback may
+    // register or cancel timers (a timer firing reaps a peer, which resizes the
+    // peers vector and re-arms its peers' timers), which reallocates `events`
+    // and would destroy the std::function that is executing.
+    auto callback = std::move(events.front().callback);
+    poller_t::timer_t id(events.front().id);
+    callback();
 
     // There is no need for this erase, as the operator= for the timer_t
     // ensures removal. This is this way to allow use of RTTI on more
