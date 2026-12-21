@@ -101,8 +101,8 @@ help:
 	@echo "  make rpm-all   # Build all RPM packages"
 	@echo "  make mpc [ARCH=<arch>]  # Build the Akai MPC zip (reuses the cached daemon)"
 	@echo "  make mpc-all   # Build both MPC hardware generations"
-	@echo "  make all       # Build main rtpmidid packages (DEB, RPM) and publish them"
-	@echo "  make all-extras # Build all packages incl. libs, dbgsyms, source RPMs and MPC"
+	@echo "  make all       # Build main rtpmidid packages (DEB, RPM, MPC) and publish them"
+	@echo "  make all-extras # Build all packages incl. libs, dbgsyms and source RPMs"
 	@echo ""
 	@echo "Debian/Ubuntu distributions: $(DEB_DISTROS)"
 	@echo "Fedora distributions: $(RPM_DISTROS)"
@@ -431,11 +431,11 @@ _mpc-internal:
 		exit 1; \
 	fi
 
-# Default: build only the main rtpmidid package (DEB and RPM) for all
+# Default: build only the main rtpmidid packages (DEB, RPM and MPC) for all
 # configured distros/arches, then collect them for publishing.
-all: deb-all rpm-all _collect-publish
+all: deb-all rpm-all mpc-all _collect-publish
 
-# Everything, including libraries, debug symbols, source RPMs and MPC zips.
+# Everything, including libraries, debug symbols and source RPMs.
 all-extras:
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile deb-all RTPMIDID_EXTRAS=1
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile rpm-all RTPMIDID_EXTRAS=1

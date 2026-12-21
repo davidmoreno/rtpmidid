@@ -2,22 +2,22 @@
 
 This directory contains the Docker-based build system for creating Debian and RPM packages across multiple distributions and architectures, and the zip package for Akai MPC standalone devices.
 
-By default only the main `rtpmidid` package is built: no `librtpmidid0`,
-`librtpmidid0-dev`, `-dbgsym` or source RPM packages. The collected files for
-uploading are placed in `packaging/publish/` with the distribution name in the
-filename.
+By default only the main `rtpmidid` packages are built (DEB, RPM and Akai MPC
+zips): no `librtpmidid0`, `librtpmidid0-dev`, `-dbgsym` or source RPM packages.
+The collected files for uploading are placed in `packaging/publish/` with the
+distribution name in the filename.
 
 ## Usage
 
 ### From the project root
 
 ```bash
-# Build the main rtpmidid DEB and RPM packages and collect them in
+# Build the main rtpmidid DEB, RPM and MPC packages and collect them in
 # packaging/publish/
 make packages
 
-# Same, but also build the side products (libraries, debug symbols, source
-# RPMs and MPC zips)
+# Same, but also build the side products (libraries, debug symbols and source
+# RPMs)
 make packages-extras
 
 # Or use the packaging Makefile directly
@@ -56,13 +56,13 @@ make mpc ARCH=aarch64
 # Build both MPC generations
 make mpc-all
 
-# Build the main DEB and RPM packages for all distros/arches and collect them
-# in packaging/publish/
+# Build the main DEB, RPM and MPC packages for all distros/arches and collect
+# them in packaging/publish/
 make all
 
-# Build everything: main packages plus librtpmidid0, librtpmidid0-dev, dbgsyms,
-# source RPMs and MPC zips. packaging/publish/ still receives only the main
-# rtpmidid packages.
+# Build everything: main packages plus librtpmidid0, librtpmidid0-dev, dbgsyms
+# and source RPMs. packaging/publish/ still receives only the main rtpmidid
+# packages.
 make all-extras
 
 # Build side products for one distro/arch only
@@ -218,8 +218,7 @@ underscores:
 
 - `rtpmidid-<distro>-<arch>-<version>.deb`
 - `rtpmidid-<distro>-<arch>-<version>-<release>.rpm`
-- `rtpmidid-<version>-mpc-<arch>.zip` (when built, e.g. by `make mpc-all` or
-  `make all-extras`)
+- `rtpmidid-<version>-mpc-<arch>.zip` (built by `make all` and `make mpc-all`)
 
 Only the main `rtpmidid` package is collected: `librtpmidid0`,
 `librtpmidid0-dev`, `-dbgsym` packages and source RPMs are never copied to the

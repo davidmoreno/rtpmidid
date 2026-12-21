@@ -217,10 +217,11 @@ make docker-rpm DISTRO=fedora-44
 ```
 
 Packages are output to `packaging/dist/<distro>/<arch>/`. The main `rtpmidid`
-packages for release are also collected in `packaging/publish/` with the
-distribution and architecture in the filename. See `packaging/README.md` for
-supported distributions and architectures, and for `make packages-extras` to
-build the optional library/debug/source/MPC side products.
+packages for release (including the Akai MPC zips) are also collected in
+`packaging/publish/` with the distribution and architecture in the filename.
+See `packaging/README.md` for supported distributions and architectures, and
+for `make packages-extras` to build the optional library/debug/source side
+products.
 
 Build the Akai MPC standalone package (a zip with an `install.sh`, because MPC
 firmware has no package manager):
