@@ -42,7 +42,7 @@ rtpserverpeer_t::rtpserverpeer_t(io_bytes_reader &&buffer,
   // A peer that never completes the handshake (only one of the two INs arrived)
   // is not a session: drop it, or a retrying peer would leave one behind per
   // attempt.
-  arm_timer(std::chrono::seconds(5), false);
+  arm_timer(server->handshake_timeout, false);
   // Start the journal timers before any packet arrives, so a connection that
   // completes during the first data_ready() is not missed.
   journal_timer = std::make_unique<journal_timer_t>(*peer);
@@ -106,12 +106,27 @@ void rtpserverpeer_t::arm_timer(std::chrono::milliseconds delay,
 }
 
 void rtpserverpeer_t::rearm_ck_timeout() {
-  // If no signal in 60 secs, remove the peer
-  arm_timer(std::chrono::seconds(60), true);
+  // If no signal in the configured time, remove the peer
+  arm_timer(server->ck_timeout, true);
 }
 
 rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
   DEBUG("rtpserverpeer_t::operator=({} -> {})", id, other.id);
+  // We may be an existing peer being overwritten when erase() shifts the
+  // vector. Detach ourselves from what we hold now (the timer callback and the
+  // peer signals capture this) before taking the moved peer's state: the old
+  // peer's destructor sends its goodbyes and emits status changes, and with
+  // `id` already the moved peer's those would remove the wrong peer, or this
+  // very object, while the assignment is running.
+  this->send_event_connection.disconnect();
+  this->status_change_event_connection.disconnect();
+  this->ck_event_connection.disconnect();
+  this->midi_event_connection.disconnect();
+  this->timer_connection.disable();
+  this->timer_armed = false;
+  this->journal_timer.reset();
+  this->peer.reset();
+
   this->id = other.id;
   this->address = std::move(other.address);
   this->server = std::move(other.server);

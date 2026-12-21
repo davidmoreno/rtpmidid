@@ -81,15 +81,12 @@ rtpserver_t::~rtpserver_t() {
   }
 }
 
-/// The source address of a packet, as the address of the peer control port.
-///
-/// Apple's protocol puts the data port right after the control port, so an IN
-/// or data packet arriving at our MIDI port comes from the peer data port, and
-/// must still identify the same peer as the IN arriving at our control port.
-static int peer_control_port(const network_address_t &addr,
-                             rtppeer_t::port_e port) {
+int rtpmidid::peer_control_port(const network_address_t &addr,
+                                rtppeer_t::port_e port) {
   if (port == rtppeer_t::MIDI_PORT) {
-    return addr.port() - 1;
+    // A peer with a data port has a control port below it; clamp instead of
+    // returning -1 for a malformed packet claiming to come from port 0.
+    return addr.port() > 0 ? addr.port() - 1 : 0;
   }
   return addr.port();
 }
@@ -179,7 +176,10 @@ void rtpserver_t::data_ready(const io_bytes_reader &data,
   io_bytes_reader buffer(data);
   auto peer = find_peer_by_packet(buffer, addr, port);
   if (peer) {
-    peer->peer->data_ready(std::move(buffer), port);
+    // Keep the peer alive: a BY tears the connection down, which removes the
+    // rtpserverpeer_t (and with it the last reference) while data_ready runs.
+    auto keepalive = peer->peer;
+    keepalive->data_ready(std::move(buffer), port);
   } else {
     if (rtppeer_t::is_command(buffer) && buffer.start[2] == 'I' &&
         buffer.start[3] == 'N') {

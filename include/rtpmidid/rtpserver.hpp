@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <rtpmidid/poller.hpp>
@@ -43,6 +44,11 @@ public:
   std::vector<rtpserverpeer_t> peers;
 
   std::string name;
+  /// Time a peer has to complete the two-port handshake before it is dropped.
+  /// Public so tests can shorten it.
+  std::chrono::milliseconds handshake_timeout{5000};
+  /// Silence (no CK and no status change) before a connected peer is dropped.
+  std::chrono::milliseconds ck_timeout{60000};
   udppeer_t control;
   udppeer_t midi;
   udppeer_t::on_read_t::connection_t on_read_control;
@@ -74,4 +80,11 @@ public:
                                              rtppeer_t::port_e port);
   rtpserverpeer_t *find_peer_by_ssrc(uint32_t ssrc);
 };
+
+/// The source address of a packet, as the address of the peer control port.
+///
+/// Apple's protocol puts the data port right after the control port, so an IN
+/// or data packet arriving at our MIDI port comes from the peer data port, and
+/// must still identify the same peer as the IN arriving at our control port.
+int peer_control_port(const network_address_t &addr, rtppeer_t::port_e port);
 } // namespace rtpmidid

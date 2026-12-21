@@ -19,8 +19,15 @@
 #include "../tests/test_case.hpp"
 #include "../tests/test_utils.hpp"
 #include "rtpmidid/iobytes.hpp"
+#include <chrono>
+#include <netinet/in.h>
+#include <rtpmidid/networkaddress.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/rtpserver.hpp>
+#include <rtpmidid/rtpserverpeer.hpp>
+#include <sys/socket.h>
+
+using namespace std::chrono_literals;
 
 auto connect_msg = hex_to_bin("FF FF 'IN'"
                               "0000 0002"    // Protocol
@@ -39,6 +46,14 @@ auto midi_msg = hex_to_bin("80 61"
                            "0000 0000"     // timestamp
                            "00 BE EF 00"   // dest SSRC -- will be changed
                            "03 90 60 7f"); // Lenght + data
+
+// Keepalive from the peer: count 2, so the peer only measures latency and
+// sends no response.
+auto ck_msg = hex_to_bin("FF FF 'CK'"
+                         "00 BE EF 00"           // Remote SSRC
+                         "02 00 0000"            // Count 2, pad
+                         "0000 0000 0000 0000"   // ck1
+                         "0000 0000 0000 0000"); // ck2
 
 // Another peer
 auto connect_msg2 = hex_to_bin("FF FF 'IN'"
@@ -311,12 +326,10 @@ void test_same_token_other_ip_is_a_new_peer() {
   midi2.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
 
   ASSERT_EQUAL(server.peers.size(), 2);
-  bool found_other_ip = false;
-  for (auto &peer : server.peers) {
-    if (peer.address.ip() == "::ffff:127.0.0.2")
-      found_other_ip = true;
-  }
-  ASSERT_TRUE(found_other_ip);
+  // Compare the two addresses instead of a formatted string: the textual form
+  // depends on the socket family (a dual-stack socket shows IPv4 as
+  // ::ffff:a.b.c.d), and this needs no assumption beyond 127/8 being local.
+  ASSERT_NOT_EQUAL(server.peers[0].address.ip(), server.peers[1].address.ip());
 }
 
 // The same peer restarting its stream (same address and token, new SSRC) keeps
@@ -363,6 +376,202 @@ void test_restart_same_connection_resets_stream() {
   ASSERT_EQUAL(midi_io.data[5], 0x00);
 }
 
+/// The peer control port of a packet source: data packets come from the peer
+/// data port, which is the control port plus one.
+void test_peer_control_port() {
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(5000);
+  rtpmidid::network_address_t control_like((sockaddr *)&addr, sizeof(addr));
+  ASSERT_EQUAL(
+      rtpmidid::peer_control_port(control_like, rtpmidid::rtppeer_t::MIDI_PORT),
+      4999);
+  ASSERT_EQUAL(rtpmidid::peer_control_port(control_like,
+                                           rtpmidid::rtppeer_t::CONTROL_PORT),
+               5000);
+
+  // A malformed packet claiming to come from port 0 must not give -1.
+  sockaddr_in zero{};
+  zero.sin_family = AF_INET;
+  zero.sin_port = 0;
+  rtpmidid::network_address_t zero_like((sockaddr *)&zero, sizeof(zero));
+  ASSERT_EQUAL(
+      rtpmidid::peer_control_port(zero_like, rtpmidid::rtppeer_t::MIDI_PORT),
+      0);
+}
+
+/// A peer that only sends one of the two INs is not a session: it is dropped
+/// when the handshake timeout expires, and told so with a BY.
+void test_half_handshake_is_reaped() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.handshake_timeout = 80ms;
+  server.ck_timeout = 10s;
+
+  test_client_t control(0, server.port());
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONTROL_CONNECTED);
+
+  poller_wait_until([&] { return server.peers.empty(); }, 1000ms);
+  ASSERT_TRUE(server.peers.empty());
+
+  // The OK, then the goodbye.
+  rtpmidid::io_bytes_static<64> buffer;
+  rtpmidid::io_bytes_reader reader(buffer.start, buffer.size());
+  control.recv(std::move(reader));
+  ASSERT_EQUAL(command_of(reader), "OK");
+  rtpmidid::io_bytes_reader reader2(buffer.start, buffer.size());
+  control.recv(std::move(reader2));
+  ASSERT_EQUAL(command_of(reader2), "BY");
+}
+
+/// A completed handshake cancels the handshake timeout: the peer is a session
+/// now and is only dropped when its keepalive timeout expires.
+void test_handshake_timeout_does_not_reap_a_connected_peer() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.handshake_timeout = 80ms;
+  server.ck_timeout = 10s;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  poller_wait_for(200ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+}
+
+/// A connected peer that goes silent (no CK, as a peer that vanished after a
+/// network drop) is dropped when its keepalive timeout expires.
+void test_silent_peer_is_dropped_after_ck_timeout() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 80ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  poller_wait_until([&] { return server.peers.empty(); }, 1000ms);
+  ASSERT_TRUE(server.peers.empty());
+}
+
+/// A CK from the peer restarts its keepalive timeout, and the peer is dropped
+/// once the restarted timeout expires as well.
+void test_ck_rearms_the_peer_timeout() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.handshake_timeout = 5s;
+  server.ck_timeout = 300ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  poller_wait_for(150ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  midi.send(rtpmidid::io_bytes_reader(ck_msg.start, ck_msg.size()));
+
+  // At ~370 ms the original deadline (300 ms) has passed, the restarted one
+  // (~450 ms) has not.
+  poller_wait_for(220ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  poller_wait_until([&] { return server.peers.empty(); }, 1000ms);
+  ASSERT_TRUE(server.peers.empty());
+}
+
+/// A peer added to the server moves the others (the peers vector grows): their
+/// timers must keep the original deadline instead of starting a fresh one, or
+/// a peer that is constantly next to a new connection is never reaped.
+void test_peer_timer_deadline_survives_other_peers_connecting() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 300ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  auto first_id = server.peers[0].id;
+
+  poller_wait_for(150ms);
+  test_client_t control2(0, server.port());
+  test_client_t midi2(control2.local_port + 1, server.port() + 1);
+  control2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  midi2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  ASSERT_EQUAL(server.peers.size(), 2);
+  auto second_id = server.peers[1].id;
+
+  // The first peer's deadline was ~0 + 300 ms. A fresh 300 ms from the move
+  // (~150 + 300 ms) would keep it alive past this wait.
+  poller_wait_until(
+      [&] { return server.find_peer_data_by_id(first_id) == nullptr; }, 250ms);
+  ASSERT_TRUE(server.find_peer_data_by_id(first_id) == nullptr);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].id, second_id);
+}
+
+/// Erasing a peer shifts the following ones into its slot. The moved-in peer
+/// must not inherit the timer of the peer that was there, and the overwritten
+/// peer's timer must be cancelled, not left to fire on the new occupant.
+void test_remove_peer_does_not_leave_the_old_timer() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 200ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+
+  test_client_t control2(0, server.port());
+  test_client_t midi2(control2.local_port + 1, server.port() + 1);
+  control2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  midi2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  ASSERT_EQUAL(server.peers.size(), 2);
+
+  auto first_id = server.peers[0].id;
+  auto second_id = server.peers[1].id;
+  // The second peer between its timer firing and re-arming: no timer of its
+  // own, while the first peer does have one.
+  server.peers[1].timer_armed = false;
+  ASSERT_NOT_EQUAL(server.peers[0].timer_connection.id, 0);
+
+  server.remove_peer(first_id);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].id, second_id);
+  ASSERT_FALSE(server.peers[0].timer_armed);
+  ASSERT_EQUAL(server.peers[0].timer_connection.id, 0);
+
+  // The removed peer's timer must not fire on the shifted peer.
+  poller_wait_for(400ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].id, second_id);
+  ASSERT_TRUE(server.peers[0].peer->is_connected());
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_several_connect_to_server),
@@ -372,6 +581,13 @@ int main(int argc, char **argv) {
       TEST(test_midi_in_first_keeps_control_address),
       TEST(test_same_token_other_ip_is_a_new_peer),
       TEST(test_restart_same_connection_resets_stream),
+      TEST(test_peer_control_port),
+      TEST(test_half_handshake_is_reaped),
+      TEST(test_handshake_timeout_does_not_reap_a_connected_peer),
+      TEST(test_silent_peer_is_dropped_after_ck_timeout),
+      TEST(test_ck_rearms_the_peer_timeout),
+      TEST(test_peer_timer_deadline_survives_other_peers_connecting),
+      TEST(test_remove_peer_does_not_leave_the_old_timer),
   };
 
   testcase.run(argc, argv);

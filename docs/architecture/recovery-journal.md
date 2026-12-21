@@ -707,6 +707,18 @@ Still to come:
       is not a new connection, and only a new SSRC restarts the stream
       (`test_duplicate_in_is_not_a_new_connection`,
       `test_restart_same_connection_resets_stream`, `tests/test_rtpserver.cpp`).
+- [x] Server peer timers: a half-handshake peer is reaped when the handshake
+      timeout expires (`test_half_handshake_is_reaped`), a connected peer when
+      the CK timeout expires unless a `'CK'` restarts it
+      (`test_silent_peer_is_dropped_after_ck_timeout`,
+      `test_ck_rearms_the_peer_timeout`), and the deadlines survive the peers
+      vector reallocating or shifting
+      (`test_peer_timer_deadline_survives_other_peers_connecting`,
+      `test_remove_peer_does_not_leave_the_old_timer`) —
+      `tests/test_rtpserver.cpp`.
+- [x] The poller removes a fired timer before running the callback, so a
+      callback can cancel its own timer, re-arm it, add timers or destroy the
+      owner (`tests/test_poller.cpp`).
 
 Manual interop matrix (document results in the PR):
 

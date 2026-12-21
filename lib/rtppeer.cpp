@@ -100,7 +100,6 @@ void rtppeer_t::reset_session() {
   // sequence numbers and starts with an empty journal.
   recovery_journal.session_end(midi_event);
   recovery_journal.reset();
-  remote_seq_nr = 0;
   running_status = 0;
   sysex.clear();
 }
