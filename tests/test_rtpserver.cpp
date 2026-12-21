@@ -162,6 +162,14 @@ void test_connect_disconnect_send() {
   ASSERT_EQUAL(midi_io.pos(), 6);
 }
 
+// Same initiator token, same remote name, but a new remote SSRC: the peer
+// restarted its session on the same address (issue #143).
+auto connect_msg_same_peer_new_ssrc = hex_to_bin("FF FF 'IN'"
+                                                 "0000 0002"
+                                                 "00 12 34 00"
+                                                 "00 DE AD 00"
+                                                 "'first' 00");
+
 static std::string command_of(const rtpmidid::io_bytes_reader &data) {
   if (data.size() < 4)
     return "";
@@ -311,6 +319,50 @@ void test_same_token_other_ip_is_a_new_peer() {
   ASSERT_TRUE(found_other_ip);
 }
 
+// The same peer restarting its stream (same address and token, new SSRC) keeps
+// the connection, but the old stream state is dropped: notes still sounding are
+// silenced, so the new session does not inherit them.
+void test_restart_same_connection_resets_stream() {
+  rtpmidid::rtpserver_t server("test", "0");
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+
+  rtpmidid::io_bytes_writer_static<64> midi_io;
+  auto midi_connection =
+      server.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+        midi_io.copy_from(pb.start, pb.size());
+      });
+
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(midi_msg.start, midi_msg.size()));
+  ASSERT_EQUAL(midi_io.pos(), 3);
+
+  // A retransmitted IN with the same SSRC is the same session: no reset.
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(midi_io.pos(), 3);
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  // The remote restarted the stream on the same connection.
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg_same_peer_new_ssrc.start,
+                                connect_msg_same_peer_new_ssrc.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg_same_peer_new_ssrc.start,
+                                      connect_msg_same_peer_new_ssrc.size()));
+
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+  // The note that was sounding got its NoteOff.
+  ASSERT_EQUAL(midi_io.pos(), 6);
+  ASSERT_EQUAL(midi_io.data[3], 0x80);
+  ASSERT_EQUAL(midi_io.data[4], 0x60);
+  ASSERT_EQUAL(midi_io.data[5], 0x00);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_several_connect_to_server),
@@ -319,6 +371,7 @@ int main(int argc, char **argv) {
       TEST(test_in_from_new_port_is_a_new_peer),
       TEST(test_midi_in_first_keeps_control_address),
       TEST(test_same_token_other_ip_is_a_new_peer),
+      TEST(test_restart_same_connection_resets_stream),
   };
 
   testcase.run(argc, argv);

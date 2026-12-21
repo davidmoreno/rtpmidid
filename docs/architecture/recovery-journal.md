@@ -412,6 +412,17 @@ waiting for any journal, and it uses the same state that tracks CC 120/123-127 a
 the Reset State commands (System Reset, GM/GM2/DLS SysEx), which clear it because
 they make earlier note commands not N-active (RFC 6295 Appendix A.1).
 
+A remote may also restart its stream on the **same** connection: same initiator
+token, same source IP and control port, but a new remote SSRC (and possibly a new
+name). The server matches sessions on `(token, source IP, control port)`, so this
+is the same peer; `rtppeer_t::reset_session()` ends the old stream the same way
+(`session_end()` + `recovery_journal.reset()`, plus the sequence tracking and the
+running status) but keeps the connection status, so the listeners above see no
+new peer and allocate nothing. The old stream's sounding notes are silenced, and
+the new stream's first packet starts a fresh journal: otherwise `observe()` would
+read the restarted sequence numbers as duplicates and the loss accounting (and
+the guard/repair decisions that depend on it) would be wrong until wrap-around.
+
 ## 5. Library API
 
 New files, both LGPL like the rest of `lib/`:
@@ -692,6 +703,10 @@ Still to come:
       `test_goodbye_silences_sounding_notes` (`BY` on both ports) and
       `test_connect_disconnect_send` (`tests/test_rtpserver.cpp`, the socket to
       `midi_event` path) assert the NoteOff and that nothing else is emitted.
+- [x] A re-`IN` on the same connection (same token, source IP and control port)
+      is not a new connection, and only a new SSRC restarts the stream
+      (`test_duplicate_in_is_not_a_new_connection`,
+      `test_restart_same_connection_resets_stream`, `tests/test_rtpserver.cpp`).
 
 Manual interop matrix (document results in the PR):
 

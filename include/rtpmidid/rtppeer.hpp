@@ -138,6 +138,10 @@ public:
   bool is_disconnected() { return status & DISCONNECTED; }
   static bool is_disconnected(status_e st) { return st & DISCONNECTED; }
   void reset();
+  /// End the incoming stream state (notes, journal, sequence tracking) because
+  /// the remote started a new session on the same connection, keeping the
+  /// connection status and the session identifiers.
+  void reset_session();
   void data_ready(io_bytes_reader &&, port_e port);
   void disconnect();
 

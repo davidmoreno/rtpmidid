@@ -93,6 +93,18 @@ void rtppeer_t::reset() {
   recovery_journal.reset();
 }
 
+void rtppeer_t::reset_session() {
+  // The remote restarted its stream on the same connection (same initiator
+  // token, same address and ports) with a new remote SSRC: the notes of the old
+  // stream will never get their NoteOff, and the new stream has its own
+  // sequence numbers and starts with an empty journal.
+  recovery_journal.session_end(midi_event);
+  recovery_journal.reset();
+  remote_seq_nr = 0;
+  running_status = 0;
+  sysex.clear();
+}
+
 void rtppeer_t::data_ready(io_bytes_reader &&buffer, port_e port) {
   if (port == CONTROL_PORT) {
     if (is_command(buffer)) {
@@ -232,6 +244,12 @@ void rtppeer_t::parse_command_in(io_bytes_reader &buffer, port_e port) {
   if (status != NOT_CONNECTED) {
     DEBUG("Peer {} re-sent IN, status {} -> accepting anew", remote_name,
           status);
+    // A new remote SSRC is a new stream. A rename alone is not: the notes of
+    // the same stream are still sounding and must not be silenced by a cosmetic
+    // change.
+    if (new_remote_ssrc != remote_ssrc) {
+      reset_session();
+    }
   }
 
   initiator_id = new_initiator_id;
