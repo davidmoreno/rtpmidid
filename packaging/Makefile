@@ -123,10 +123,12 @@ help:
 deb:
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile deb-$(if $(DISTRO),$(DISTRO),$(DEB_DEFAULT_DISTRO))-$(if $(ARCH),$(ARCH),$(DEB_DEFAULT_ARCH))
 
-# Build for all distro/arch combinations
+# Build for all distro/arch combinations (debian:bookworm-slim has no riscv64 image)
 deb-all:
 	@for distro in $(DEB_DISTROS); do \
-		for arch in $(DEB_ARCHES); do \
+		arches="$(DEB_ARCHES)"; \
+		if [ "$$distro" = "debian-bookworm" ]; then arches="amd64 arm64 armhf"; fi; \
+		for arch in $$arches; do \
 			echo "Building for $$distro/$$arch..."; \
 			$(MAKE) deb-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || true; \
 		done; \
@@ -136,13 +138,8 @@ deb-all:
 # Handle distro names with dots (e.g., ubuntu-24.04)
 deb-%:
 	@distro_arch=$(subst deb-,,$@); \
-	if echo "$$distro_arch" | grep -q "ubuntu-"; then \
-		distro=$$(echo $$distro_arch | sed 's/-amd64$$//' | sed 's/-arm64$$//' | sed 's/-armhf$$//'); \
-		arch=$$(echo $$distro_arch | sed 's/^.*-//'); \
-	else \
-		distro=$$(echo $$distro_arch | cut -d- -f1-2); \
-		arch=$$(echo $$distro_arch | cut -d- -f3-); \
-	fi; \
+	arch=$$(echo $$distro_arch | sed 's/^.*-//'); \
+	distro=$${distro_arch%-$$arch}; \
 	$(MAKE) -f $(PACKAGING_DIR)/Makefile _deb-internal DISTRO=$$distro ARCH=$$arch
 
 # Internal target that does the actual work
@@ -204,15 +201,19 @@ _deb-internal:
 			$(PACKAGING_DIR)/ \
 	); \
 	\
-	# Create output directory for packages \
-	mkdir -p /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+	# Create output directory for packages (world-writable: the container user \
+	# may not share the host uid, e.g. ubuntu images already own uid 1000) \
+	mkdir -p $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
+	chmod 777 $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 	\
 	# Run container to build package \
+	# RTPMIDID_VERSION comes from the host git; see the variable definition. \
 	# Mount source with :z flag for SELinux compatibility \
 	docker run --rm \
 		--platform $$platform \
 		-v $(SOURCE_DIR):/source:z \
-		-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+		-v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH):/output:z \
+		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 		-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 		-u builder \
 		$(IMAGE_NAME) \
@@ -222,7 +223,8 @@ _deb-internal:
 		docker run --rm \
 			--platform $$platform \
 			-v $(SOURCE_DIR):/source:z \
-			-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+			-v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH):/output:z \
+			-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 			-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 			$(IMAGE_NAME) \
 			$(BUILD_SCRIPT) \
@@ -231,12 +233,12 @@ _deb-internal:
 	# Copy package files to dist directory, and fail if there are none: the
 	# build script can die before producing anything, and silently reporting
 	# success hides that.
-	if [ -d /tmp/rtpmidid-output-$(DISTRO)-$(ARCH) ] && ls /tmp/rtpmidid-output-$(DISTRO)-$(ARCH)/*.deb >/dev/null 2>&1; then \
-		cp -v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH)/*.deb $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/; \
-		rm -rf /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+	if [ -d $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH) ] && ls $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.deb >/dev/null 2>&1; then \
+		cp -v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.deb $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/; \
+		rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 		echo "Package built successfully: $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/"; \
 	else \
-		rm -rf /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+		rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 		echo "ERROR: no .deb files were produced, see the output above"; \
 		exit 1; \
 	fi
@@ -314,15 +316,17 @@ _rpm-internal:
 			$(PACKAGING_DIR)/ \
 	); \
 	\
-	# Create output directory for packages \
-	mkdir -p /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+	# Create output directory for packages (world-writable: the container user \
+	# may not share the host uid, e.g. ubuntu images already own uid 1000) \
+	mkdir -p $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
+	chmod 777 $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 	\
 	# Run container to build package \
 	# RTPMIDID_VERSION comes from the host git; see the variable definition. \
 	docker run --rm \
 		--platform $$platform \
 		-v $(SOURCE_DIR):/source:z \
-		-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+		-v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH):/output:z \
 		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 		-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 		-u builder \
@@ -333,7 +337,7 @@ _rpm-internal:
 		docker run --rm \
 			--platform $$platform \
 			-v $(SOURCE_DIR):/source:z \
-			-v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH):/output:z \
+			-v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH):/output:z \
 			-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 			-e RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) \
 			$(IMAGE_NAME) \
@@ -343,12 +347,12 @@ _rpm-internal:
 	# Copy .rpm files to dist directory, and fail if there are none: the build
 	# script can die before producing anything, and silently reporting success
 	# hides that.
-	if [ -d /tmp/rtpmidid-output-$(DISTRO)-$(ARCH) ] && ls /tmp/rtpmidid-output-$(DISTRO)-$(ARCH)/*.rpm >/dev/null 2>&1; then \
-		cp -v /tmp/rtpmidid-output-$(DISTRO)-$(ARCH)/*.rpm $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/; \
-		rm -rf /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+	if [ -d $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH) ] && ls $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.rpm >/dev/null 2>&1; then \
+		cp -v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.rpm $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/; \
+		rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 		echo "Package built successfully: $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/"; \
 	else \
-		rm -rf /tmp/rtpmidid-output-$(DISTRO)-$(ARCH); \
+		rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 		echo "ERROR: no .rpm files were produced, see the output above"; \
 		exit 1; \
 	fi
@@ -402,12 +406,12 @@ _mpc-internal:
 		--tag $(IMAGE_NAME) \
 		--file $(PACKAGING_DIR)/$(DOCKERFILE) $(DOCKER_BUILD_ARGS) \
 		$(PACKAGING_DIR)/; \
-	mkdir -p /tmp/rtpmidid-output-mpc-$(ARCH) $(RELEASES_DIR)/.cache; \
-	chmod 777 $(RELEASES_DIR)/.cache 2>/dev/null || true; \
+	mkdir -p $(RELEASES_DIR)/.output-mpc-$(ARCH) $(RELEASES_DIR)/.cache; \
+	chmod 777 $(RELEASES_DIR)/.cache $(RELEASES_DIR)/.output-mpc-$(ARCH) 2>/dev/null || true; \
 	docker run --rm \
 		--platform $$platform \
 		-v $(SOURCE_DIR):/source:z \
-		-v /tmp/rtpmidid-output-mpc-$(ARCH):/output:z \
+		-v $(RELEASES_DIR)/.output-mpc-$(ARCH):/output:z \
 		-v $(RELEASES_DIR)/.cache:/cache:z \
 		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 		-e MPC_CACHE=/cache/$(ARCH) \
@@ -416,17 +420,17 @@ _mpc-internal:
 	docker run --rm \
 		--platform $$platform \
 		-v $(SOURCE_DIR):/source:z \
-		-v /tmp/rtpmidid-output-mpc-$(ARCH):/output:z \
+		-v $(RELEASES_DIR)/.output-mpc-$(ARCH):/output:z \
 		-v $(RELEASES_DIR)/.cache:/cache:z \
 		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
 		-e MPC_CACHE=/cache/$(ARCH) \
 		$(IMAGE_NAME) $(BUILD_SCRIPT); \
-	if ls /tmp/rtpmidid-output-mpc-$(ARCH)/*.zip >/dev/null 2>&1; then \
-		cp -v /tmp/rtpmidid-output-mpc-$(ARCH)/*.zip $(RELEASES_DIR)/mpc-$(ARCH)/; \
-		rm -rf /tmp/rtpmidid-output-mpc-$(ARCH); \
+	if ls $(RELEASES_DIR)/.output-mpc-$(ARCH)/*.zip >/dev/null 2>&1; then \
+		cp -v $(RELEASES_DIR)/.output-mpc-$(ARCH)/*.zip $(RELEASES_DIR)/mpc-$(ARCH)/; \
+		rm -rf $(RELEASES_DIR)/.output-mpc-$(ARCH); \
 		echo "Package built successfully: $(RELEASES_DIR)/mpc-$(ARCH)/"; \
 	else \
-		rm -rf /tmp/rtpmidid-output-mpc-$(ARCH); \
+		rm -rf $(RELEASES_DIR)/.output-mpc-$(ARCH); \
 		echo "ERROR: no .zip was produced, see the output above"; \
 		exit 1; \
 	fi
