@@ -191,10 +191,15 @@ name=Network Export
 Download `docker-compose.yaml` and `default.ini` from the repository, then run:
 
 ```bash
+docker compose pull
 docker compose up -d
 ```
 
-This will build the image and start the container. The container uses host networking for mDNS/Avahi support and mounts your ALSA MIDI devices.
+This pulls the published multi-arch image (`ghcr.io/davidmoreno/rtpmidid:latest`
+for `amd64`, `arm64` and `arm/v7`) and starts the container. The container uses
+host networking for mDNS/Avahi support and mounts your ALSA MIDI devices. See
+`DOCKER.md` for `docker run` and configuration details; use `docker compose
+build` instead of `pull` to build the image locally.
 
 View logs with:
 

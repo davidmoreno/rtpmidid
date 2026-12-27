@@ -124,15 +124,22 @@ deb:
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile deb-$(if $(DISTRO),$(DISTRO),$(DEB_DEFAULT_DISTRO))-$(if $(ARCH),$(ARCH),$(DEB_DEFAULT_ARCH))
 
 # Build for all distro/arch combinations (debian:bookworm-slim has no riscv64 image)
+# Failed combinations are reported and make the target fail at the end: a
+# missing or broken architecture must not be silently collected/published.
 deb-all:
-	@for distro in $(DEB_DISTROS); do \
+	@failed=""; \
+	for distro in $(DEB_DISTROS); do \
 		arches="$(DEB_ARCHES)"; \
 		if [ "$$distro" = "debian-bookworm" ]; then arches="amd64 arm64 armhf"; fi; \
 		for arch in $$arches; do \
 			echo "Building for $$distro/$$arch..."; \
-			$(MAKE) deb-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || true; \
+			$(MAKE) deb-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || failed="$$failed $$distro/$$arch"; \
 		done; \
-	done
+	done; \
+	if [ -n "$$failed" ]; then \
+		echo "ERROR: failed Debian builds:$$failed"; \
+		exit 1; \
+	fi
 
 # Generic target for any distro-arch combination
 # Handle distro names with dots (e.g., ubuntu-24.04)
@@ -149,6 +156,9 @@ _deb-internal:
 		echo "ERROR: no Dockerfile for $(DISTRO) (expected $(PACKAGING_DIR)/$(DOCKERFILE))"; \
 		exit 1; \
 	fi
+	@# Start clean: stale packages or output from a previous/failed build must
+	@# never survive into a new release.
+	@rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH) $(RELEASES_DIR)/$(DISTRO)/$(ARCH)
 	@mkdir -p $(RELEASES_DIR)/$(DISTRO)/$(ARCH)
 	@echo "Updating changelog with version from git tags..."
 	@# NOTE: .git can be a directory or a file (git worktrees/submodules), so use
@@ -232,8 +242,23 @@ _deb-internal:
 	\
 	# Copy package files to dist directory, and fail if there are none: the
 	# build script can die before producing anything, and silently reporting
-	# success hides that.
+	# success hides that. Verify each package really has the requested
+	# architecture: a cross-build that silently fell back to another platform
+	# must fail here, not end up mislabelled in a release.
 	if [ -d $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH) ] && ls $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.deb >/dev/null 2>&1; then \
+		if ! command -v dpkg-deb >/dev/null 2>&1; then \
+			echo "ERROR: dpkg-deb is required to verify the architecture of the built packages"; \
+			rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
+			exit 1; \
+		fi; \
+		for deb in $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.deb; do \
+			deb_arch=$$(dpkg-deb -f "$$deb" Architecture 2>/dev/null); \
+			if [ "$$deb_arch" != "$(ARCH)" ]; then \
+				echo "ERROR: $$deb has Architecture $$deb_arch, expected $(ARCH); refusing to copy"; \
+				rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
+				exit 1; \
+			fi; \
+		done; \
 		cp -v $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH)/*.deb $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/; \
 		rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH); \
 		echo "Package built successfully: $(RELEASES_DIR)/$(DISTRO)/$(ARCH)/"; \
@@ -268,12 +293,17 @@ rpm:
 	$(MAKE) rpm-$$distro-$$arch
 
 rpm-all:
-	@for distro in $(RPM_DISTROS); do \
+	@failed=""; \
+	for distro in $(RPM_DISTROS); do \
 		for arch in $(RPM_ARCHES); do \
 			echo "Building for $$distro/$$arch..."; \
-			$(MAKE) rpm-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || true; \
+			$(MAKE) rpm-$$distro-$$arch RTPMIDID_EXTRAS=$(RTPMIDID_EXTRAS) || failed="$$failed $$distro/$$arch"; \
 		done; \
-	done
+	done; \
+	if [ -n "$$failed" ]; then \
+		echo "ERROR: failed RPM builds:$$failed"; \
+		exit 1; \
+	fi
 
 # Generic target for any RPM distro-arch combination
 rpm-%:
@@ -289,6 +319,7 @@ _rpm-internal:
 		echo "ERROR: no Dockerfile for $(DISTRO) (expected $(PACKAGING_DIR)/$(DOCKERFILE))"; \
 		exit 1; \
 	fi
+	@rm -rf $(RELEASES_DIR)/.output-$(DISTRO)-$(ARCH) $(RELEASES_DIR)/$(DISTRO)/$(ARCH)
 	@mkdir -p $(RELEASES_DIR)/$(DISTRO)/$(ARCH)
 	@platform=$(call get_platform); \
 	if [ -z "$$platform" ]; then \
@@ -372,10 +403,15 @@ mpc:
 	@$(MAKE) mpc-$(if $(ARCH),$(ARCH),$(MPC_DEFAULT_ARCH))
 
 mpc-all:
-	@for arch in $(MPC_ARCHES); do \
+	@failed=""; \
+	for arch in $(MPC_ARCHES); do \
 		echo "Building for mpc-$$arch..."; \
-		$(MAKE) mpc-$$arch || true; \
-	done
+		$(MAKE) mpc-$$arch || failed="$$failed mpc-$$arch"; \
+	done; \
+	if [ -n "$$failed" ]; then \
+		echo "ERROR: failed MPC builds:$$failed"; \
+		exit 1; \
+	fi
 
 mpc-%:
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile _mpc-internal ARCH=$*
@@ -392,6 +428,7 @@ _mpc-internal:
 		exit 1; \
 	fi; \
 	echo "Using Docker platform: $$platform"; \
+	rm -rf $(RELEASES_DIR)/.output-mpc-$(ARCH) $(RELEASES_DIR)/mpc-$(ARCH); \
 	mkdir -p $(RELEASES_DIR)/mpc-$(ARCH); \
 	builder=$$(docker buildx ls 2>/dev/null | grep -q "multiarch" && echo "multiarch" || echo "default"); \
 	docker buildx build \
@@ -452,32 +489,48 @@ all-extras:
 # arch in the filename.
 _collect-publish:
 	@echo "Collecting main rtpmidid packages for publishing..."
+	@if ! command -v dpkg-deb >/dev/null 2>&1; then \
+		echo "ERROR: dpkg-deb is required to collect and verify .deb packages" >&2; \
+		exit 1; \
+	fi
 	@rm -rf $(PUBLISH_DIR); \
 	mkdir -p $(PUBLISH_DIR); \
 	\
-	# Process DEB packages \
+	# Process DEB packages: read the control metadata instead of parsing the \
+	# filename, and refuse to collect a package whose architecture does not \
+	# match the directory it was built for. Otherwise a wrong-arch .deb gets \
+	# silently renamed into something like \
+	# rtpmidid-debian-trixie-arm64-..._armhf.deb. \
 	for distro in $(DEB_DISTROS); do \
 		for arch in $(DEB_ARCHES); do \
 			dist_dir=$(RELEASES_DIR)/$$distro/$$arch; \
-			if [ -d $$dist_dir ]; then \
-				# Find main rtpmidid package (not librtpmidid0 or dbgsym) \
-				main_pkg=$$(ls $$dist_dir/rtpmidid_*.deb 2>/dev/null | grep -v dbgsym | head -1); \
-				if [ -n "$$main_pkg" ]; then \
-					# Extract filename and rename: rtpmidid_<version>_<arch>.deb -> rtpmidid-<distro>-<arch>-<version>.deb \
-					basename_pkg=$$(basename $$main_pkg); \
-					# Remove .deb extension, then extract version (everything between rtpmidid_ and _<arch>) \
-					without_ext=$$(echo $$basename_pkg | sed 's/\.deb$$//'); \
-					# Extract version by removing rtpmidid_ prefix and _<arch> suffix \
-					# Use a more robust pattern that escapes the arch properly \
-					arch_pattern="_$$arch"; \
-					version=$$(echo $$without_ext | sed 's/^rtpmidid_//' | sed "s/$$arch_pattern\$$//"); \
-					# Convert dots to underscores in distro name for filename \
-					distro_safe=$$(echo $$distro | sed 's/\./_/g'); \
-					# Construct new filename: rtpmidid-<distro>-<arch>-<version>.deb \
-					new_name="rtpmidid-$$distro_safe-$$arch-$$version.deb"; \
-					cp -v $$main_pkg $(PUBLISH_DIR)/$$new_name; \
-					echo "  Collected: $$distro/$$arch -> $$new_name"; \
+			[ -d $$dist_dir ] || continue; \
+			main_pkg=""; \
+			for deb in $$dist_dir/rtpmidid_*.deb; do \
+				[ -f "$$deb" ] || continue; \
+				deb_pkg=$$(dpkg-deb -f "$$deb" Package 2>/dev/null); \
+				[ "$$deb_pkg" = "rtpmidid" ] || continue; \
+				deb_arch=$$(dpkg-deb -f "$$deb" Architecture 2>/dev/null); \
+				if [ "$$deb_arch" != "$$arch" ]; then \
+					echo "ERROR: $$deb has Architecture $$deb_arch, expected $$arch" >&2; \
+					exit 1; \
 				fi; \
+				if [ -n "$$main_pkg" ]; then \
+					echo "ERROR: multiple rtpmidid .deb files for $$distro/$$arch: $$main_pkg and $$deb" >&2; \
+					exit 1; \
+				fi; \
+				main_pkg=$$deb; \
+			done; \
+			if [ -n "$$main_pkg" ]; then \
+				version=$$(dpkg-deb -f "$$main_pkg" Version 2>/dev/null); \
+				if [ -z "$$version" ]; then \
+					echo "ERROR: cannot read Version from $$main_pkg" >&2; \
+					exit 1; \
+				fi; \
+				distro_safe=$$(echo $$distro | sed 's/\./_/g'); \
+				new_name="rtpmidid-$$distro_safe-$$arch-$$version.deb"; \
+				cp -v "$$main_pkg" $(PUBLISH_DIR)/$$new_name; \
+				echo "  Collected: $$distro/$$arch -> $$new_name"; \
 			fi; \
 		done; \
 	done; \

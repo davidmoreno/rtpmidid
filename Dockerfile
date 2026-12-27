@@ -1,6 +1,10 @@
 # Multi-stage build for rtpmidid - slim production image
 # Using Debian Trixie for GCC 14+ with full C++20 support (no libfmt needed)
+ARG RTPMIDID_VERSION=dev
+
 FROM debian:trixie-slim AS builder
+ARG RTPMIDID_VERSION
+ENV RTPMIDID_VERSION=${RTPMIDID_VERSION}
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \
@@ -21,18 +25,19 @@ COPY . .
 
 # Build the project
 RUN mkdir -p build && cd build && \
-    cmake .. -DCMAKE_BUILD_TYPE=Release -GNinja && \
-    ninja && \
+    cmake .. -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTS=OFF -GNinja && \
+    ninja rtpmidid2-daemon && \
     cd ../cli && python3 -m zipapp rtpmidid-cli.py -o ../build/rtpmidid-cli -p /usr/bin/python3
 
 # Runtime stage - minimal image
 FROM debian:trixie-slim
+ARG RTPMIDID_VERSION
 
 # Install only runtime dependencies
 # Note: No libfmt needed - GCC 14+ has full C++20 std::format support
 RUN apt-get update && apt-get install -y \
     libavahi-client3 \
-    libasound2 \
+    libasound2t64 \
     python3 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -51,6 +56,11 @@ RUN mkdir -p /var/run/rtpmidid && \
 
 # Default configuration directory
 RUN mkdir -p /etc/rtpmidid
+COPY default.ini /etc/rtpmidid/default.ini
+
+LABEL org.opencontainers.image.title="rtpmidid" \
+      org.opencontainers.image.version="${RTPMIDID_VERSION}" \
+      org.opencontainers.image.source="https://github.com/davidmoreno/rtpmidid"
 
 # Switch to non-root user
 USER rtpmidid

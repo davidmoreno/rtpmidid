@@ -225,6 +225,14 @@ Only the main `rtpmidid` package is collected: `librtpmidid0`,
 publish directory. The publish directory is recreated on each collection so it
 never keeps stale side products.
 
+Collection reads `Package`, `Version` and `Architecture` from the `.deb` control
+data (`dpkg-deb -f`), not from the filename: a package whose architecture does
+not match its `dist/<distro>/<arch>/` directory fails the collection instead of
+being published under a shifted name. Builds likewise start from a clean
+`dist/<distro>/<arch>/` and output directory and verify the architecture of
+every produced `.deb`, and `deb-all`/`rpm-all`/`mpc-all` fail if any
+combination failed.
+
 ## Adding New Distributions
 
 ### Adding a Debian/Ubuntu Distribution

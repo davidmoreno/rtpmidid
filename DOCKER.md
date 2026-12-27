@@ -10,34 +10,43 @@ This guide explains how to use rtpmidid with Docker and Docker Compose.
 
 ## Quick Start
 
-1. **Create configuration directory and copy default.ini:**
+Prebuilt multi-arch images (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) are
+published at:
+
+```
+ghcr.io/davidmoreno/rtpmidid:latest
+```
+
+1. **Get the compose file and configuration:**
+   Download `docker-compose.yaml` and `default.ini` from the repository, then
+   edit `default.ini` if needed. The image also ships a default copy at
+   `/etc/rtpmidid/default.ini`, but `docker-compose.yaml` mounts `./default.ini`
+   from the current directory.
+
+2. **Pull the published image and start the container:**
    ```bash
-   mkdir -p config
-   cp default.ini config/default.ini
+   docker compose pull
+   docker compose up -d
    ```
 
-2. **Edit configuration (optional):**
+   To build the image locally instead:
    ```bash
-   nano config/default.ini
+   docker compose build
+   docker compose up -d
    ```
 
-3. **Build and start the container:**
+3. **View logs:**
    ```bash
-   docker-compose up -d
-   ```
-
-4. **View logs:**
-   ```bash
-   docker-compose logs -f rtpmidid
+   docker compose logs -f rtpmidid
    ```
 
 ## Configuration
 
 ### Customizing default.ini
 
-The `default.ini` file is mounted from `./config/default.ini` into the container. You can:
+The `default.ini` file is mounted from `./default.ini` into the container. You can:
 
-1. Edit `config/default.ini` directly on the host
+1. Edit `default.ini` directly on the host
 2. Restart the container to apply changes:
    ```bash
    docker-compose restart rtpmidid
@@ -89,14 +98,16 @@ If you have MIDI devices connected to the host, they will be available in the co
 
 ## Running Without Docker Compose
 
-If you prefer to use `docker run` directly:
+If you prefer to use `docker run` directly (replace `rtpmidid` with
+`ghcr.io/davidmoreno/rtpmidid:latest` to use the published image instead of
+building locally):
 
 ```bash
-docker build -t rtpmidid .
+docker build --build-arg RTPMIDID_VERSION=dev -t rtpmidid .
 docker run -d \
   --name rtpmidid \
   --network host \
-  --volume $(pwd)/config/default.ini:/etc/rtpmidid/default.ini:ro \
+  --volume $(pwd)/default.ini:/etc/rtpmidid/default.ini:ro \
   --volume /dev/snd:/dev/snd:rw \
   --volume /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro \
   --cap-add NET_ADMIN \
