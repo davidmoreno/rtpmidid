@@ -12,6 +12,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v2
+        with:
+          fetch-depth: 0  # git describe needs the tags
       - name: Install dependencies
         run: sudo apt update && sudo apt install -f -y libfmt-dev libasound2-dev libavahi-core-dev libavahi-client-dev valgrind g++ gcc cmake git
       - name: make test
