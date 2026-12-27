@@ -284,15 +284,24 @@ Development status / plan:
 - [x] Can be controlled via Unix socket, but not required.
 - [ ] Jack MIDI support instead of ALSA seq
 - [ ] Use rtp midi timestamps
-- [ ] Journal support for note off
+- [x] Recovery journal for NoteOn / NoteOff (RFC 6295 Chapter N, both directions)
 - [ ] Journal support for CC
 - [ ] Journal support for Program Change
 - [ ] Journal support for Pitch Bend
 
-Currently there is no journal. This is **normally** not a problem on local
-networks, as the thernet protocol already has packet error and detection, but
-packets may arrive out of order. Anyway **its not production ready** just for
-this missing feature.
+rtpmidid implements the RFC 6295 recovery journal for **Chapter N** (NoteOn
+`0x9` / NoteOff `0x8`), in both directions and always on. Incoming journals are
+used when a sequence gap is detected to repair missing NoteOns and NoteOffs
+(including the indefinite stuck note caused by a lost NoteOff); outgoing N-active
+state is journaled on every packet, with checkpoints driven by the peer's
+Apple-compatible `'RS'` feedback and guard packets while the journal is
+unconfirmed. N-active state is reset on the usual messages (CC 120/123-127,
+System Reset, GM/GM2/DLS SysEx).
+
+The other chapters are not journaled yet: a lost CC, Program Change or Pitch
+Bend is not repaired by the journal. See
+[docs/architecture/recovery-journal.md](docs/architecture/recovery-journal.md)
+for the wire format, algorithms and limitations.
 
 ## CLI Control
 

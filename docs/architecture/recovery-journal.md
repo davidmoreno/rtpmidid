@@ -1,7 +1,7 @@
 # Recovery journal (Chapter N) — specification
 
-Status: **spec, not implemented**. Current code has a partial, incorrect
-receive-side parser only. See [Status](#status-of-the-current-code).
+Status: **implemented for Chapter N** (both directions, Phases 1-5 done). See
+[Status of the current code](#7-status-of-the-current-code).
 
 Scope of this spec: **Chapter N** (MIDI NoteOff `0x8` / NoteOn `0x9`), sent
 **and** received, always on, with the Apple-compatible `'RS'` feedback loop.
@@ -28,9 +28,9 @@ References:
 |---|---|
 | Scope | Both directions, **Chapter N only**; other chapters designed for but stubbed |
 | Sending policy | **Always `J=1`** + **closed-loop** checkpoints driven by `'RS'` feedback + guard packets |
-| Configuration | **No INI knob** — journaling is always on. A programmatic `enable_journal()` flag exists for tests/library users |
-| Observability | Counters on `rtppeer_t`, exposed through `rtp_peer_status_t` (JSON-RPC + Web UI) |
-| Delivery | This spec, then phased implementation (see [Phases](#9-phases)) |
+| Configuration | **No INI knob** — journaling is always on. Library users can clear `recovery_journal_t::enabled` (tests do this) |
+| Observability | Counters on `recovery_journal_t::stats` (`rtppeer_t::recovery_journal`); exposing them through the daemon JSON-RPC surface / Web UI is future work |
+| Delivery | This spec, then phased implementation (see [Phases](#9-phases)) — Phases 1-5 done |
 
 ## 1. Why Chapter N
 
