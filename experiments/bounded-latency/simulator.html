@@ -17,8 +17,8 @@
         <span class="tag imm">immediate</span> (play on arrival — what we do
         today), <span class="tag fix">fixed buffer</span> (reorder, play at
         timestamp + estimated clock offset + 1&nbsp;s) and
-        <span class="tag adp">adaptive buffer</span> (same, resized only at
-        silent gaps). The goal: keep a <em>bounded</em> playout latency and
+        <span class="tag adp">adaptive buffer</span> (same, resized by the
+        selected reconciliation strategy). The goal: keep a <em>bounded</em> playout latency and
         make the rhythm even. Hover over the timeline to inspect one event's
         send / arrive / play times.
       </p>
@@ -94,9 +94,37 @@
         </label>
 
         <label class="control">
-          <span>Adaptive percentile p<output id="outPercentile">95.0</output></span>
-          <input id="adaptivePercentile" type="range" min="90" max="99.9" step="0.1" value="95" />
-          <small>buffer ≈ p + 10 ms margin (max 1.5 s)</small>
+          <span>Adaptive percentile p<output id="outPercentile">92.0</output></span>
+          <input id="adaptivePercentile" type="range" min="80" max="99.9" step="0.5" value="92" />
+          <small>buffer target = p × (1 + rel%) + fixed</small>
+        </label>
+
+        <label class="control">
+          <span>Relative margin <output id="outMarginPct">10</output> %</span>
+          <input id="adaptiveMarginPct" type="range" min="0" max="100" step="1" value="10" />
+          <small>applied to the percentile excess delay</small>
+        </label>
+
+        <label class="control">
+          <span>Fixed margin <output id="outMarginMs">0</output> ms</span>
+          <input id="adaptiveMarginMs" type="range" min="0" max="50" step="1" value="0" />
+          <small>optional additive safety margin</small>
+        </label>
+
+        <label class="control">
+          <span>Buffer reconciliation</span>
+          <select id="reconcileStrategy">
+            <option value="resync" selected>Resync on silence</option>
+            <option value="slew">Slew slowly (rate-limited)</option>
+            <option value="both">Resync + slew</option>
+          </select>
+          <small>how the buffer moves to its target</small>
+        </label>
+
+        <label class="control slew-only">
+          <span>Slew rate <output id="outSlew">10</output> ms/s</span>
+          <input id="slewMsPerSec" type="range" min="1" max="50" step="1" value="10" />
+          <small>gap skew = rate × interval (ms)</small>
         </label>
 
         <label class="control">
@@ -141,7 +169,7 @@
 
         <article class="card adp">
           <h2><span class="dot"></span>Adaptive buffer</h2>
-          <p class="sub">Same queue; resized only at resync points (silence).</p>
+          <p class="sub">Same queue; buffer resized by the selected strategy.</p>
           <dl>
             <div><dt>Rhythm jitter (std)</dt><dd><span id="adp-rhythmStd">–</span> ms</dd></div>
             <div><dt>Rhythm error p95 / max</dt><dd><span id="adp-rhythmP95">–</span> / <span id="adp-rhythmMax">–</span> ms</dd></div>
@@ -198,16 +226,25 @@
             arrival, the network jitter would come straight back.
           </li>
           <li>
-            <strong>Adaptive resizes only at resync points:</strong> changing
-            the buffer moves all future play times, so doing it between two
-            notes changes that gap by Δbuffer (a tempo hiccup). The adaptive
-            receiver therefore only resizes after a silence
-            (<code>gap ≥ max(resyncGapMs, 2.2 × interval)</code>) with an empty
-            queue, where the shift only stretches/shortens a rest. It still
-            grows immediately after a late packet — the rhythm there is broken
-            already, and the larger buffer puts the following notes back on
-            their intended spacing. Use the phrases/rest pattern to see it
-            shrink again; in continuous mode the buffer only ratchets up.
+            <strong>Adaptive buffer size:</strong>
+            <code>buffer = p × (1 + rel%) + fixed</code> over the last 10 s of
+            excess delay (defaults p92, rel 10 %, fixed 0 ms; clamped 50 ms…1.5
+            s). The late count/percentage shows how often the tail escapes the
+            estimate.
+          </li>
+          <li>
+            <strong>Reconciliation strategy:</strong> changing the buffer
+            moves all future play times, so a change between two notes skews
+            that gap by Δbuffer. <em>Resync on silence</em> applies the new size
+            only after a rest (gap ≥ max(400 ms, 2.2 × interval)) with an empty
+            queue — no tempo skew, but a continuous stream never shrinks.
+            <em>Slew slowly</em> chases the target all the time at a limited
+            rate; with 10 ms/s and 125 ms notes each gap is skewed by only
+            ~1.25 ms, but large changes take tens of seconds. <em>Resync +
+            slew</em> snaps at rests and slews between them. In every mode a
+            late packet still raises the buffer immediately (the rhythm is
+            already broken there, and the larger buffer puts the following
+            notes back on their intended spacing).
           </li>
           <li>
             <strong>Bounded latency:</strong> latency is bounded by the buffer.

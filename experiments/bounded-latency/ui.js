@@ -66,6 +66,10 @@
       burstMeanDurationMs: parseFloat(val("burstMeanDurationMs")),
       fixedBufferMs: parseFloat(val("fixedBufferMs")),
       adaptivePercentile: parseFloat(val("adaptivePercentile")) / 100,
+      adaptiveMarginPct: parseFloat(val("adaptiveMarginPct")),
+      adaptiveMarginMs: parseFloat(val("adaptiveMarginMs")),
+      reconcileStrategy: val("reconcileStrategy"),
+      slewMsPerSec: parseFloat(val("slewMsPerSec")),
     };
   }
 
@@ -91,7 +95,12 @@
     document.getElementById("fix-bufferLabel").textContent =
       sim.cfg.fixedBufferMs + " ms";
     document.getElementById("outPercentile").textContent =
-      sim.cfg.adaptivePercentile * 100;
+      (sim.cfg.adaptivePercentile * 100).toFixed(1);
+    document.getElementById("outMarginPct").textContent =
+      sim.cfg.adaptiveMarginPct;
+    document.getElementById("outMarginMs").textContent =
+      sim.cfg.adaptiveMarginMs;
+    document.getElementById("outSlew").textContent = sim.cfg.slewMsPerSec;
     document.getElementById("outRest").textContent = sim.cfg.restMs;
     document.getElementById("outSpeed").textContent = speed;
     document.getElementById("outViewSpan").textContent =
@@ -101,6 +110,10 @@
       sim.cfg.delayModel !== "wifi"
     );
     controls.classList.toggle("hide-rest", sim.cfg.pattern !== "phrases");
+    controls.classList.toggle(
+      "hide-slew",
+      sim.cfg.reconcileStrategy === "resync"
+    );
   }
 
   function applyLiveConfig() {
@@ -127,6 +140,10 @@
     "burstMeanDurationMs",
     "fixedBufferMs",
     "adaptivePercentile",
+    "adaptiveMarginPct",
+    "adaptiveMarginMs",
+    "reconcileStrategy",
+    "slewMsPerSec",
   ]) {
     const el = document.getElementById(id);
     el.addEventListener("input", applyLiveConfig);
