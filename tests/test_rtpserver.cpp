@@ -138,8 +138,8 @@ void test_connect_disconnect_send() {
   test_client_t midi_client(control_client.local_port + 1, server.port() + 1);
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_event_c1 =
-      server.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_event_c1 = server.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 
@@ -300,7 +300,7 @@ void test_midi_in_first_keeps_control_address() {
 
   rtpmidid::io_bytes_static<64> midi_out;
   rtpmidid::io_bytes_reader data(midi_msg.start, midi_msg.size());
-  server.peers[0].peer->send_midi(data);
+  server.peers[0].peer->send_midi(data, rtpmidid::now_local());
   rtpmidid::io_bytes_reader midi_reader(midi_out.start, midi_out.size());
   midi.recv(std::move(midi_reader));
   ASSERT_GTE(midi_reader.size(), 16);
@@ -342,8 +342,8 @@ void test_restart_same_connection_resets_stream() {
   test_client_t midi(control.local_port + 1, server.port() + 1);
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_connection =
-      server.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_connection = server.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 

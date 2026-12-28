@@ -23,6 +23,7 @@
 namespace rtpmididns {
 json_t peer_status(rtpmidid::rtppeer_t &peer) {
   auto stats = peer.stats.average_and_stddev();
+  auto playout = peer.playout_stats();
   return json_t{
       //
       {"latency_ms",
@@ -32,6 +33,33 @@ json_t peer_status(rtpmidid::rtppeer_t &peer) {
            {"stddev", stats.stddev.count() / 1000.0},
        }},
       {"status", std::to_string(peer.status)},
+      {"playout",
+       {
+           {"strategy", rtpmidid::to_string(peer.playout_config.strategy)},
+           {"offset_ms", playout.offset_ms},
+           {"buffer_ms", playout.buffer_ms},
+           {"excess_delay_ms", playout.excess_delay_ms},
+           {"excess_delay_p95_ms", playout.excess_delay_p95_ms},
+           {"excess_delay_p99_ms", playout.excess_delay_p99_ms},
+           {"buffer_p95_ms", playout.buffer_p95_ms},
+           {"buffer_p99_ms", playout.buffer_p99_ms},
+           {"playout_latency_p95_ms", playout.playout_latency_p95_ms},
+           {"playout_latency_p99_ms", playout.playout_latency_p99_ms},
+           {"late_events", playout.late_events},
+           {"late_pct", playout.late_pct},
+           {"max_late_ms", playout.max_late_ms},
+           {"dropped_events", playout.dropped_events},
+           {"resizes", playout.resizes},
+           {"resyncs", playout.resyncs},
+           {"events_timed", playout.events_timed},
+           {"events_immediate", playout.events_immediate},
+       }},
+      {"rtp_output",
+       {
+           {"forwarded_events", peer.out_stats.forwarded_events},
+           {"monotonic_clamps", peer.out_stats.monotonic_clamps},
+           {"max_forwarded_delay_ms", peer.out_stats.max_forwarded_delay_ms},
+       }},
       {"local",
        {
            {"sequence_number", peer.seq_nr},            //

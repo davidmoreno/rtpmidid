@@ -239,9 +239,10 @@ rtpserverpeer_t *rtpserver_t::find_peer_data_by_id(int id) {
   return &(*peerdata);
 }
 
-void rtpserver_t::send_midi_to_all_peers(const io_bytes_reader &buffer) {
+void rtpserver_t::send_midi_to_all_peers(const io_bytes_reader &buffer,
+                                         local_time_t play_at) {
   for (auto &speers : peers) {
-    speers.peer->send_midi(buffer);
+    speers.peer->send_midi(buffer, play_at);
   }
 }
 

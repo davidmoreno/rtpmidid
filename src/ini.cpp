@@ -26,6 +26,21 @@
 
 namespace rtpmididns {
 
+static double parse_ini_double(const std::string &filename, int lineno,
+                               const std::string &value) {
+  try {
+    size_t used = 0;
+    double ret = std::stod(value, &used);
+    if (used != value.size()) {
+      throw std::invalid_argument("trailing characters");
+    }
+    return ret;
+  } catch (const std::exception &) {
+    throw rtpmidid::ini_exception(filename, lineno, "Invalid number: {}",
+                                  value);
+  }
+}
+
 // Loads an INI file and sets the data in the settings_t struct
 void load_ini(const std::string &filename) {
   auto fd = std::ifstream(filename);
@@ -73,6 +88,8 @@ void IniReader::parse_line(const std::string &origline) {
     } else if (section == "alsa_hw_auto_export") {
       return;
     } else if (section == "rtpmidi_discover") {
+      return;
+    } else if (section == "playout") {
       return;
     } else {
       // Sections that can be repeated
@@ -200,6 +217,58 @@ void IniReader::parse_line(const std::string &origline) {
     } else if (key == "name_negative_regex") {
       settings->alsa_hw_auto_export.name_negative = value;
       settings->alsa_hw_auto_export.name_negative_regex.emplace(value);
+    } else {
+      throw rtpmidid::ini_exception(filename, lineno, "Invalid key: {}", key);
+    }
+  } else if (section == "playout") {
+    if (key == "strategy") {
+      if (!rtpmidid::parse_playout_strategy(value,
+                                            settings->playout.strategy)) {
+        throw rtpmidid::ini_exception(filename, lineno, "Invalid value: {}",
+                                      value);
+      }
+    } else if (key == "buffer_ms") {
+      settings->playout.fixed_buffer_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "adaptive_percentile") {
+      settings->playout.adaptive_percentile =
+          parse_ini_double(filename, lineno, value) / 100.0;
+    } else if (key == "adaptive_margin_pct") {
+      settings->playout.adaptive_margin_pct =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "adaptive_margin_ms") {
+      settings->playout.adaptive_margin_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "adaptive_min_ms") {
+      settings->playout.adaptive_min_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "adaptive_max_ms") {
+      settings->playout.adaptive_max_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "sample_window_ms") {
+      settings->playout.sample_window_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "offset_window_ms") {
+      settings->playout.offset_window_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "resync_gap_ms") {
+      settings->playout.resync_gap_ms =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "slew_ms_per_s") {
+      settings->playout.slew_ms_per_s =
+          parse_ini_double(filename, lineno, value);
+    } else if (key == "late_policy") {
+      if (value == "play") {
+        settings->playout.late_drop = false;
+      } else if (value == "drop") {
+        settings->playout.late_drop = true;
+      } else {
+        throw rtpmidid::ini_exception(filename, lineno, "Invalid value: {}",
+                                      value);
+      }
+    } else if (key == "missed_deadline_tolerance_ms") {
+      settings->playout.missed_deadline_tolerance_ms =
+          parse_ini_double(filename, lineno, value);
     } else {
       throw rtpmidid::ini_exception(filename, lineno, "Invalid key: {}", key);
     }

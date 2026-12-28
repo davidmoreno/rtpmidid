@@ -8,6 +8,11 @@ target_link_libraries(test_journal rtpmidid-shared)
 target_link_libraries(test_journal ${FMT_LIBRARIES})
 add_test(NAME test_journal COMMAND test_journal)
 
+add_executable(test_playout test_playout.cpp)
+target_link_libraries(test_playout rtpmidid-shared)
+target_link_libraries(test_playout ${FMT_LIBRARIES})
+add_test(NAME test_playout COMMAND test_playout)
+
 add_executable(test_recovery_journal test_recovery_journal.cpp test_utils.cpp)
 target_link_libraries(test_recovery_journal rtpmidid-shared)
 target_link_libraries(test_recovery_journal ${FMT_LIBRARIES})
@@ -136,6 +141,18 @@ if (NOT LIBS_ONLY)
     target_link_libraries(test_aseq_sysex ${FMT_LIBRARIES})
     target_include_directories(test_aseq_sysex PUBLIC ${ALSA_INCLUDE_DIRS})
     target_compile_options(test_aseq_sysex PUBLIC ${ALSA_CFLAGS_OTHER})
+endif (NOT LIBS_ONLY)
+
+if (NOT LIBS_ONLY)
+    add_executable(test_aseq_timing
+        test_aseq_timing.cpp test_utils.cpp
+    )
+    target_link_libraries(test_aseq_timing -pthread rtpmidid-shared rtpmidid2-static)
+    add_test(NAME test_aseq_timing COMMAND test_aseq_timing)
+    target_link_libraries(test_aseq_timing ${ALSA_LIBRARIES})
+    target_link_libraries(test_aseq_timing ${FMT_LIBRARIES})
+    target_include_directories(test_aseq_timing PUBLIC ${ALSA_INCLUDE_DIRS})
+    target_compile_options(test_aseq_timing PUBLIC ${ALSA_CFLAGS_OTHER})
 endif (NOT LIBS_ONLY)
 
 

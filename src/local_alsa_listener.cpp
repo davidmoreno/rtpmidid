@@ -24,6 +24,7 @@
 #include "mididata.hpp"
 #include "rtpmidid/iobytes.hpp"
 #include "rtpmidid/rtpclient.hpp"
+#include "settings.hpp"
 
 namespace rtpmididns {
 local_alsa_listener_t::local_alsa_listener_t(const std::string &name_,
@@ -121,6 +122,7 @@ void local_alsa_listener_t::connect_to_remote_server(
   // and so on. If all fail then real fail.
   local_name = portname;
   auto rtpclient = std::make_shared<rtpmidid::rtpclient_t>(portname);
+  rtpclient->peer.configure_playout(settings.playout);
 
   rtpmidiclientworker_peer_id =
       router->add_peer(make_network_rtpmidi_client(rtpclient));
@@ -140,24 +142,8 @@ void local_alsa_listener_t::disconnect_from_remote_server() {
 
 void local_alsa_listener_t::send_midi(midipeer_id_t from,
                                       const mididata_t &data) {
-  mididata_t mididata{data};
-  mididata_encoder.mididata_to_evs_f(mididata, [this](snd_seq_event_t *ev) {
-    snd_seq_ev_set_source(ev, alsaport);
-    snd_seq_ev_set_subs(ev); // to all subscribers
-    snd_seq_ev_set_direct(ev);
-    auto result = snd_seq_event_output(aseq->seq, ev);
-    if (result < 0) {
-      ERROR("Error: {}", snd_strerror(result));
-      snd_seq_drop_input(aseq->seq);
-      snd_seq_drop_output(aseq->seq);
-    }
-    result = snd_seq_drain_output(aseq->seq);
-    if (result < 0) {
-      ERROR("Error: {}", snd_strerror(result));
-      snd_seq_drop_input(aseq->seq);
-      snd_seq_drop_output(aseq->seq);
-    }
-  });
+  (void)from;
+  aseq->send_midi_to_subs(alsaport, mididata_encoder, data);
 }
 
 json_t local_alsa_listener_t::status() {
@@ -179,7 +165,8 @@ json_t local_alsa_listener_t::status() {
                    remote_name)},
       {"endpoints", jendpoints},
       {"connection_count", connection_count},
-      {"status", status}
+      {"status", status},
+      {"playout", aseq->playout_status()}
       //
   };
 }

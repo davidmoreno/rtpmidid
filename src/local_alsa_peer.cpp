@@ -45,30 +45,16 @@ local_alsa_peer_t::local_alsa_peer_t(const std::string &name_,
 local_alsa_peer_t::~local_alsa_peer_t() { seq->remove_port(port); }
 
 void local_alsa_peer_t::send_midi(midipeer_id_t from, const mididata_t &data) {
+  (void)from;
   packets_recv += 1;
-  auto readerdata = rtpmidid::io_bytes_reader(data);
-  mididata_encoder.mididata_to_evs_f(readerdata, [this](snd_seq_event_t *ev) {
-    snd_seq_ev_set_source(ev, this->port);
-    snd_seq_ev_set_subs(ev); // to all subscribers
-    snd_seq_ev_set_direct(ev);
-    auto result = snd_seq_event_output(seq->seq, ev);
-    if (result < 0) {
-      ERROR("Error: {}", snd_strerror(result));
-      snd_seq_drop_input(seq->seq);
-      snd_seq_drop_output(seq->seq);
-    }
-    result = snd_seq_drain_output(seq->seq);
-    if (result < 0) {
-      ERROR("Error: {}", snd_strerror(result));
-      snd_seq_drop_input(seq->seq);
-      snd_seq_drop_output(seq->seq);
-    }
-  });
+  seq->send_midi_to_subs(port, mididata_encoder, data);
 }
 
 json_t local_alsa_peer_t::status() {
   return json_t{
-      {"name", name}, {"port", port},
+      {"name", name},
+      {"port", port},
+      {"playout", seq->playout_status()},
       //
   };
 }

@@ -144,7 +144,7 @@ void test_send_receive_messages() {
   ASSERT_EQUAL(router->peers.size(), 3);
 
   auto data = hex_to_bin("90 40 40");
-  rtppeer_client_a.peer.send_midi(data);
+  rtppeer_client_a.peer.send_midi(data, rtpmidid::now_local());
   ASSERT_EQUAL(midi_packets_alsa_a, 0);
   poller_wait_until(
       [&midi_packets_alsa_a]() { return midi_packets_alsa_a == 1; });
@@ -195,15 +195,15 @@ void test_send_receive_messages() {
   INFO("5. Connect rtpmidi A and B manually, just copy data");
   auto rtppeer_client_a_midi_connection =
       rtppeer_client_a.peer.midi_event.connect(
-          [&](const rtpmidid::io_bytes_reader &data) {
+          [&](const rtpmidid::io_bytes_reader &data, rtpmidid::local_time_t) {
             DEBUG("Got data grom A to B");
-            rtppeer_client_b.peer.send_midi(data);
+            rtppeer_client_b.peer.send_midi(data, rtpmidid::now_local());
           });
   auto rtppeer_client_b_midi_connection =
       rtppeer_client_b.peer.midi_event.connect(
-          [&](const rtpmidid::io_bytes_reader &data) {
+          [&](const rtpmidid::io_bytes_reader &data, rtpmidid::local_time_t) {
             DEBUG("Got data grom B to A");
-            rtppeer_client_a.peer.send_midi(data);
+            rtppeer_client_a.peer.send_midi(data, rtpmidid::now_local());
           });
 
   // 6. Connect to/from ALSA B
@@ -229,7 +229,7 @@ void test_send_receive_messages() {
 
   rtpmididns::mididata_to_alsaevents_t mdtoa;
   auto mididata = hex_to_bin("90 64 64");
-  auto mididata2 = rtpmididns::mididata_t(mididata);
+  auto mididata2 = rtpmididns::mididata_t(mididata, rtpmididns::now_local());
   ASSERT_EQUAL(midi_packets_alsa_b, 0);
   INFO("Send B -> A");
   mdtoa.mididata_to_evs_f(mididata2, [&](auto *ev) {
@@ -243,7 +243,7 @@ void test_send_receive_messages() {
 
   INFO("Send A -> B");
   // Send B to A
-  mididata2 = rtpmididns::mididata_t(mididata);
+  mididata2 = rtpmididns::mididata_t(mididata, rtpmididns::now_local());
   mdtoa.mididata_to_evs_f(mididata2, [&](auto *ev) {
     snd_seq_ev_set_source(ev, alsa_b_rw);
     snd_seq_ev_set_subs(ev); // to all subscribers

@@ -38,6 +38,34 @@ constexpr size_t MAX_SYSEX_SEGMENT_DATA = MAX_MIDI_IN_PACKET - 2;
 /// True when the whole list is a single SysEx command or segment: F0 or F7,
 /// then only 7 bit data, then F0 (continues) or F7 (ends). Any other list is
 /// made of several commands and must not be cut here.
+/// True for commands that must never be dropped as late, to avoid stuck notes
+/// or losing state resets (NoteOff, NoteOn velocity 0, All Notes Off / All
+/// Sound Off, and SysEx).
+static bool midi_must_play(const io_bytes_reader &events) {
+  if (events.size() == 0) {
+    return true;
+  }
+  const auto *data = events.position;
+  const auto size = events.size();
+  const uint8_t status = data[0];
+  if (status == 0x80) {
+    return true; // NoteOff
+  }
+  if (status == 0x90 && size >= 3 && data[2] == 0) {
+    return true; // NoteOn velocity 0 is a NoteOff
+  }
+  if (status == 0xB0 && size >= 3) {
+    const uint8_t controller = data[1];
+    if (controller == 120 || controller == 123) {
+      return true; // All Sound Off / All Notes Off
+    }
+  }
+  if (status == 0xF0 || status == 0xF7) {
+    return true; // SysEx / SysEx segment
+  }
+  return false;
+}
+
 static bool is_sysex_command(const io_bytes_reader &events) {
   const auto size = events.size();
   if (size < 2) {
@@ -91,6 +119,9 @@ void rtppeer_t::reset() {
   // network deaths and the peer going away, as every teardown path ends here.
   recovery_journal.session_end(midi_event);
   recovery_journal.reset();
+  playout.reset();
+  has_last_sent_out_ts = false;
+  last_sent_out_ts = 0;
 }
 
 void rtppeer_t::reset_session() {
@@ -100,6 +131,9 @@ void rtppeer_t::reset_session() {
   // sequence numbers and starts with an empty journal.
   recovery_journal.session_end(midi_event);
   recovery_journal.reset();
+  playout.reset();
+  has_last_sent_out_ts = false;
+  last_sent_out_ts = 0;
   running_status = 0;
   sysex.clear();
 }
@@ -557,6 +591,9 @@ int rtppeer_t::read_delta_time(io_bytes_reader &buffer, uint32_t &delta_time) {
 }
 
 void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
+  // Capture arrival before parsing anything: this is the ingress time used by
+  // the playout timing decisions and stats.
+  const auto arrival = now_local();
   // auto _headers =
   buffer.read_uint8(); // Ignore RTP header flags (Byte 0)
   auto rtpmidi_id = buffer.read_uint8() & 0x7f;
@@ -567,9 +604,7 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
     return;
   }
   remote_seq_nr = buffer.read_uint16(); // Ignore RTP sequence no.
-  // TODO In the future we may use a journal.
-  // auto _remote_timestamp =
-  buffer.read_uint32();                    // Ignore timestamp
+  const auto remote_timestamp = buffer.read_uint32();
   auto remote_ssrc = buffer.read_uint32(); // SSRC
   if (remote_ssrc != this->remote_ssrc) {
     WARNING("Got message for unknown remote SSRC on this port. (from {:04X}, "
@@ -577,6 +612,11 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
             remote_ssrc, this->remote_ssrc);
     return;
   }
+
+  // Extend the RTP timestamp into the stream's 64-bit wire clock once per
+  // packet. If the header had a parse error below we still want the wire clock
+  // to follow the stream.
+  playout.start_packet(arrival, remote_timestamp);
 
   // Sequence tracking for the recovery journal: classify this packet against
   // the ones received before it, before anything from it is played.
@@ -608,11 +648,12 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
     recovery_journal.parse_journal(journal_data, loss,
                                    uint32_t(get_timestamp()), midi_event);
   }
+
+  uint32_t cumulative_delta = 0;
   if ((header & 0x20) != 0) {
-    WARNING("This RTP MIDI payload has delta time for the first command. "
-            "Ignoring.");
     uint32_t delta_time = 0;
     remaining -= read_delta_time(buffer, delta_time);
+    cumulative_delta += delta_time;
   }
   if ((header & 0x10) != 0) {
     WARNING("There was no status byte in original MIDI command. Ignoring.");
@@ -625,6 +666,14 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
   // octet. (RFC 6295, p.16)
   running_status = 0;
 
+  auto emit_command = [&](const io_bytes_reader &midi) {
+    const auto result = playout.on_event(arrival, cumulative_delta,
+                                         !midi_must_play(midi), false);
+    if (!result.drop) {
+      emit_midi(midi, result.play_at);
+    }
+  };
+
   while (remaining) {
     length = next_midi_packet_length(buffer);
     if (length == 0) {
@@ -636,18 +685,18 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
     remaining -= length;
 
     if (!sysex.empty() || *buffer.position == 0xF0) {
-      parse_sysex(buffer, int16_t(length));
+      parse_sysex(buffer, int16_t(length), arrival, cumulative_delta);
     } else if (*buffer.position < 0x80 && running_status) {
       // Abbreviated midi message using running status
       io_bytes_managed midi(length + 1);
       io_bytes_writer midi_writer(midi);
       midi_writer.write_uint8(running_status);
       midi_writer.copy_from(buffer.position, length);
-      emit_midi(midi);
+      emit_command(midi);
     } else {
       // Normal flow, simple midi data
       io_bytes midi(buffer.position, length);
-      emit_midi(midi);
+      emit_command(midi);
     }
     buffer.skip(length);
 
@@ -659,12 +708,15 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
       // remaining); Skip delta
       uint32_t delta_time = 0;
       remaining -= read_delta_time(buffer, delta_time);
+      cumulative_delta += delta_time;
       // DEBUG("Skip delta_time: {}", delta_time);
     }
   }
 }
 
-void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length) {
+void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
+                            local_time_t arrival,
+                            uint32_t cumulative_delta_ticks) {
   // buffer.print_hex();
   auto last_byte = *(buffer.position + length - 1);
 
@@ -689,9 +741,13 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length) {
         return;
       }
       auto sysexreader = io_bytes_reader(&sysex[1], sysex.size() - 1);
-      // DEBUG("Send sysex {}", sysex.size());
-      // sysexreader.print_hex();
-      emit_midi(sysexreader);
+      // A SysEx assembled over several RTP packets bypasses playout queueing
+      // and plays at arrival when the final segment completes.
+      const auto result =
+          playout.on_event(arrival, cumulative_delta_ticks, false, true);
+      if (!result.drop) {
+        emit_midi(sysexreader, result.play_at);
+      }
       sysex.clear();
 
     } break;
@@ -712,7 +768,11 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length) {
     if (last_byte == 0xF7) { // Normal packet
       // DEBUG("Read normal sysex packet");
       io_bytes midi(buffer.position, length);
-      emit_midi(midi);
+      const auto result =
+          playout.on_event(arrival, cumulative_delta_ticks, false, false);
+      if (!result.drop) {
+        emit_midi(midi, result.play_at);
+      }
     } else {
       // DEBUG("First part");
       sysex.clear();
@@ -739,12 +799,12 @@ uint64_t rtppeer_t::get_timestamp() {
   return (now - timestamp_start);
 }
 
-void rtppeer_t::emit_midi(const io_bytes_reader &events) {
+void rtppeer_t::emit_midi(const io_bytes_reader &events, local_time_t play_at) {
   recovery_journal.midi_played(events, uint32_t(get_timestamp()));
-  midi_event(events);
+  midi_event(events, play_at);
 }
 
-void rtppeer_t::send_midi(const io_bytes_reader &events) {
+void rtppeer_t::send_midi(const io_bytes_reader &events, local_time_t play_at) {
   if (!is_connected()) { // Not connected yet.
     WARNING_RATE_LIMIT(
         10, "Can not send MIDI data to {} yet, not connected ({:X}).",
@@ -755,14 +815,15 @@ void rtppeer_t::send_midi(const io_bytes_reader &events) {
   // to stay under the path MTU, and the packet buffer would not hold it anyway.
   // It goes as segments, one packet each (Section 3.3).
   if (events.size() > MAX_MIDI_IN_PACKET && is_sysex_command(events)) {
-    send_midi_segmented(events);
+    send_midi_segmented(events, play_at);
   } else {
-    send_midi_packet(events);
+    send_midi_packet(events, play_at);
   }
   midi_sent_event();
 }
 
-void rtppeer_t::send_midi_segmented(const io_bytes_reader &events) {
+void rtppeer_t::send_midi_segmented(const io_bytes_reader &events,
+                                    local_time_t play_at) {
   // `F0 data.. F0`, `F7 data.. F0`, ..., `F7 data.. F7`. Each segment is a MIDI
   // command, so it is a valid MIDI list by itself and the receiver joins them.
   const auto command_size = events.size();
@@ -772,6 +833,9 @@ void rtppeer_t::send_midi_segmented(const io_bytes_reader &events) {
   const auto payload_size =
       command_size - (has_start ? 1 : 0) - (has_end ? 1 : 0);
 
+  // All segments of one SysEx command share the same RTP timestamp.
+  const uint32_t timestamp = packet_timestamp_for(play_at);
+
   size_t position = 0;
   while (position < payload_size) {
     const auto size = std::min(MAX_SYSEX_SEGMENT_DATA, payload_size - position);
@@ -780,7 +844,7 @@ void rtppeer_t::send_midi_segmented(const io_bytes_reader &events) {
     segment.write_uint8((position == 0 && has_start) ? 0xF0 : 0xF7);
     segment.copy_from(payload + position, size);
     segment.write_uint8((has_end && next == payload_size) ? 0xF7 : 0xF0);
-    send_midi_packet(io_bytes_reader(segment.start, segment.pos()));
+    write_midi_packet(io_bytes_reader(segment.start, segment.pos()), timestamp);
     position = next;
   }
 }
@@ -790,17 +854,52 @@ bool rtppeer_t::send_journal_packet() {
     return false;
   }
   // A guard packet: empty MIDI command list, journal section. It does not fire
-  // midi_sent_event, so it is not mistaken for MIDI activity.
+  // midi_sent_event, so it is not mistaken for MIDI activity. It ignores
+  // play_at and uses the current wire timestamp (still clamped monotonic).
   uint8_t empty_event = 0;
-  send_midi_packet(io_bytes_reader(&empty_event, 0));
+  write_midi_packet(io_bytes_reader(&empty_event, 0),
+                    packet_timestamp_for(std::nullopt));
   recovery_journal.stats.guard_packets++;
   return true;
 }
 
-void rtppeer_t::send_midi_packet(const io_bytes_reader &events) {
+uint32_t rtppeer_t::packet_timestamp_for(std::optional<local_time_t> play_at) {
+  const auto now = now_local();
+  const int64_t peer_now_wire = int64_t(get_timestamp());
+  int64_t candidate = peer_now_wire;
+
+  if (play_at.has_value()) {
+    out_stats.forwarded_events++;
+    const auto remaining_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(*play_at - now);
+    const int64_t remaining = std::max<int64_t>(0, remaining_ns.count());
+    if (remaining > 0) {
+      const auto delay_ms = double(remaining) / 1.0e6;
+      out_stats.max_forwarded_delay_ms =
+          std::max(out_stats.max_forwarded_delay_ms, delay_ms);
+    }
+    candidate = peer_now_wire +
+                duration_to_rtp_ticks(std::chrono::nanoseconds(remaining));
+  }
+
+  if (has_last_sent_out_ts && candidate < last_sent_out_ts) {
+    candidate = last_sent_out_ts;
+    out_stats.monotonic_clamps++;
+  }
+  has_last_sent_out_ts = true;
+  last_sent_out_ts = candidate;
+  return uint32_t(candidate);
+}
+
+void rtppeer_t::send_midi_packet(const io_bytes_reader &events,
+                                 local_time_t play_at) {
+  write_midi_packet(events, packet_timestamp_for(play_at));
+}
+
+void rtppeer_t::write_midi_packet(const io_bytes_reader &events,
+                                  uint32_t timestamp) {
   io_bytes_writer_static<4096 + 12> buffer;
 
-  uint32_t timestamp = get_timestamp();
   seq_nr++;
 
   buffer.write_uint8(0x80);

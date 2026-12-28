@@ -30,6 +30,7 @@
 #include "local_rawmidi_peer.hpp"
 #include "mididata.hpp"
 #include "midirouter.hpp"
+#include "settings.hpp"
 #include "stringpp.hpp"
 #include <alsa/rawmidi.h>
 
@@ -40,6 +41,9 @@ static std::string get_rawmidi_name(const std::string &device);
 local_rawmidi_peer_t::local_rawmidi_peer_t(const std::string &name_,
                                            const std::string &device_)
     : device(device_), name(name_) {
+  deadline_tolerance_ms = settings.playout.missed_deadline_tolerance_ms;
+  execute_lateness_samples.set_window_ms(settings.playout.sample_window_ms);
+  internal_lateness_samples.set_window_ms(settings.playout.sample_window_ms);
   if (name == "") {
     name = get_rawmidi_name(device);
     INFO("Guessed name device={} name={}", name, device);
@@ -81,17 +85,107 @@ void local_rawmidi_peer_t::close() {
   write_buffer.clear();
   write_position = 0;
   write_timer = {};
+  timed_queue.clear();
+  queue_timer = {};
 }
 
 local_rawmidi_peer_t::~local_rawmidi_peer_t() { close(); }
 
 json_t local_rawmidi_peer_t::status() {
+  const auto now = now_local();
+  execute_lateness_samples.prune(now);
+  internal_lateness_samples.prune(now);
   json_t j{
       {"name", name},
       {"device", device},
-      {"status", fd >= 0 ? "open" : "closed"} //
+      {"status", fd >= 0 ? "open" : "closed"},
+      {"playout",
+       {
+           {"executed_events", executed_events},
+           {"missed_deadlines", missed_deadlines},
+           {"max_missed_ms", max_missed_ms},
+           {"execute_lateness_p95_ms",
+            execute_lateness_samples.percentile_ms(0.95)},
+           {"execute_lateness_p99_ms",
+            execute_lateness_samples.percentile_ms(0.99)},
+           {"max_execute_lateness_ms", max_execute_lateness_ms},
+           {"internal_lateness_p95_ms",
+            internal_lateness_samples.percentile_ms(0.95)},
+           {"internal_lateness_p99_ms",
+            internal_lateness_samples.percentile_ms(0.99)},
+           {"max_internal_overhead_ms", max_internal_overhead_ms},
+           {"queue_depth", timed_queue.size()},
+           {"retry_backlog", write_buffer.size() - write_position},
+           {"late_writes", late_writes},
+       }} //
   };
   return j;
+}
+
+void local_rawmidi_peer_t::record_execution(local_time_t now,
+                                            local_time_t play_at,
+                                            bool immediate) {
+  const auto lateness_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(now - play_at);
+  const double lateness_ms =
+      std::max(0.0, rtpmidid::duration_to_ms(lateness_ns));
+  executed_events++;
+  execute_lateness_samples.add(now, lateness_ms);
+  max_execute_lateness_ms = std::max(max_execute_lateness_ms, lateness_ms);
+  if (immediate) {
+    internal_lateness_samples.add(now, lateness_ms);
+    max_internal_overhead_ms = std::max(max_internal_overhead_ms, lateness_ms);
+  }
+  if (lateness_ms > deadline_tolerance_ms) {
+    missed_deadlines++;
+    late_writes++;
+    max_missed_ms = std::max(max_missed_ms, lateness_ms);
+  }
+}
+
+void local_rawmidi_peer_t::process_due(local_time_t now) {
+  while (!timed_queue.empty() && timed_queue.begin()->first.first <= now) {
+    auto it = timed_queue.begin();
+    const auto play_at = it->first.first;
+    auto bytes = std::move(it->second);
+    timed_queue.erase(it);
+    record_execution(now, play_at, false);
+    write_buffer.insert(write_buffer.end(), bytes.begin(), bytes.end());
+  }
+}
+
+void local_rawmidi_peer_t::arm_queue_timer() {
+  queue_timer.disable();
+  if (timed_queue.empty()) {
+    return;
+  }
+  const auto now = now_local();
+  const auto earliest = timed_queue.begin()->first.first;
+  if (earliest <= now) {
+    // Due now: call again after the current event loop turn rather than
+    // recursing into send_midi.
+    queue_timer = rtpmidid::poller.add_timer_event(
+        std::chrono::milliseconds(0), [this]() { on_queue_timer(); });
+    return;
+  }
+  auto remaining =
+      std::chrono::duration_cast<std::chrono::milliseconds>(earliest - now);
+  // poller adds 1 ms to the requested delay; subtract it so the callback lands
+  // close to the real deadline.
+  if (remaining.count() > 1) {
+    remaining -= std::chrono::milliseconds(1);
+  } else {
+    remaining = std::chrono::milliseconds(0);
+  }
+  queue_timer = rtpmidid::poller.add_timer_event(
+      remaining, [this]() { on_queue_timer(); });
+}
+
+void local_rawmidi_peer_t::on_queue_timer() {
+  const auto now = now_local();
+  process_due(now);
+  write_pending();
+  arm_queue_timer();
 }
 
 void local_rawmidi_peer_t::send_midi(midipeer_id_t from,
@@ -100,9 +194,27 @@ void local_rawmidi_peer_t::send_midi(midipeer_id_t from,
   if (fd < 0 || data.size() == 0) {
     return;
   }
-  // The device may not take it all at once: keep the rest for later.
-  write_buffer.insert(write_buffer.end(), data.start, data.end);
-  write_pending();
+  const auto now = now_local();
+  if (data.play_at <= now) {
+    // Due now: never wait behind future events already in the timed queue.
+    process_due(now);
+    record_execution(now, data.play_at, true);
+    write_buffer.insert(write_buffer.end(), data.start, data.end);
+    write_pending();
+    return;
+  }
+
+  // Future event: copy the bytes (mididata_t is a non-owning view) and keep
+  // them ordered by deadline with a stable insertion tie-breaker.
+  std::vector<uint8_t> bytes(data.start, data.end);
+  const auto was_empty = timed_queue.empty();
+  const auto old_earliest =
+      was_empty ? local_time_t{} : timed_queue.begin()->first.first;
+  timed_queue.emplace(std::make_pair(data.play_at, next_timed_sequence++),
+                      std::move(bytes));
+  if (was_empty || data.play_at < old_earliest) {
+    arm_queue_timer();
+  }
 }
 
 void local_rawmidi_peer_t::write_pending() {
@@ -160,8 +272,9 @@ void local_rawmidi_peer_t::read_midi() {
   // or something...
   midi_normalizer.normalize_stream(
       packet, [&](const rtpmidid::packet_t &packet) {
-        router->send_midi(peer_id, mididata_t{packet.get_data(),
-                                              (uint32_t)packet.get_size()});
+        router->send_midi(peer_id,
+                          mididata_t{packet.get_data(),
+                                     (uint32_t)packet.get_size(), now_local()});
       });
 }
 

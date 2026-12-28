@@ -115,10 +115,10 @@ void control_socket_t::data_ready(int fd) {
   char buf[1024];                           // NOLINT
   size_t l = recv(fd, buf, sizeof(buf), 0); // NOLINT
   auto remove_client = [&](int client_fd) {
-    auto it = std::find_if(clients.begin(), clients.end(),
-                           [client_fd](auto &client) {
-                             return client.fd == client_fd;
-                           });
+    auto it =
+        std::find_if(clients.begin(), clients.end(), [client_fd](auto &client) {
+          return client.fd == client_fd;
+        });
     if (it != clients.end()) {
       it->listener.stop();
       close(it->fd);
@@ -217,7 +217,11 @@ const std::vector<control_socket_ns::command_t> COMMANDS{
            {"settings",
             {
                 {"alsa_name", rtpmididns::settings.alsa_name},
-                {"control_filename", rtpmididns::settings.control_filename} //
+                {"control_filename", rtpmididns::settings.control_filename},
+                {"playout_strategy",
+                 rtpmidid::to_string(rtpmididns::settings.playout.strategy)},
+                {"playout_buffer_ms",
+                 rtpmididns::settings.playout.fixed_buffer_ms} //
             }},
            {"router", control.router->status()}, //
            {"mdns", mdns_status(control.mdns)},  //

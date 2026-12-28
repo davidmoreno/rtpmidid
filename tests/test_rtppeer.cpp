@@ -134,7 +134,7 @@ void test_send_short_midi() {
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
 
-  peer.send_midi(hex_to_bin("90 64 7F 68 7F 71 7F"));
+  peer.send_midi(hex_to_bin("90 64 7F 68 7F 71 7F"), rtpmidid::now_local());
 
   ASSERT_TRUE(sent_midi);
 }
@@ -164,7 +164,8 @@ void test_send_long_midi() {
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
 
   peer.send_midi(
-      hex_to_bin("F0 7E 7F 06 02 00 01 0C 00 00 00 03 30 32 32 30 F7"));
+      hex_to_bin("F0 7E 7F 06 02 00 01 0C 00 00 00 03 30 32 32 30 F7"),
+      rtpmidid::now_local());
 
   ASSERT_TRUE(sent_midi);
 }
@@ -176,7 +177,8 @@ void test_recv_some_midi() {
 
   // This will be called when I get some midi data.
   auto midi_event_c1 = peer.midi_event.connect(
-      [&peer, &got_midi_nr](const rtpmidid::io_bytes_reader &data) {
+      [&peer, &got_midi_nr](const rtpmidid::io_bytes_reader &data,
+                            rtpmidid::local_time_t) {
         ASSERT_TRUE(peer.is_connected());
         ASSERT_EQUAL(peer.status, rtpmidid::rtppeer_t::status_e::CONNECTED);
         data.print_hex(true);
@@ -216,7 +218,8 @@ void test_recv_midi_with_running_status() {
 
   // This will be called when I get some midi data.
   auto midi_event_c1 = peer.midi_event.connect(
-      [&peer, &got_midi_nr](const rtpmidid::io_bytes_reader &data) {
+      [&peer, &got_midi_nr](const rtpmidid::io_bytes_reader &data,
+                            rtpmidid::local_time_t) {
         ASSERT_TRUE(peer.is_connected());
         ASSERT_EQUAL(peer.status, rtpmidid::rtppeer_t::status_e::CONNECTED);
         data.print_hex(true);
@@ -259,8 +262,8 @@ void test_journal_repairs_lost_note_off() {
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_event_c =
-      peer.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_event_c = peer.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 
@@ -318,8 +321,8 @@ void test_journal_in_order_no_spurious_events() {
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_event_c =
-      peer.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_event_c = peer.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 
@@ -364,8 +367,8 @@ void test_goodbye_silences_sounding_notes() {
   peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_event_c =
-      peer.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_event_c = peer.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 
@@ -415,15 +418,18 @@ void test_journal_send_and_repair_between_peers() {
       });
 
   rtpmidid::io_bytes_writer_static<64> midi_io;
-  auto midi_event_c =
-      receiver.midi_event.connect([&midi_io](const rtpmidid::io_bytes &pb) {
+  auto midi_event_c = receiver.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
         midi_io.copy_from(pb.start, pb.size());
       });
 
   sender.status = rtpmidid::rtppeer_t::status_e::CONNECTED;
-  sender.send_midi(hex_to_bin("90 48 40")); // Packet 0: NoteOn C4
-  sender.send_midi(hex_to_bin("80 48 00")); // Packet 1: NoteOff C4 (gets lost)
-  sender.send_midi(hex_to_bin("90 49 40")); // Packet 2: NoteOn D4
+  sender.send_midi(hex_to_bin("90 48 40"),
+                   rtpmidid::now_local()); // Packet 0: NoteOn C4
+  sender.send_midi(hex_to_bin("80 48 00"),
+                   rtpmidid::now_local()); // Packet 1: NoteOff C4 (gets lost)
+  sender.send_midi(hex_to_bin("90 49 40"),
+                   rtpmidid::now_local()); // Packet 2: NoteOn D4
   ASSERT_EQUAL(packets.size(), 3);
 
   // Packets 0 and 2 arrive, packet 1 does not.
@@ -564,7 +570,8 @@ void test_send_large_sysex(void) {
   bool got_midi = false;
 
   auto send_event_c3 = receiver.midi_event.connect(
-      [&got_midi](const rtpmidid::io_bytes_reader &midi) {
+      [&got_midi](const rtpmidid::io_bytes_reader &midi,
+                  rtpmidid::local_time_t) {
         INFO("Got MIDI data, size: {}", midi.size());
         // midi.print_hex();
         ASSERT_EQUAL(*midi.position, 0xF0);
@@ -578,7 +585,7 @@ void test_send_large_sysex(void) {
   sender.connect_to(rtpmidid::rtppeer_t::CONTROL_PORT);
   sender.connect_to(rtpmidid::rtppeer_t::MIDI_PORT);
 
-  sender.send_midi(sysex);
+  sender.send_midi(sysex, rtpmidid::now_local());
 
   ASSERT_TRUE(got_midi);
 }
@@ -609,7 +616,8 @@ void test_segmented_sysex(void) {
       });
   bool got_data = false;
   auto send_event_c3 = receiver.midi_event.connect(
-      [&got_data, &sysex](const rtpmidid::io_bytes_reader &midi) {
+      [&got_data, &sysex](const rtpmidid::io_bytes_reader &midi,
+                          rtpmidid::local_time_t) {
         INFO("Got MIDI data");
         // midi.print_hex();
         DEBUG("Got {} bytes, need {} bytes", midi.size(), sysex.size());
@@ -623,14 +631,14 @@ void test_segmented_sysex(void) {
   sender.connect_to(rtpmidid::rtppeer_t::MIDI_PORT);
 
   DEBUG("Send p1");
-  sender.send_midi(segmented_sysex1);
+  sender.send_midi(segmented_sysex1, rtpmidid::now_local());
   DEBUG("Send cancel");
-  sender.send_midi(cancel_sysex);
+  sender.send_midi(cancel_sysex, rtpmidid::now_local());
 
   DEBUG("Send p1");
-  sender.send_midi(segmented_sysex1);
+  sender.send_midi(segmented_sysex1, rtpmidid::now_local());
   DEBUG("Send p2");
-  sender.send_midi(segmented_sysex2);
+  sender.send_midi(segmented_sysex2, rtpmidid::now_local());
 
   ASSERT_TRUE(got_data);
 }
@@ -672,7 +680,8 @@ send_and_collect(rtpmidid::rtppeer_t &sender,
         packets.emplace_back(data.start, data.end);
       });
   sender.send_midi(rtpmidid::io_bytes_reader(
-      const_cast<uint8_t *>(sysex.data()), sysex.size()));
+                       const_cast<uint8_t *>(sysex.data()), sysex.size()),
+                   rtpmidid::now_local());
   return packets;
 }
 
@@ -712,7 +721,8 @@ void test_send_long_sysex_is_segmented() {
 
   std::vector<uint8_t> received;
   auto midi_event_c = receiver.midi_event.connect(
-      [&received](const rtpmidid::io_bytes_reader &data) {
+      [&received](const rtpmidid::io_bytes_reader &data,
+                  rtpmidid::local_time_t) {
         received.insert(received.end(), data.start, data.end);
       });
 
@@ -754,6 +764,158 @@ void test_send_sysex_segment_boundary() {
   }
 }
 
+/// parse_midi() feeds the receiver playout: fixed buffer produces a future
+/// deadline, and MIDI-list delta times accumulate into the command timestamps.
+void test_parse_midi_playout_and_delta_time() {
+  rtpmidid::rtppeer_t peer("test");
+  rtpmidid::playout_config_t cfg;
+  cfg.strategy = rtpmidid::playout_strategy_e::fixed;
+  cfg.fixed_buffer_ms = 1000.0;
+  peer.configure_playout(cfg);
+
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
+
+  std::vector<rtpmidid::local_time_t> play_times;
+  auto midi_event_c =
+      peer.midi_event.connect([&](const rtpmidid::io_bytes_reader &data,
+                                  rtpmidid::local_time_t play_at) {
+        ASSERT_EQUAL(data.size(), 3u);
+        play_times.push_back(play_at);
+      });
+
+  const auto before = rtpmidid::now_local();
+  peer.data_ready(hex_to_bin("[1000 0001] [0110 0001] "
+                             "00 00"       // Sequence 0
+                             "00 00 00 00" // RTP timestamp 0
+                             "'BEEF'"      // SSRC
+                             "07"          // No journal, 7 bytes
+                             "90 40 40"    // NoteOn C4
+                             "64"          // Delta time 100 ticks = 10 ms
+                             "90 41 40"),  // NoteOn C#4
+                  rtpmidid::rtppeer_t::MIDI_PORT);
+  const auto after = rtpmidid::now_local();
+
+  ASSERT_EQUAL(play_times.size(), 2u);
+  const double lead_ms =
+      std::chrono::duration<double, std::milli>(play_times[0] - before).count();
+  ASSERT_GTE(lead_ms, 999.0);
+  ASSERT_LTE(lead_ms, 1100.0);
+  const double delta_ms =
+      std::chrono::duration<double, std::milli>(play_times[1] - play_times[0])
+          .count();
+  ASSERT_GTE(delta_ms, 9.99);
+  ASSERT_LTE(delta_ms, 10.01);
+  (void)after;
+
+  auto stats = peer.playout_stats();
+  ASSERT_EQUAL(stats.events_timed, 2u);
+  ASSERT_EQUAL(stats.late_events, 0u);
+}
+
+static uint32_t rtp_timestamp_of(const std::vector<uint8_t> &packet) {
+  return (uint32_t(packet[4]) << 24) | (uint32_t(packet[5]) << 16) |
+         (uint32_t(packet[6]) << 8) | uint32_t(packet[7]);
+}
+
+/// Outgoing future events get a future RTP timestamp, and subsequent packets
+/// are monotonically clamped. Guard packets do not count as forwarded MIDI and
+/// also respect the monotonic floor.
+void test_outgoing_future_timestamp_and_monotonic() {
+  rtpmidid::rtppeer_t peer("test");
+  peer.status = rtpmidid::rtppeer_t::CONNECTED;
+  std::vector<std::vector<uint8_t>> packets;
+  auto send_connection =
+      peer.send_event.connect([&](const rtpmidid::io_bytes_reader &data,
+                                  rtpmidid::rtppeer_t::port_e port) {
+        if (port == rtpmidid::rtppeer_t::MIDI_PORT) {
+          packets.emplace_back(data.start, data.end);
+        }
+      });
+  int midi_sent_count = 0;
+  auto midi_sent_connection =
+      peer.midi_sent_event.connect([&]() { midi_sent_count++; });
+
+  const auto before = peer.get_timestamp();
+  const auto future = rtpmidid::now_local() + std::chrono::milliseconds(100);
+  peer.send_midi(hex_to_bin("90 48 40"), future);
+  ASSERT_EQUAL(packets.size(), 1u);
+  const uint32_t ts_future = rtp_timestamp_of(packets[0]);
+  const int32_t lead_ticks = int32_t(ts_future - uint32_t(before));
+  ASSERT_GTE(lead_ticks, 950);
+  ASSERT_LTE(lead_ticks, 1050);
+  ASSERT_EQUAL(peer.out_stats.forwarded_events, 1u);
+  ASSERT_GTE(peer.out_stats.max_forwarded_delay_ms, 95.0);
+  ASSERT_EQUAL(midi_sent_count, 1);
+
+  // Immediate event after a future one is clamped to the same timestamp.
+  peer.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local());
+  ASSERT_EQUAL(packets.size(), 2u);
+  ASSERT_EQUAL(rtp_timestamp_of(packets[1]), ts_future);
+  ASSERT_GTE(peer.out_stats.monotonic_clamps, 1u);
+  ASSERT_EQUAL(midi_sent_count, 2);
+
+  // Guard packet ignores play_at, does not count as forwarded MIDI or fire
+  // midi_sent_event, but its timestamp is still monotonic.
+  ASSERT_TRUE(peer.send_journal_packet());
+  ASSERT_EQUAL(peer.out_stats.forwarded_events, 2u);
+  ASSERT_EQUAL(midi_sent_count, 2);
+  ASSERT_EQUAL(rtp_timestamp_of(packets.back()), ts_future);
+}
+
+/// All segments of a long SysEx share one computed timestamp.
+void test_outgoing_segmented_sysex_same_timestamp() {
+  rtpmidid::rtppeer_t peer("test");
+  peer.status = rtpmidid::rtppeer_t::CONNECTED;
+  std::vector<std::vector<uint8_t>> packets;
+  auto send_connection =
+      peer.send_event.connect([&](const rtpmidid::io_bytes_reader &data,
+                                  rtpmidid::rtppeer_t::port_e port) {
+        if (port == rtpmidid::rtppeer_t::MIDI_PORT) {
+          packets.emplace_back(data.start, data.end);
+        }
+      });
+
+  std::vector<uint8_t> sysex;
+  sysex.push_back(0xF0);
+  sysex.insert(sysex.end(), 1500, 0x01);
+  sysex.push_back(0xF7);
+  const auto future = rtpmidid::now_local() + std::chrono::milliseconds(50);
+  peer.send_midi(rtpmidid::io_bytes_reader(sysex.data(), sysex.size()), future);
+  ASSERT_EQUAL(packets.size(), 2u);
+  ASSERT_EQUAL(rtp_timestamp_of(packets[0]), rtp_timestamp_of(packets[1]));
+  ASSERT_EQUAL(peer.out_stats.forwarded_events, 1u);
+}
+
+/// A new session resets the outgoing monotonic timestamp floor.
+void test_outgoing_timestamp_resets_on_new_session() {
+  rtpmidid::rtppeer_t peer("test");
+  peer.status = rtpmidid::rtppeer_t::CONNECTED;
+  std::vector<std::vector<uint8_t>> packets;
+  auto send_connection =
+      peer.send_event.connect([&](const rtpmidid::io_bytes_reader &data,
+                                  rtpmidid::rtppeer_t::port_e port) {
+        if (port == rtpmidid::rtppeer_t::MIDI_PORT) {
+          packets.emplace_back(data.start, data.end);
+        }
+      });
+
+  peer.send_midi(hex_to_bin("90 48 40"),
+                 rtpmidid::now_local() + std::chrono::milliseconds(500));
+  ASSERT_EQUAL(packets.size(), 1u);
+  const uint32_t ts_future = rtp_timestamp_of(packets[0]);
+
+  peer.reset_session();
+  const auto before2 = peer.get_timestamp();
+  peer.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local());
+  ASSERT_EQUAL(packets.size(), 2u);
+  const uint32_t ts_now = rtp_timestamp_of(packets[1]);
+  ASSERT_LT(int32_t(ts_now - ts_future), -1000);
+  const int32_t now_ticks = int32_t(ts_now - uint32_t(before2));
+  ASSERT_GTE(now_ticks, -50);
+  ASSERT_LTE(now_ticks, 50);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_connect_disconnect),
@@ -771,6 +933,10 @@ int main(int argc, char **argv) {
       TEST(test_segmented_sysex),
       TEST(test_send_long_sysex_is_segmented),
       TEST(test_send_sysex_segment_boundary),
+      TEST(test_parse_midi_playout_and_delta_time),
+      TEST(test_outgoing_future_timestamp_and_monotonic),
+      TEST(test_outgoing_segmented_sysex_same_timestamp),
+      TEST(test_outgoing_timestamp_resets_on_new_session),
   };
 
   testcase.run(argc, argv);

@@ -16,10 +16,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "./aseq.hpp"
+#include "json.hpp"
+#include "settings.hpp"
 #include <algorithm>
 #include <alsa/seq.h>
 #include <alsa/seq_event.h>
+#include <alsa/timer.h>
 #include <cctype>
+#include <cerrno>
 #include <cstring>
 #include <rtpmidid/logger.hpp>
 
@@ -106,6 +110,50 @@ aseq_t::aseq_t(std::string _name) : name(std::move(_name)), seq(nullptr) {
   client_id = snd_seq_client_info_get_client(info);
   snd_seq_client_info_free(info);
 
+  deadline_tolerance_ms = settings.playout.missed_deadline_tolerance_ms;
+  execute_lateness_samples.set_window_ms(settings.playout.sample_window_ms);
+  queue = snd_seq_alloc_named_queue(seq, name.c_str());
+  if (queue < 0) {
+    WARNING("Could not create ALSA playout queue: {}", snd_strerror(queue));
+    queue = -1;
+  } else {
+    snd_seq_queue_timer_t *qt = nullptr;
+    if (snd_seq_queue_timer_malloc(&qt) >= 0) {
+      if (snd_seq_get_queue_timer(seq, queue, qt) >= 0) {
+        snd_timer_id_t *tid = nullptr;
+        snd_timer_id_alloca(&tid);
+        snd_timer_id_set_class(tid, SND_TIMER_CLASS_GLOBAL);
+        snd_timer_id_set_sclass(tid, SND_TIMER_SCLASS_NONE);
+        snd_timer_id_set_card(tid, 0);
+        snd_timer_id_set_device(tid, SND_TIMER_GLOBAL_HRTIMER);
+        snd_timer_id_set_subdevice(tid, 0);
+        snd_seq_queue_timer_set_type(qt, SND_SEQ_TIMER_ALSA);
+        snd_seq_queue_timer_set_id(qt, tid);
+        int res = snd_seq_set_queue_timer(seq, queue, qt);
+        if (res < 0) {
+          WARNING("ALSA HR timer unavailable for queue {} ({}), using system "
+                  "timer",
+                  queue, snd_strerror(res));
+          snd_timer_id_set_device(tid, SND_TIMER_GLOBAL_SYSTEM);
+          snd_seq_queue_timer_set_id(qt, tid);
+          res = snd_seq_set_queue_timer(seq, queue, qt);
+          if (res < 0) {
+            WARNING("Could not configure ALSA queue timer: {}",
+                    snd_strerror(res));
+          }
+        }
+      } else {
+        WARNING("Could not read ALSA queue timer configuration");
+      }
+      snd_seq_queue_timer_free(qt);
+    }
+    int res = snd_seq_start_queue(seq, queue, nullptr);
+    if (res < 0) {
+      WARNING("Could not start ALSA playout queue {}: {}", queue,
+              snd_strerror(res));
+    }
+  }
+
   auto poller_count = snd_seq_poll_descriptors_count(seq, POLLIN);
   // NOLINTNEXTLINE
   auto pfds = std::make_unique<struct pollfd[]>(poller_count);
@@ -137,6 +185,10 @@ aseq_t::~aseq_t() {
   //   }
   // }
   aseq_listener.clear();
+  if (queue >= 0) {
+    snd_seq_free_queue(seq, queue);
+    queue = -1;
+  }
   snd_seq_close(seq);
   snd_config_update_free_global();
 }
@@ -673,6 +725,139 @@ void aseq_t::for_connections(const port_t &port,
   snd_seq_query_subscribe_free(subs);
 }
 
+json_t aseq_t::playout_status() {
+  const auto now = now_local();
+  execute_lateness_samples.prune(now);
+  return json_t{
+      {"executed_events", executed_events},
+      {"missed_deadlines", missed_deadlines},
+      {"max_missed_ms", max_missed_ms},
+      {"execute_lateness_p95_ms", execute_lateness_samples.percentile_ms(0.95)},
+      {"execute_lateness_p99_ms", execute_lateness_samples.percentile_ms(0.99)},
+      {"max_execute_lateness_ms", max_execute_lateness_ms},
+      {"schedule_failures", schedule_failures},
+      {"pool_failures", pool_failures},
+      {"fallback_to_direct", fallback_to_direct},
+      {"dropped_events", dropped_events},
+      {"queue", queue},
+  };
+}
+
+void aseq_t::send_midi_to_subs(uint8_t source_port,
+                               mididata_to_alsaevents_t &encoder,
+                               const mididata_t &data) {
+  send_midi_impl(source_port, encoder, data, true, 0, 0);
+}
+
+void aseq_t::send_midi_to_port(uint8_t source_port,
+                               mididata_to_alsaevents_t &encoder,
+                               const mididata_t &data, uint8_t dest_client,
+                               uint8_t dest_port) {
+  send_midi_impl(source_port, encoder, data, false, dest_client, dest_port);
+}
+
+void aseq_t::send_midi_impl(uint8_t source_port,
+                            mididata_to_alsaevents_t &encoder,
+                            const mididata_t &data, bool to_subs,
+                            uint8_t dest_client, uint8_t dest_port) {
+  if (!seq || data.size() == 0) {
+    return;
+  }
+  const auto now = now_local();
+  const bool future = data.play_at > now && queue >= 0;
+
+  snd_seq_real_time_t target{};
+  bool absolute = false;
+  if (future) {
+    snd_seq_queue_status_t *qstatus = nullptr;
+    snd_seq_queue_status_alloca(&qstatus);
+    int64_t delta_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(data.play_at - now)
+            .count();
+    if (snd_seq_get_queue_status(seq, queue, qstatus) >= 0) {
+      const auto *qnow = snd_seq_queue_status_get_real_time(qstatus);
+      int64_t sec = int64_t(qnow->tv_sec) + delta_ns / 1000000000;
+      int64_t nsec = int64_t(qnow->tv_nsec) + delta_ns % 1000000000;
+      if (nsec >= 1000000000) {
+        sec++;
+        nsec -= 1000000000;
+      } else if (nsec < 0) {
+        sec--;
+        nsec += 1000000000;
+      }
+      target.tv_sec = unsigned(sec);
+      target.tv_nsec = unsigned(nsec);
+      absolute = true;
+    } else {
+      // Fall back to relative real time if the queue status cannot be read.
+      target.tv_sec = unsigned(delta_ns / 1000000000);
+      target.tv_nsec = unsigned(delta_ns % 1000000000);
+      absolute = false;
+    }
+  }
+
+  auto reader = rtpmidid::io_bytes_reader(data);
+  encoder.mididata_to_evs_f(reader, [&](snd_seq_event_t *ev) {
+    snd_seq_ev_set_source(ev, source_port);
+    if (to_subs) {
+      snd_seq_ev_set_subs(ev);
+    } else {
+      snd_seq_ev_set_dest(ev, dest_client, dest_port);
+    }
+    bool scheduled = future;
+    if (future) {
+      snd_seq_ev_schedule_real(ev, queue, absolute ? 0 : 1, &target);
+    } else {
+      snd_seq_ev_set_direct(ev);
+    }
+    int result = snd_seq_event_output(seq, ev);
+    if (result < 0) {
+      schedule_failures++;
+      if (result == -ENOMEM) {
+        pool_failures++;
+      }
+      WARNING_RATE_LIMIT(30,
+                         "ALSA seq output error on queue {} ({}): {}. "
+                         "Falling back to direct if possible.",
+                         queue, scheduled ? "scheduled" : "direct",
+                         snd_strerror(result));
+      snd_seq_ev_set_direct(ev);
+      result = snd_seq_event_output(seq, ev);
+      if (result >= 0) {
+        if (scheduled) {
+          fallback_to_direct++;
+        }
+        scheduled = false;
+      } else {
+        dropped_events++;
+        WARNING_RATE_LIMIT(30, "ALSA seq direct fallback failed: {}",
+                           snd_strerror(result));
+        return;
+      }
+    }
+    executed_events++;
+    if (data.play_at <= now) {
+      const double lateness_ms = std::max(
+          0.0, rtpmidid::duration_to_ms(
+                   std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       now - data.play_at)));
+      execute_lateness_samples.add(now, lateness_ms);
+      max_execute_lateness_ms = std::max(max_execute_lateness_ms, lateness_ms);
+      if (lateness_ms > deadline_tolerance_ms) {
+        missed_deadlines++;
+        max_missed_ms = std::max(max_missed_ms, lateness_ms);
+      }
+    }
+  });
+
+  int result = snd_seq_drain_output(seq);
+  if (result < 0) {
+    schedule_failures++;
+    WARNING_RATE_LIMIT(30, "ALSA seq drain output error: {}",
+                       snd_strerror(result));
+  }
+}
+
 // TODO: these buffer sizes should probably be configurable or pinned to pool
 // size in bytes
 mididata_to_alsaevents_t::mididata_to_alsaevents_t() : buffer(nullptr) {
@@ -711,7 +896,7 @@ constexpr size_t MAX_SYSEX_SEGMENT_DATA = 256;
 
 void mididata_to_alsaevents_t::emit_sysex_segment(
     const uint8_t *segment_data, size_t segment_size, bool first, bool last,
-    const std::function<void(const mididata_t &)> &func) {
+    local_time_t play_at, const std::function<void(const mididata_t &)> &func) {
   sysex_segment.resize(segment_size + 2);
   sysex_segment[0] = first ? 0xF0 : 0xF7;
   if (segment_size > 0) {
@@ -720,12 +905,13 @@ void mididata_to_alsaevents_t::emit_sysex_segment(
   sysex_segment[segment_size + 1] = last ? 0xF7 : 0xF0;
   // The buffer outlives the call, so the callee may keep the pointer while it
   // sends it.
-  func(mididata_t(sysex_segment.data(), sysex_segment.size()));
+  func(mididata_t(sysex_segment.data(), sysex_segment.size(), play_at));
 }
 
 void mididata_to_alsaevents_t::ev_to_mididata_f(
     snd_seq_event_t *ev, rtpmidid::io_bytes_writer &data,
     std::function<void(const mididata_t &)> func) {
+  const auto play_at = now_local();
   const auto source = uint16_t((ev->source.client << 8) | ev->source.port);
   auto state = sysex_states.find(source);
 
@@ -740,7 +926,7 @@ void mididata_to_alsaevents_t::ev_to_mididata_f(
                          "(source {}:{}). Closing it.",
                          ev->source.client, ev->source.port);
       if (state->second.segment_sent) {
-        emit_sysex_segment(nullptr, 0, false, true, func);
+        emit_sysex_segment(nullptr, 0, false, true, play_at, func);
       }
       sysex_states.erase(state);
     }
@@ -754,7 +940,7 @@ void mididata_to_alsaevents_t::ev_to_mididata_f(
     }
 
     data.position += ret;
-    const auto mididata = mididata_t(data);
+    const auto mididata = mididata_t(data, play_at);
     func(mididata);
     return;
   }
@@ -799,7 +985,7 @@ void mididata_to_alsaevents_t::ev_to_mididata_f(
     WARNING_RATE_LIMIT(30, "New SysEx before the previous one ended. Closing "
                            "the unfinished one.");
     if (st.segment_sent) {
-      emit_sysex_segment(nullptr, 0, false, true, func);
+      emit_sysex_segment(nullptr, 0, false, true, play_at, func);
     }
     st.in_sysex = false;
   }
@@ -826,14 +1012,14 @@ void mididata_to_alsaevents_t::ev_to_mididata_f(
     const auto size = std::min(MAX_SYSEX_SEGMENT_DATA, payload_size - offset);
     const auto next = offset + size;
     emit_sysex_segment(payload + offset, size, !st.segment_sent,
-                       has_end && next == payload_size, func);
+                       has_end && next == payload_size, play_at, func);
     st.segment_sent = true;
     offset = next;
   }
   if (payload_size == 0 && has_end) {
     // No data octets at all: a complete "F0 F7", or a last segment without
     // data for a command whose data went in previous events.
-    emit_sysex_segment(nullptr, 0, !st.segment_sent, true, func);
+    emit_sysex_segment(nullptr, 0, !st.segment_sent, true, play_at, func);
     st.segment_sent = true;
   }
   if (has_end) {

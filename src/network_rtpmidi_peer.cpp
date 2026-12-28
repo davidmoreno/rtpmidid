@@ -31,9 +31,9 @@ network_rtpmidi_peer_t::network_rtpmidi_peer_t(
     std::shared_ptr<rtpmidid::rtppeer_t> peer_)
     : peer(peer_) {
 
-  midi_connection =
-      peer->midi_event.connect([this](const rtpmidid::io_bytes_reader &data) {
-        router->send_midi(peer_id, mididata_t{data});
+  midi_connection = peer->midi_event.connect(
+      [this](const rtpmidid::io_bytes_reader &data, local_time_t play_at) {
+        router->send_midi(peer_id, mididata_t{data, play_at});
       });
 
   status_change_event_connection = peer->status_change_event.connect(
@@ -57,7 +57,7 @@ network_rtpmidi_peer_t::~network_rtpmidi_peer_t() {}
 void network_rtpmidi_peer_t::send_midi(midipeer_id_t from,
                                        const mididata_t &data) {
   // DEBUG("Send midi: {}", data.size());
-  peer->send_midi(data);
+  peer->send_midi(data, data.play_at);
 };
 
 json_t network_rtpmidi_peer_t::status() {

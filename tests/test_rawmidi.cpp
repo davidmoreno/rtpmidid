@@ -21,10 +21,12 @@
 // never taken in one write(). The rest must be written as the device accepts
 // it, not dropped.
 
+#include "../src/json.hpp"
 #include "../src/local_rawmidi_peer.hpp"
 #include "../src/mididata.hpp"
 #include "./test_case.hpp"
 #include "./test_utils.hpp"
+#include "rtpmidid/rtppeer.hpp"
 #include <algorithm>
 #include <fcntl.h>
 #include <rtpmidid/logger.hpp>
@@ -101,8 +103,8 @@ void test_rawmidi_long_sysex_is_written_completely() {
   // The peer is not opened: use the pipe as the device.
   peer.fd = pipe.write_fd;
 
-  peer.send_midi(0,
-                 mididata_t(const_cast<uint8_t *>(sysex.data()), sysex.size()));
+  peer.send_midi(0, mididata_t(const_cast<uint8_t *>(sysex.data()),
+                               sysex.size(), rtpmidid::now_local()));
 
   // The first write filled the pipe (64 kB by default) and left the rest
   // pending; the peer writes the rest from its timer as we drain.
@@ -130,7 +132,8 @@ void test_rawmidi_short_message() {
 
   auto note_on_bin = hex_to_bin("90 40 40");
   bytes_t note_on(note_on_bin.start, note_on_bin.end);
-  peer.send_midi(0, mididata_t(note_on.data(), note_on.size()));
+  peer.send_midi(
+      0, mididata_t(note_on.data(), note_on.size(), rtpmidid::now_local()));
 
   bytes_t received;
   drain(pipe.read_fd, received);
@@ -141,10 +144,147 @@ void test_rawmidi_short_message() {
   pipe.write_fd = -1;
 }
 
+/// A future event waits for its deadline; immediate events never wait behind
+/// an already queued future event, and equal deadlines keep insertion order.
+void test_rawmidi_timed_queue() {
+  pipe_t pipe;
+  local_rawmidi_peer_t peer("test", "/dev/null");
+  peer.fd = pipe.write_fd;
+
+  auto send = [&peer](const bytes_t &bytes, rtpmidid::local_time_t play_at) {
+    peer.send_midi(0, mididata_t(const_cast<uint8_t *>(bytes.data()),
+                                 bytes.size(), play_at));
+  };
+
+  const bytes_t note_a{0x90, 0x41, 0x40};
+  const bytes_t note_b{0x90, 0x42, 0x40};
+  const bytes_t note_c{0x90, 0x43, 0x40};
+
+  const auto start = rtpmidid::now_local();
+  send(note_a, start + std::chrono::milliseconds(120));
+
+  bytes_t received;
+  poller_wait_for(std::chrono::milliseconds(35));
+  drain(pipe.read_fd, received);
+  ASSERT_EQUAL(received.size(), 0u);
+  ASSERT_EQUAL(peer.timed_queue.size(), 1u);
+
+  // Immediate event bypasses the future one.
+  send(note_b, rtpmidid::now_local());
+  drain(pipe.read_fd, received);
+  ASSERT_EQUAL(received.size(), note_b.size());
+  ASSERT_TRUE(std::equal(received.begin(), received.end(), note_b.begin()));
+
+  // The future event arrives around its deadline, after the immediate one.
+  poller_wait_until(
+      [&]() {
+        drain(pipe.read_fd, received);
+        return received.size() >= note_a.size() + note_b.size();
+      },
+      std::chrono::milliseconds(500));
+  const double elapsed_ms =
+      std::chrono::duration<double, std::milli>(rtpmidid::now_local() - start)
+          .count();
+  ASSERT_GTE(elapsed_ms, 100.0);
+  ASSERT_TRUE(std::equal(received.begin(), received.begin() + note_b.size(),
+                         note_b.begin()));
+  ASSERT_TRUE(std::equal(received.begin() + note_b.size(), received.end(),
+                         note_a.begin()));
+  auto status = peer.status();
+  ASSERT_EQUAL(status["playout"]["executed_events"].get<uint64_t>(), 2u);
+  ASSERT_EQUAL(status["playout"]["queue_depth"].get<size_t>(), 0u);
+
+  // Equal deadlines keep the insertion order (stable tie-breaker).
+  const auto same_time = rtpmidid::now_local() + std::chrono::milliseconds(60);
+  send(note_a, same_time);
+  send(note_c, same_time);
+  bytes_t ordered;
+  poller_wait_until(
+      [&]() {
+        drain(pipe.read_fd, ordered);
+        return ordered.size() >= note_a.size() + note_c.size();
+      },
+      std::chrono::milliseconds(500));
+  ASSERT_EQUAL(ordered.size(), note_a.size() + note_c.size());
+  // First is note_a, then note_c.
+  ASSERT_EQUAL(ordered[1], note_a[1]);
+  ASSERT_EQUAL(ordered[4], note_c[1]);
+
+  peer.close();
+  pipe.write_fd = -1;
+}
+
+/// Known limitation (accepted): future events already handed to a sink are not
+/// cancelled when the receiving session ends. session_end() emits its NoteOff
+/// immediately while the future NoteOn is still queued, so it fires later
+/// (ghost/stuck-note risk).
+void test_no_cancellation_queued_future_event_still_plays() {
+  pipe_t pipe;
+  local_rawmidi_peer_t sink("test", "/dev/null");
+  sink.fd = pipe.write_fd;
+
+  rtpmidid::rtppeer_t peer("test");
+  rtpmidid::playout_config_t cfg;
+  cfg.strategy = rtpmidid::playout_strategy_e::fixed;
+  cfg.fixed_buffer_ms = 100.0;
+  peer.configure_playout(cfg);
+  auto connect_msg = hex_to_bin("FF FF 'IN'"
+                                "0000 0002"
+                                "'FA57' 'BEEF'"
+                                "'testing' 00");
+  peer.data_ready(connect_msg, rtpmidid::rtppeer_t::CONTROL_PORT);
+  auto connect_msg2 = hex_to_bin("FF FF 'IN'"
+                                 "0000 0002"
+                                 "'FA57' 'BEEF'"
+                                 "'testing' 00");
+  peer.data_ready(connect_msg2, rtpmidid::rtppeer_t::MIDI_PORT);
+
+  auto connection =
+      peer.midi_event.connect([&](const rtpmidid::io_bytes_reader &data,
+                                  rtpmidid::local_time_t play_at) {
+        sink.send_midi(0, mididata_t{data, play_at});
+      });
+
+  // NoteOn C4, sequence 0, timestamp 0: lands 100 ms in the rawmidi queue.
+  peer.data_ready(hex_to_bin("[1000 0001] [0110 0001] "
+                             "00 00"
+                             "00 00 00 00"
+                             "'BEEF'"
+                             "03 90 48 40"),
+                  rtpmidid::rtppeer_t::MIDI_PORT);
+
+  // Session ends before the future NoteOn is due: session_end() emits NoteOff
+  // at now_local(), which goes out immediately.
+  peer.reset();
+
+  bytes_t received;
+  drain(pipe.read_fd, received);
+  ASSERT_EQUAL(received.size(), 3u);
+  ASSERT_EQUAL(received[0], 0x80);
+  ASSERT_EQUAL(received[1], 0x48);
+
+  // The already queued NoteOn is *not* cancelled and executes later.
+  poller_wait_until(
+      [&]() {
+        drain(pipe.read_fd, received);
+        return received.size() >= 6;
+      },
+      std::chrono::milliseconds(500));
+  ASSERT_EQUAL(received.size(), 6u);
+  ASSERT_EQUAL(received[3], 0x90);
+  ASSERT_EQUAL(received[4], 0x48);
+  ASSERT_EQUAL(received[5], 0x40);
+
+  sink.close();
+  pipe.write_fd = -1;
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_rawmidi_long_sysex_is_written_completely),
       TEST(test_rawmidi_short_message),
+      TEST(test_rawmidi_timed_queue),
+      TEST(test_no_cancellation_queued_future_event_still_plays),
   };
 
   testcase.run(argc, argv);

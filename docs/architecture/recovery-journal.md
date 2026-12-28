@@ -470,12 +470,12 @@ public:
 
   // Receiver
   journal_loss_e observe(uint16_t seq_nr);
-  size_t session_end(signal_t<const io_bytes_reader &> &midi_out);
+  size_t session_end(signal_t<const io_bytes_reader &, local_time_t> &midi_out);
   uint32_t highest_received_extended_seq() const;
   bool has_received_packet() const;
   void midi_played(const io_bytes_reader &events, uint32_t timestamp);
   void parse_journal(io_bytes_reader &, journal_loss_e loss, uint32_t timestamp,
-                     signal_t<const io_bytes_reader &> &midi_out);
+                     signal_t<const io_bytes_reader &, local_time_t> &midi_out);
   bool has_sounding_notes() const;
   size_t sounding_notes() const;
 
@@ -499,7 +499,10 @@ public:
 
 Note the explicit `timestamp`: the receiver keeps the local execution time of each
 NoteOn for the `Y`/staleness test, and taking it as a parameter keeps the class
-free of a clock and the tests deterministic.
+free of a clock and the tests deterministic. Playout integration: `midi_played()`
+still runs at ingress/arrival time (it records what the receiver accepted, not a
+future `play_at`); repaired events and `session_end()` note-offs are emitted with
+`play_at = now_local()`, before the current packet's events for repairs.
 
 `rtppeer_t` owns one as the public member `recovery_journal`, so the daemon can
 read `stats` without new plumbing.

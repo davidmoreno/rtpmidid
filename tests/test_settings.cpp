@@ -20,6 +20,7 @@
 #include "settings.hpp"
 #include "test_case.hpp"
 #include <argv.hpp>
+#include <cmath>
 
 void test_parse_ini(void) {
   rtpmididns::settings_t settings;
@@ -194,8 +195,57 @@ void test_argv(void) {
   ASSERT_EQUAL(settings.rawmidi.size(), 0);
 }
 
+void test_playout_settings(void) {
+  rtpmididns::settings_t settings;
+  rtpmididns::IniReader reader(&settings);
+
+  ASSERT_EQUAL(settings.playout.strategy, rtpmidid::playout_strategy_e::none);
+  ASSERT_EQUAL(settings.playout.fixed_buffer_ms, 1000.0);
+
+  reader.parse_line("[playout]");
+  reader.parse_line("strategy=adaptive-resync");
+  reader.parse_line("buffer_ms=750");
+  reader.parse_line("adaptive_percentile=92");
+  reader.parse_line("adaptive_margin_pct=15");
+  reader.parse_line("adaptive_margin_ms=5");
+  reader.parse_line("adaptive_min_ms=40");
+  reader.parse_line("adaptive_max_ms=1200");
+  reader.parse_line("sample_window_ms=5000");
+  reader.parse_line("offset_window_ms=8000");
+  reader.parse_line("resync_gap_ms=350");
+  reader.parse_line("slew_ms_per_s=25");
+  reader.parse_line("late_policy=drop");
+  reader.parse_line("missed_deadline_tolerance_ms=2.5");
+
+  ASSERT_EQUAL(settings.playout.strategy,
+               rtpmidid::playout_strategy_e::adaptive_resync);
+  ASSERT_EQUAL(settings.playout.fixed_buffer_ms, 750.0);
+  ASSERT_TRUE(std::fabs(settings.playout.adaptive_percentile - 0.92) < 1e-9);
+  ASSERT_EQUAL(settings.playout.adaptive_margin_pct, 15.0);
+  ASSERT_EQUAL(settings.playout.adaptive_margin_ms, 5.0);
+  ASSERT_EQUAL(settings.playout.adaptive_min_ms, 40.0);
+  ASSERT_EQUAL(settings.playout.adaptive_max_ms, 1200.0);
+  ASSERT_EQUAL(settings.playout.sample_window_ms, 5000.0);
+  ASSERT_EQUAL(settings.playout.offset_window_ms, 8000.0);
+  ASSERT_EQUAL(settings.playout.resync_gap_ms, 350.0);
+  ASSERT_EQUAL(settings.playout.slew_ms_per_s, 25.0);
+  ASSERT_TRUE(settings.playout.late_drop);
+  ASSERT_EQUAL(settings.playout.missed_deadline_tolerance_ms, 2.5);
+
+  reader.parse_line("strategy=fixed");
+  ASSERT_EQUAL(settings.playout.strategy, rtpmidid::playout_strategy_e::fixed);
+  reader.parse_line("late_policy=play");
+  ASSERT_FALSE(settings.playout.late_drop);
+  reader.parse_line("strategy=adaptive-slew");
+  ASSERT_EQUAL(settings.playout.strategy,
+               rtpmidid::playout_strategy_e::adaptive_slew);
+  reader.parse_line("strategy=none");
+  ASSERT_EQUAL(settings.playout.strategy, rtpmidid::playout_strategy_e::none);
+}
+
 int main(int argc, char **argv) {
-  test_case_t testcase{TEST(test_parse_ini), TEST(test_argv)};
+  test_case_t testcase{TEST(test_parse_ini), TEST(test_playout_settings),
+                       TEST(test_argv)};
 
   testcase.run(argc, argv);
   return testcase.exit_code();

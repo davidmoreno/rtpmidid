@@ -467,13 +467,15 @@ void test_sysex_from_alsa_arrives_complete_at_peer() {
 
   bytes_t received;
   auto midi_event_c = receiver.midi_event.connect(
-      [&received](const rtpmidid::io_bytes_reader &data) {
+      [&received](const rtpmidid::io_bytes_reader &data,
+                  rtpmidid::local_time_t) {
         received.insert(received.end(), data.start, data.end);
       });
 
   // One RTP packet per segment, as the daemon does.
   for (auto &segment : segments) {
-    sender.send_midi(rtpmidid::io_bytes_reader(segment.data(), segment.size()));
+    sender.send_midi(rtpmidid::io_bytes_reader(segment.data(), segment.size()),
+                     rtpmidid::now_local());
   }
   ASSERT_EQUAL(packets.size(), segments.size());
 
@@ -547,12 +549,14 @@ void test_clock_from_alsa_arrives_at_peer() {
 
   bytes_t received;
   auto midi_event_c = receiver.midi_event.connect(
-      [&received](const rtpmidid::io_bytes_reader &data) {
+      [&received](const rtpmidid::io_bytes_reader &data,
+                  rtpmidid::local_time_t) {
         received.insert(received.end(), data.start, data.end);
       });
 
   for (auto &segment : segments) {
-    sender.send_midi(rtpmidid::io_bytes_reader(segment.data(), segment.size()));
+    sender.send_midi(rtpmidid::io_bytes_reader(segment.data(), segment.size()),
+                     rtpmidid::now_local());
   }
   ASSERT_EQUAL(packets.size(), segments.size());
 

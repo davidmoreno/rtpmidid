@@ -17,16 +17,20 @@
  */
 
 #pragma once
+#include "json_fwd.hpp"
 #include <alsa/asoundlib.h>
 #include <memory>
 #include <mididata.hpp>
 #include <rtpmidid/exceptions.hpp>
 #include <rtpmidid/iobytes.hpp>
+#include <rtpmidid/playout.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/signal.hpp>
 #include <unordered_map>
 
 namespace rtpmididns {
+class mididata_to_alsaevents_t;
+
 class aseq_t : public std::enable_shared_from_this<aseq_t> {
   NON_COPYABLE_NOR_MOVABLE(aseq_t)
 public:
@@ -97,6 +101,19 @@ public:
   std::string name;
   snd_seq_t *seq;
   snd_seq_client_pool_t *pool;
+  /// ALSA sequencer queue used for real-time scheduled events (-1 if none).
+  int queue = -1;
+  /// Playout sink statistics (ALSA cannot report actual subscriber delivery).
+  double deadline_tolerance_ms = 1.0;
+  rtpmidid::rolling_samples_t execute_lateness_samples{10000.0};
+  uint64_t executed_events = 0;
+  uint64_t missed_deadlines = 0;
+  uint64_t schedule_failures = 0;
+  uint64_t pool_failures = 0;
+  uint64_t fallback_to_direct = 0;
+  uint64_t dropped_events = 0;
+  double max_execute_lateness_ms = 0.0;
+  double max_missed_ms = 0.0;
   // std::vector<int> fds; // Normally 1?
   std::map<int, rtpmidid::signal_t<port_t, const std::string &>>
       subscribe_event;
@@ -118,6 +135,22 @@ public:
   uint8_t create_port(const std::string &name, bool do_export = true);
   void remove_port(uint8_t port);
 
+  /// Send MIDI to all subscribers of @a source_port, scheduling at data.play_at
+  /// when it is in the future and writing directly otherwise.
+  void send_midi_to_subs(uint8_t source_port, mididata_to_alsaevents_t &encoder,
+                         const mididata_t &data);
+  /// Same as send_midi_to_subs(), but addressed to one destination port.
+  void send_midi_to_port(uint8_t source_port, mididata_to_alsaevents_t &encoder,
+                         const mididata_t &data, uint8_t dest_client,
+                         uint8_t dest_port);
+  json_t playout_status();
+
+private:
+  void send_midi_impl(uint8_t source_port, mididata_to_alsaevents_t &encoder,
+                      const mididata_t &data, bool to_subs, uint8_t dest_client,
+                      uint8_t dest_port);
+
+public:
   /// Connect two ports
   connection_t connect(const port_t &from, const port_t &to);
   void disconnect(const port_t &from, const port_t &to);
@@ -187,7 +220,7 @@ private:
   std::vector<uint8_t> sysex_segment;
 
   void emit_sysex_segment(const uint8_t *segment_data, size_t segment_size,
-                          bool first, bool last,
+                          bool first, bool last, local_time_t play_at,
                           const std::function<void(const mididata_t &)> &func);
 };
 

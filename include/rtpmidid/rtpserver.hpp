@@ -37,13 +37,15 @@ public:
       signal_t<std::shared_ptr<rtppeer_t>, rtppeer_t::status_e>;
   status_change_event_t status_change_event;
 
-  using midi_event_t = signal_t<const io_bytes_reader &>;
+  using midi_event_t = signal_t<const io_bytes_reader &, local_time_t>;
   midi_event_t midi_event;
 
   int max_peer_data_id = 1;
   std::vector<rtpserverpeer_t> peers;
 
   std::string name;
+  /// Playout strategy/config applied to peers created by this server.
+  playout_config_t playout_config;
   /// Time a peer has to complete the two-port handshake before it is dropped.
   /// Public so tests can shorten it.
   std::chrono::milliseconds handshake_timeout{5000};
@@ -64,7 +66,8 @@ public:
                         rtppeer_t::port_e port);
   void remove_peer(int peer_id);
 
-  void send_midi_to_all_peers(const io_bytes_reader &bufer);
+  void send_midi_to_all_peers(const io_bytes_reader &bufer,
+                              local_time_t play_at);
 
   void data_ready(const io_bytes_reader &data, const network_address_t &addr,
                   rtppeer_t::port_e port);
