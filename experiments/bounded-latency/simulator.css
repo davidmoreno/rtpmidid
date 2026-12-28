@@ -153,6 +153,10 @@ button:active {
   display: none;
 }
 
+.controls.hide-slew .slew-only {
+  display: none;
+}
+
 /* ---------------------------------------------------------------- stats */
 
 .stats {

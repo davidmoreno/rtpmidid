@@ -64,22 +64,30 @@ The same arrival stream is fed to three receivers:
    is the closest observation of the true offset; 10 s window here). Events are
    queued by wire timestamp and played at
    `timestamp + offset + fixedBufferMs` (default 1000 ms).
-3. **adaptive** — same queue, but the buffer is
-   `clamp(percentile(excess delay, p) + 10 ms, 50 ms, 1500 ms)`, percentile over
-   the last 10 s of observed `arrival − timestamp − offset`. Its steps:
+3. **adaptive** — same queue, with buffer target
+   `clamp(p × (1 + rel%) + fixed, 50 ms, 1500 ms)`, where `p` is a percentile of
+   the excess delay over the last 10 s of `arrival − timestamp − offset`.
+   Defaults: p92, relative margin 10 %, fixed margin 0 ms (both margins are
+   adjustable; fixed margin adds absolute safety for tiny excesses).
 
-   - **Resize only at resync points.** Changing the buffer moves every future
-     play time, so changing it between two notes changes that gap by Δbuffer
-     (a tempo hiccup). The adaptive receiver only applies a new size after a
+   How the buffer moves to that target (the **reconciliation strategy**):
+
+   - **resync (default)** — apply the new size only at a resync point: a
      silence (`gap ≥ max(resyncGapMs, 2.2 × interval)`, default 400 ms) with an
-     empty queue — i.e. during a rest, where the shift only stretches or
-     shortens a silent gap. In a continuous stream without rests it therefore
-     never shrinks; it holds the high-water mark for the session.
-   - **Grow immediately after a late packet.** The packet missed its slot, so
-     the rhythm is broken already; bumping the buffer by `lateBy + margin`
-     puts the following events back on their intended spacing (the late packet
-     was played ~buffer+lateBy after its send time, and the following ones now
-     target the new latency).
+     empty queue. Changing the buffer between two notes skews that gap by
+     Δbuffer (a tempo hiccup); doing it during a rest only stretches/shortens
+     the silence. In a continuous stream without rests it never shrinks — it
+     holds the session high-water mark.
+   - **slew** — chase the target continuously, limited to `slewMsPerSec`
+     (default 10 ms/s). Each note's gap is skewed by `slewMsPerSec × interval`
+     (10 ms/s × 125 ms = 1.25 ms per gap), and large changes take tens of
+     seconds. Works without rests.
+   - **both** — snap to the target at silences, slew in between.
+   - **Late packets always grow the buffer immediately** regardless of
+     strategy: the packet missed its slot, so the rhythm is already broken;
+     raising the buffer by `lateBy + margin` puts the following events back on
+     their intended spacing (the late packet was played ~buffer+lateBy after
+     its send time, and the following ones now target the new latency).
    - The very first event counts as a resync (nothing is playing yet).
 
 Two implementation details that matter:
@@ -118,20 +126,30 @@ Hovering an event shows the exact send / arrive / play times and latencies.
 ## Sample numbers (120 s, J = 60 ms, phrases pattern)
 
 From `node check_sim.js 120 wifi`, `... uniform`, `... exponential`
-(rhythm values in ms; rest-spanning gaps excluded):
+(adaptive defaults p92 + 10 %, resync strategy; rhythm values in ms;
+rest-spanning gaps excluded):
 
-| trace | receiver | buffer | late | lat mean | lat max | rhythm std | rhythm p95 | rhythm max |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| wifi | immediate | 0 | 0 | 63.0 | 1341.2 | 97.7 | 156.1 | 1167.6 |
-| wifi | fixed 1 s | 1000 | 3 | 1001.7 | 1341.2 | 18.0 | 0.0 | 338.9 |
-| wifi | adaptive p95 | 118 | 26 | 451.6 | 1351.2 | 51.0 | 9.0 | 1103.1 |
-| wifi | adaptive p99 | 118 | 16 | 609.4 | 1351.2 | 36.4 | 0.1 | 756.3 |
-| uniform | immediate | 0 | 0 | 31.2 | 59.9 | 25.1 | 47.7 | 58.1 |
-| uniform | fixed 1 s | 1000 | 0 | 1000.8 | 1004.4 | 0.1 | 0.0 | 1.8 |
-| uniform | adaptive p95 | 69 | 1 | 66.5 | 108.8 | 1.6 | 0.0 | 40.4 |
-| exponential | immediate | 0 | 0 | 32.2 | 203.0 | 45.7 | 94.2 | 199.3 |
-| exponential | fixed 1 s | 1000 | 0 | 1000.4 | 1002.3 | 0.1 | 0.0 | 0.9 |
-| exponential | adaptive p95 | 141 | 19 | 124.4 | 213.0 | 8.8 | 5.7 | 120.3 |
+| trace | receiver | buffer | late | late % | lat mean | lat max | rhythm std | rhythm p95 | rhythm max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| wifi | immediate | 0 | 0 | 0.0 | 63.0 | 1341.2 | 97.7 | 156.1 | 1167.6 |
+| wifi | fixed 1 s | 1000 | 3 | 0.4 | 1001.7 | 1341.2 | 18.0 | 0.0 | 338.9 |
+| wifi | adaptive | 119 | 28 | 3.7 | 421.9 | 1475.1 | 52.3 | 14.0 | 1108.8 |
+| uniform | immediate | 0 | 0 | 0.0 | 31.2 | 59.9 | 25.1 | 47.7 | 58.1 |
+| uniform | fixed 1 s | 1000 | 0 | 0.0 | 1000.8 | 1004.4 | 0.1 | 0.0 | 1.8 |
+| uniform | adaptive | 61 | 7 | 0.9 | 61.8 | 108.8 | 1.7 | 0.0 | 40.4 |
+| exponential | immediate | 0 | 0 | 0.0 | 32.2 | 203.0 | 45.7 | 94.2 | 199.3 |
+| exponential | fixed 1 s | 1000 | 0 | 0.0 | 1000.4 | 1002.3 | 0.1 | 0.0 | 0.9 |
+| exponential | adaptive | 119 | 24 | 3.1 | 118.5 | 223.2 | 10.1 | 9.5 | 120.3 |
+
+Reconciliation strategies on the WiFi trace (adaptive, same target formula):
+
+| pattern | strategy | buffer end | late | lat mean | rhythm std | rhythm p95 | rhythm max |
+|---|---|---:|---:|---:|---:|---:|---:|
+| phrases | resync | 119 | 28 | 422 | 52.3 | 14.0 | 1109 |
+| phrases | slew (10 ms/s) | 712 | 8 | 907 | 27.2 | 2.6 | 556 |
+| phrases | both | 69 | 28 | 408 | 52.5 | 12.9 | 1108 |
+| continuous | resync | 781 | 9 | 583 | 17.8 | 0.0 | 347 |
+| continuous | slew (10 ms/s) | 699 | 11 | 462 | 18.2 | 2.6 | 282 |
 
 Reading:
 
@@ -139,19 +157,23 @@ Reading:
   latency is bounded at ~1 s, but a stall longer than 1 s (the WiFi model's
   exponential tail produced a 1341 ms one) still misses the slot: those are the
   3 late plays and the 339 ms rhythm max.
-- Under uniform jitter the adaptive buffer gets the same rhythm quality at
-  ~67 ms latency, and resizes only during rests.
-- With heavy-tailed stalls there is a real trade-off: p95 keeps latency
-  moderate but events arriving beyond the current buffer are late; p99.9
-  absorbs almost everything at higher latency. The rhythm max is the honest
+- Under uniform jitter the adaptive buffer keeps latency at ~60 ms. The 7 late
+  plays (0.9 %) are the cost of p92 + 10 % estimating a 0–60 ms tail from a
+  ~64-sample window: the 92nd percentile is noisy and 10 % of it does not
+  always cover the max. Raising the percentile, relative margin or fixed margin
+  removes them at the cost of latency.
+- Under heavy-tailed stalls there is a real trade-off: p92 keeps latency
+  moderate but events arriving beyond the current buffer are late; higher
+  percentiles absorb more at higher latency. The rhythm max is the honest
   score, not the std.
-- Continuous vs phrases (WiFi, adaptive p95): continuous holds its buffer at
-  ~720 ms for the whole session after the first stalls (latency mean 541 ms,
-  9 late, rhythm p95 0.0); phrases lets it drop back towards the target at
-  every rest. That is the cost of never resizing mid-phrase.
-- The residual rhythm max on the uniform adaptive trace (~40 ms) is a startup
-  transient from the initial 50 ms buffer / offset estimate; it does not
-  recur once the buffer has been set at the first rest.
+- `slew` removes mid-stream jumps (no big rhythm-max step from a resize) but
+  pays for it: while the buffer decays at 10 ms/s every note's gap is skewed
+  ~1.25 ms (visible as rhythm p95 ≈ 2.6 ms), and after a burst the latency
+  stays high much longer (lat mean 907 ms on WiFi phrases). `resync` keeps the
+  phrase rhythm clean at the cost of a latency step during silence, and under
+  bursts its rhythm max is dominated by late packets, not by resizes.
+- In continuous mode `resync` never shrinks (holds ~780 ms after early stalls);
+  `slew` can relax, but slowly.
 
 ## Questions to settle before touching C++
 
@@ -190,5 +212,8 @@ Reading:
 - **Late policy:** play immediately (keeps the note, breaks the rhythm) vs drop
   (keeps the rhythm, loses the note). Current prototype plays immediately and
   counts it; a NoteOff that is late should probably always be played.
-- **Adaptive tuning:** percentile, margin, min/max, resync gap, and whether to
-  use a stall detector (burst length) instead of only a delay percentile.
+- **Adaptive tuning:** percentile, relative/fixed margin, min/max, resync gap,
+  reconciliation strategy and slew rate, and whether to use a stall detector
+  (burst length) instead of only a delay percentile. Also note p92 of a ~64
+  sample window is noisy (order statistic); a longer window or smoothing may
+  beat a tighter margin.

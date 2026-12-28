@@ -32,10 +32,13 @@
     burstMeanIntervalMs: 2500,
     burstMeanDurationMs: 250,
     fixedBufferMs: 1000,
-    adaptivePercentile: 0.95,
-    adaptiveMarginMs: 10,
+    adaptivePercentile: 0.92,
+    adaptiveMarginPct: 10, // relative margin on top of the percentile excess
+    adaptiveMarginMs: 0, // optional fixed additive margin
     adaptiveMinMs: 50,
     adaptiveMaxMs: 1500,
+    reconcileStrategy: "resync", // "resync" | "slew" | "both"
+    slewMsPerSec: 10, // max buffer change per second while slewing
     resyncGapMs: 400, // silence (sender time) that allows a buffer resize
     offsetWindowMs: 10000, // window for the min-filter clock offset estimate
     sampleWindowMs: 10000, // window for the adaptive delay distribution
@@ -251,6 +254,7 @@
       this.delays = []; // { t, d } excess delay above min offset
       this.bufferMs = cfg.adaptiveMinMs;
       this.lastTimestamp = null;
+      this.lastSlewTime = null;
       this.resizes = 0;
       this.resyncs = 0;
     }
@@ -273,6 +277,22 @@
       return this.bufferMs;
     }
 
+    _withMargin(excessMs) {
+      const cfg = this.cfg;
+      return clamp(
+        excessMs * (1 + (cfg.adaptiveMarginPct || 0) / 100) +
+          (cfg.adaptiveMarginMs || 0),
+        cfg.adaptiveMinMs,
+        cfg.adaptiveMaxMs
+      );
+    }
+
+    // Target buffer: percentile of recent excess delay, plus relative margin
+    // (default 10 %) and optional fixed margin.
+    _target() {
+      return this._withMargin(this._quantile(this.cfg.adaptivePercentile));
+    }
+
     onArrival(ev) {
       const cfg = this.cfg;
       const sample = ev.arrival - ev.timestamp;
@@ -284,8 +304,8 @@
 
       // Resync point: a silence in the sender stream (rest, or a long gap) and
       // nothing queued. Changing the buffer shifts future play times, so doing
-      // it here only stretches/shortens a silent gap (which has no rhythm to
-      // distort) instead of skewing the notes inside a phrase.
+      // it here only stretches/shortens a silent gap instead of skewing the
+      // notes inside a phrase.
       const gap =
         this.lastTimestamp === null
           ? Infinity
@@ -295,23 +315,45 @@
       }
       const atResync =
         gap >= resyncThreshold(cfg) && this.pending.length === 0;
+      if (atResync) this.resyncs++;
 
-      let target =
-        this._quantile(cfg.adaptivePercentile) + cfg.adaptiveMarginMs;
-      target = clamp(target, cfg.adaptiveMinMs, cfg.adaptiveMaxMs);
-      if (atResync) {
-        this.resyncs++;
-        // Never resize below what this very packet needs.
-        const wanted = clamp(
-          Math.max(target, d + cfg.adaptiveMarginMs),
-          cfg.adaptiveMinMs,
-          cfg.adaptiveMaxMs
-        );
+      const target = this._target();
+      const strategy = cfg.reconcileStrategy || "resync";
+      const allowResync = strategy === "resync" || strategy === "both";
+      const allowSlew = strategy === "slew" || strategy === "both";
+
+      if (atResync && allowResync) {
+        // Snap at a silence. Never resize below what this very packet needs.
+        const wanted = Math.max(target, this._withMargin(d));
         if (wanted !== this.bufferMs) {
           this.bufferMs = wanted;
           this.resizes++;
         }
+      } else if (allowSlew) {
+        // Rate-limited change: a buffer delta of deltaB between two consecutive
+        // notes changes their gap by deltaB, so slew rate x interval must stay
+        // small (10 ms/s with 125 ms notes = 1.25 ms per gap).
+        const dt =
+          this.lastSlewTime === null
+            ? 0
+            : Math.max(0, ev.arrival - this.lastSlewTime);
+        if (this.lastSlewTime === null || ev.arrival > this.lastSlewTime) {
+          this.lastSlewTime = ev.arrival;
+        }
+        const maxStep = ((cfg.slewMsPerSec || 0) * dt) / 1000;
+        if (maxStep > 0) {
+          const delta = clamp(target - this.bufferMs, -maxStep, maxStep);
+          if (Math.abs(delta) > 0.0001) {
+            this.bufferMs = clamp(
+              this.bufferMs + delta,
+              cfg.adaptiveMinMs,
+              cfg.adaptiveMaxMs
+            );
+            this.resizes++;
+          }
+        }
       }
+      // strategy "resync" outside a resync point: keep the current buffer.
 
       const planned = ev.timestamp + this.offsetBase + this.bufferMs;
       const late = this._schedule(ev, planned);
@@ -323,8 +365,9 @@
         const lateBy = ev.arrival - planned;
         const wanted = clamp(
           Math.max(
-            this.bufferMs + lateBy + cfg.adaptiveMarginMs,
-            target
+            this.bufferMs + lateBy + (cfg.adaptiveMarginMs || 0),
+            target,
+            this._withMargin(d)
           ),
           cfg.adaptiveMinMs,
           cfg.adaptiveMaxMs
