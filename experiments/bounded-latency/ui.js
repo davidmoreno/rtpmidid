@@ -198,11 +198,17 @@
       "resizes",
       m.name === "adaptive" ? m.resizes + " / " + m.resyncs : "–"
     );
+    const latePct = m.played ? (100 * m.lateCount) / m.played : 0;
     set(
       "late",
       m.lateCount === 0
         ? "0"
-        : m.lateCount + " (max " + fmt(m.maxLateMs, 0) + " ms late)"
+        : m.lateCount +
+            " (" +
+            fmt(latePct, 1) +
+            "%, max " +
+            fmt(m.maxLateMs, 0) +
+            " ms late)"
     );
   }
 
