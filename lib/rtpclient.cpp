@@ -39,12 +39,33 @@ using namespace rtpmidid;
  *
  * There is an internal state machine that helps try all combinations of name
  * resolves to ensure connection. It can even connect control and then fail.
- * (TODO: add timer)
+ * A CK timeout, a peer goodbye or an exhausted address list re-resolves every
+ * known endpoint; if all fail, the reconnect timer backs off before retrying.
  *
  */
 rtpclient_t::rtpclient_t(const std::string name)
     : peer(std::move(name)), journal_timer(peer) {
   peer.initiator_id = ::rtpmidid::rand_u32();
+  peer_status_connection =
+      peer.status_change_event.connect([this](rtppeer_t::status_e status) {
+        if (!rtppeer_t::is_disconnected(status)) {
+          return;
+        }
+        switch (state) {
+        case state_e::SendCkShort:
+        case state_e::WaitSendCkShort:
+        case state_e::WaitSendCkLong:
+        case state_e::SendCkLong:
+          // The peer said goodbye (or rejected): reconnect now instead of
+          // waiting for the next CK to time out.
+          timer.disable();
+          ck_connection.disconnect();
+          handle_event(Timeout);
+          break;
+        default:
+          break;
+        }
+      });
   send_connection = peer.send_event.connect([this](const io_bytes_reader &data,
                                                    rtppeer_t::port_e port) {
     try {
@@ -61,6 +82,7 @@ rtpclient_t::rtpclient_t(const std::string name)
 }
 
 rtpclient_t::~rtpclient_t() {
+  peer_status_connection.disconnect();
   if (peer.is_connected()) {
     try {
       peer.send_goodbye(rtppeer_t::CONTROL_PORT);
@@ -109,9 +131,42 @@ void rtpclient_t::add_server_addresses(
   connect();
 }
 
+void rtpclient_t::remove_server_address(const std::string &address,
+                                        const std::string &port) {
+  auto matches = [&](const endpoint_t &endpoint) {
+    return endpoint.hostname == address && endpoint.port == port;
+  };
+  address_port_known.remove_if(matches);
+  address_port_pending.remove_if(matches);
+
+  // If the endpoint we are using right now is gone, do not keep talking to it:
+  // start a fresh attempt with what is left (or idle if nothing is left).
+  if (resolve_next_dns_endpoint.hostname == address &&
+      resolve_next_dns_endpoint.port == port) {
+    switch (state) {
+    case state_e::SendCkShort:
+    case state_e::WaitSendCkShort:
+    case state_e::WaitSendCkLong:
+    case state_e::SendCkLong:
+      timer.disable();
+      ck_connection.disconnect();
+      handle_event(Timeout);
+      break;
+    default:
+      break;
+    }
+  }
+}
+
 void rtpclient_t::connect() {
-  if (state == WaitToStart)
+  if (state == WaitToStart) {
     handle_event(Started);
+  } else if (state == Error) {
+    // A new endpoint arrived while waiting for the reconnect backoff: try it
+    // now instead of waiting out the timer.
+    timer.disable();
+    handle_event(Connect);
+  }
 }
 
 ///
@@ -127,6 +182,13 @@ void rtpclient_t::state_prepare_next_dns() {
   }
   resolve_next_dns_endpoint = address_port_pending.back();
   address_port_pending.pop_back();
+
+  // Start a fresh DNS resolution for this endpoint. Without this a re-resolve
+  // entered from a connected session (after a peer disconnect, CK timeout or
+  // endpoint change) reused the previous endpoint's resolved list, whose
+  // iterator was already at its end, and failed to connect to the new address.
+  resolve_next_dns_sockaddress_list = network_address_list_t();
+  resolve_next_dns_sockaddress_list_I = network_address_list_t::iterator_t();
 
   handle_event(NextReady);
 }
@@ -163,7 +225,12 @@ void rtpclient_t::state_resolve_next_ip_port() {
 }
 
 void rtpclient_t::state_connect_control() {
+  // Fresh session token for every attempt: a late OK from the previous
+  // attempt must not complete this one, and reconnect is a new session.
+  peer.initiator_id = ::rtpmidid::rand_u32();
+
   // Any, but could force the initial control port here
+  const bool was_ephemeral = local_base_port_str == "0";
   control_peer.open(network_address_list_t("::", local_base_port_str));
   control_on_read_connection = control_peer.on_read.connect(
       [this](const packet_t &packet, const network_address_t &) {
@@ -174,10 +241,22 @@ void rtpclient_t::state_connect_control() {
   if (!control_peer.is_open()) {
     ERROR("Could not connect {}:{} to control port",
           resolve_next_dns_endpoint.hostname, resolve_next_dns_endpoint.port);
+    if (local_base_port_auto) {
+      // The pinned ephemeral port was taken: go back to asking the kernel.
+      local_base_port_str = "0";
+      local_base_port_auto = false;
+    }
     handle_event(ConnectFailed);
     return;
   }
   local_base_port = control_peer.get_address().port();
+  if (was_ephemeral) {
+    // Keep the local port across reconnects: the remote identifies a session
+    // by (token, IP, control port), and a new port makes it wait for the old
+    // peer's CK timeout after every reconnect.
+    local_base_port_str = std::to_string(local_base_port);
+    local_base_port_auto = true;
+  }
 
   control_connected_event_connection =
       peer.status_change_event.connect([this](rtppeer_t::status_e status) {
@@ -247,6 +326,7 @@ void rtpclient_t::state_disconnect_control() {
   timer.disable();
   peer.send_goodbye(rtppeer_t::CONTROL_PORT);
   control_peer.close();
+  midi_peer.close();
   handle_event(ConnectFailed);
 }
 
@@ -306,11 +386,15 @@ void rtpclient_t::state_wait_send_ck_long() {
 void rtpclient_t::state_disconnect_because_cktimeout() {
   INFO("Disconnecting because of CK timeout");
   peer.disconnect();
+  control_peer.close();
+  midi_peer.close();
   handle_event(ConnectFailed);
 }
 
 void rtpclient_t::state_error() {
   peer.disconnect();
+  control_peer.close();
+  midi_peer.close();
   ERROR("Error at rtpclient_t. Can't connect or disconnected. Will try to "
         "connect again in {}ms",
         reconnect_timeout.count());

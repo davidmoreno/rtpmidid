@@ -278,8 +278,10 @@ Development status / plan:
 - [x] Allow several connections on the server port. Each its own aseq port.
 - [x] Send all MIDI events to rtpmidi
 - [x] Receive all MIDI events from rtpmidi
-- [ ] Periodic check all peers are still on, no new peers
-- [x] Remove ports when peer dissapears
+- [x] Periodic check all peers are still on, no new peers (passive any-packet
+      activity timeout + server CK probes; client CK timeout with reconnect)
+- [x] Remove ports when peer dissapears (a port with an attached ALSA client
+      is kept so a transient mDNS loss does not break the session)
 - [x] Client send CK every minute
 - [x] Can be controlled via Unix socket, but not required.
 - [ ] Jack MIDI support instead of ALSA seq

@@ -497,6 +497,107 @@ void test_ck_rearms_the_peer_timeout() {
   ASSERT_TRUE(server.peers.empty());
 }
 
+/// The server probes connected peers with its own CK0, so a peer that does not
+/// send CK on its own can still prove it is alive (and the answer gives the
+/// server latency and liveness).
+void test_server_probes_peer_with_ck() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 10s;
+  server.ck_probe_interval = 80ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  auto expected_ssrc = server.peers[0].peer->local_ssrc;
+
+  // The handshake answer (OK) arrived at the MIDI client first; drain it.
+  rtpmidid::io_bytes_static<64> ok_buffer;
+  rtpmidid::io_bytes_reader ok_reader(ok_buffer.start, ok_buffer.size());
+  midi.recv(std::move(ok_reader));
+  ASSERT_EQUAL(command_of(ok_reader), "OK");
+
+  poller_wait_for(120ms);
+  rtpmidid::io_bytes_static<64> buffer;
+  rtpmidid::io_bytes_reader reader(buffer.start, buffer.size());
+  midi.recv(std::move(reader));
+  ASSERT_GTE(reader.size(), 36);
+  ASSERT_EQUAL(command_of(reader), "CK");
+  reader.position = reader.start + 4;
+  ASSERT_EQUAL(reader.read_uint32(), expected_ssrc);
+  reader.position = reader.start + 8;
+  ASSERT_EQUAL(reader.read_uint8(), 0); // CK0: the probe initiates the cycle
+
+  // Still a live peer after the probe / while probes continue.
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+}
+
+/// Any valid packet from the peer counts as liveness, not only a 'CK'. A peer
+/// that sends MIDI but no CK must not be reaped while it is talking.
+void test_midi_activity_rearms_peer_timeout() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 300ms;
+  server.ck_probe_interval = 0ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  poller_wait_for(150ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  midi.send(rtpmidid::io_bytes_reader(midi_msg.start, midi_msg.size()));
+
+  // Without re-arming, the original 300 ms from connect would have expired.
+  poller_wait_for(200ms);
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  // When the activity stops, the peer is reaped after the timeout.
+  poller_wait_until([&] { return server.peers.empty(); }, 1000ms);
+  ASSERT_TRUE(server.peers.empty());
+}
+
+/// A peer added to the server moves the others (the peers vector grows): the
+/// probe schedule must survive the move as well as the silence timeout, or a
+/// peer could go unprobed indefinitely while other peers connect.
+void test_probe_deadline_survives_other_peers_connecting() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 5s;
+  server.ck_probe_interval = 1s;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_TRUE(server.peers[0].probe_armed);
+  auto deadline_before = server.peers[0].probe_deadline;
+
+  poller_wait_for(100ms);
+  test_client_t control2(0, server.port());
+  test_client_t midi2(control2.local_port + 1, server.port() + 1);
+  control2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  midi2.send(
+      rtpmidid::io_bytes_reader(connect_msg2.start, connect_msg2.size()));
+  ASSERT_EQUAL(server.peers.size(), 2);
+  ASSERT_TRUE(server.peers[0].probe_armed);
+  auto deadline_after = server.peers[0].probe_deadline;
+  auto drift_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      deadline_after - deadline_before)
+                      .count();
+  ASSERT_TRUE(drift_ms > -50 && drift_ms < 50);
+}
+
 /// A peer added to the server moves the others (the peers vector grows): their
 /// timers must keep the original deadline instead of starting a fresh one, or
 /// a peer that is constantly next to a new connection is never reaped.
@@ -586,6 +687,9 @@ int main(int argc, char **argv) {
       TEST(test_handshake_timeout_does_not_reap_a_connected_peer),
       TEST(test_silent_peer_is_dropped_after_ck_timeout),
       TEST(test_ck_rearms_the_peer_timeout),
+      TEST(test_server_probes_peer_with_ck),
+      TEST(test_midi_activity_rearms_peer_timeout),
+      TEST(test_probe_deadline_survives_other_peers_connecting),
       TEST(test_peer_timer_deadline_survives_other_peers_connecting),
       TEST(test_remove_peer_does_not_leave_the_old_timer),
   };

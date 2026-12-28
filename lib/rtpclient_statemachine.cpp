@@ -22,12 +22,16 @@
  *     SendCkShort --> DisconnectBecauseCKTimeout: Timeout
  * 
  *     WaitSendCkShort --> SendCkShort: SendCK
+ *     WaitSendCkShort --> DisconnectBecauseCKTimeout: Timeout
  * 
  *     SendCkLong --> WaitSendCkLong: WaitSendCK
  *     SendCkLong --> DisconnectBecauseCKTimeout: Timeout
  *     WaitSendCkLong --> SendCkLong: SendCK
+ *     WaitSendCkLong --> DisconnectBecauseCKTimeout: Timeout
  * 
- *     DisconnectBecauseCKTimeout --> ConnectControl: ConnectFailed
+ *     # On timeout or peer disconnect, retry all known endpoints now (which
+ *     # re-resolves DNS); if they all fail, Error backs off reconnect_timeout.
+ *     DisconnectBecauseCKTimeout --> TryConnectToAllKnownDNS: ConnectFailed
  * 
  *     Error --> TryConnectToAllKnownDNS: Connect
  *     TryConnectToAllKnownDNS --> PrepareNextDNS: Connect
@@ -136,6 +140,9 @@ void rtpclient_t::handle_event(event_e event){
                 case event_e::SendCK:
                     state = state_e::SendCkShort;
                     break;
+                case event_e::Timeout:
+                    state = state_e::DisconnectBecauseCKTimeout;
+                    break;
             default:;
             }
             break;
@@ -144,13 +151,16 @@ void rtpclient_t::handle_event(event_e event){
                 case event_e::SendCK:
                     state = state_e::SendCkLong;
                     break;
+                case event_e::Timeout:
+                    state = state_e::DisconnectBecauseCKTimeout;
+                    break;
             default:;
             }
             break;
         case state_e::DisconnectBecauseCKTimeout:
             switch(event){
                 case event_e::ConnectFailed:
-                    state = state_e::ConnectControl;
+                    state = state_e::TryConnectToAllKnownDNS;
                     break;
             default:;
             }

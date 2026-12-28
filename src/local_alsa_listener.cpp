@@ -25,6 +25,7 @@
 #include "rtpmidid/iobytes.hpp"
 #include "rtpmidid/rtpclient.hpp"
 #include "settings.hpp"
+#include <algorithm>
 
 namespace rtpmididns {
 local_alsa_listener_t::local_alsa_listener_t(const std::string &name_,
@@ -104,8 +105,31 @@ void local_alsa_listener_t::add_endpoint(const std::string &hostname,
     }
   }
 
-  if (!exists)
+  if (!exists) {
     endpoints.push_back(rtpmidid::rtpclient_t::endpoint_t{hostname, port});
+    // A live connection must learn about a new resolved address (for example
+    // an mDNS peer that moved) or it would retry the old address forever.
+    if (auto client = worker.lock()) {
+      client->add_server_address(hostname, port);
+    }
+  }
+}
+
+void local_alsa_listener_t::remove_endpoint(const std::string &hostname,
+                                            const std::string &port) {
+  auto old_size = endpoints.size();
+  endpoints.erase(std::remove_if(endpoints.begin(), endpoints.end(),
+                                 [&](const auto &endpoint) {
+                                   return endpoint.hostname == hostname &&
+                                          endpoint.port == port;
+                                 }),
+                  endpoints.end());
+  if (endpoints.size() == old_size) {
+    return;
+  }
+  if (auto client = worker.lock()) {
+    client->remove_server_address(hostname, port);
+  }
 }
 
 void local_alsa_listener_t::connect_to_remote_server(
@@ -122,6 +146,7 @@ void local_alsa_listener_t::connect_to_remote_server(
   // and so on. If all fail then real fail.
   local_name = portname;
   auto rtpclient = std::make_shared<rtpmidid::rtpclient_t>(portname);
+  worker = rtpclient;
   rtpclient->peer.configure_playout(settings.playout);
 
   rtpmidiclientworker_peer_id =
@@ -135,8 +160,9 @@ void local_alsa_listener_t::connect_to_remote_server(
 
 void local_alsa_listener_t::disconnect_from_remote_server() {
   DEBUG("Disconnect from remote server at {}:{}", hostname, port);
+  worker.reset();
   router->remove_peer(rtpmidiclientworker_peer_id);
-  // rtpclient = nullptr; // for me, this is dead
+  rtpmidiclientworker_peer_id = MIDIPEER_ID_INVALID;
   local_name = "";
 }
 
@@ -192,14 +218,13 @@ json_t local_alsa_listener_t::command(const std::string &cmd,
     } else {
       port = data["port"];
     }
-    for (auto it = endpoints.begin(); it != endpoints.end(); ++it) {
-      if (it->hostname == hostname && it->port == port) {
-        DEBUG("Removing endpoint {}:{} from {}", hostname, port, remote_name);
-        endpoints.erase(it);
-        return json_t{"ok"};
-      }
-      ERROR("Try to remove endpoint {}:{} but not found", hostname, port);
+    auto old_size = endpoints.size();
+    remove_endpoint(hostname, port);
+    if (endpoints.size() != old_size) {
+      DEBUG("Removed endpoint {}:{} from {}", hostname, port, remote_name);
+      return json_t{"ok"};
     }
+    ERROR("Tried to remove endpoint {}:{} but not found", hostname, port);
     return json_t{"error", "Endpoint not found"};
   }
   if (cmd == "help") {

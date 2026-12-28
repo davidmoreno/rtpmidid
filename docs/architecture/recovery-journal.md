@@ -712,13 +712,29 @@ Still to come:
       `test_restart_same_connection_resets_stream`, `tests/test_rtpserver.cpp`).
 - [x] Server peer timers: a half-handshake peer is reaped when the handshake
       timeout expires (`test_half_handshake_is_reaped`), a connected peer when
-      the CK timeout expires unless a `'CK'` restarts it
-      (`test_silent_peer_is_dropped_after_ck_timeout`,
-      `test_ck_rearms_the_peer_timeout`), and the deadlines survive the peers
+      the silence timeout expires unless any valid packet restarts it (not
+      only a `'CK'`: `test_silent_peer_is_dropped_after_ck_timeout`,
+      `test_ck_rearms_the_peer_timeout`,
+      `test_midi_activity_rearms_peer_timeout`). The server also probes each
+      connected peer periodically with a `CK0` (`ck_probe_interval`, 10 s by
+      default) so a quiet peer can answer and prove it is alive
+      (`test_server_probes_peer_with_ck`). Both deadlines survive the peers
       vector reallocating or shifting
       (`test_peer_timer_deadline_survives_other_peers_connecting`,
+      `test_probe_deadline_survives_other_peers_connecting`,
       `test_remove_peer_does_not_leave_the_old_timer`) —
       `tests/test_rtpserver.cpp`.
+- [x] Client liveness and reconnect: a CK timeout or a peer goodbye
+      re-resolves the known endpoints and reconnects, keeping the same local
+      port and using a fresh initiator token
+      (`test_client_reconnects_after_ck_timeout`,
+      `test_client_reconnects_after_peer_restart`, `tests/test_rtpclient.cpp`).
+      Resolved endpoints added/removed while a connection is alive are
+      propagated to the live client
+      (`test_alsa_listener_updates_live_client_endpoints`), and the ALSA port,
+      its router connections and the network client peer survive a reconnect
+      to a new endpoint (`test_alsa_port_survives_network_reconnect`) —
+      `tests/test_midirouter2.cpp`.
 - [x] The poller removes a fired timer before running the callback, so a
       callback can cancel its own timer, re-arm it, add timers or destroy the
       owner (`tests/test_poller.cpp`).

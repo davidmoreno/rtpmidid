@@ -146,6 +146,7 @@ void rtppeer_t::data_ready(io_bytes_reader &&buffer, port_e port) {
       parse_feedback(buffer);
     } else {
       buffer.print_hex(true);
+      return;
     }
   } else {
     if (is_command(buffer)) {
@@ -154,6 +155,7 @@ void rtppeer_t::data_ready(io_bytes_reader &&buffer, port_e port) {
       parse_midi(buffer);
     }
   }
+  activity_event();
 }
 
 bool rtppeer_t::is_command(io_bytes_reader &pb) {
@@ -429,7 +431,13 @@ void rtppeer_t::parse_command_ck(io_bytes_reader &buffer, port_e port) {
          latency / 10.0);
     // No need to send message
     stats.add_stat(std::chrono::nanoseconds((int)latency * 100));
-    ck_event(float(latency) / 10.0f);
+    // This is the answer to a CK0 the *other* side initiated. Only report it
+    // to listeners when we are not waiting for the answer to our own CK0: the
+    // connection state machine must not mistake a server-initiated probe for
+    // the response to its own check.
+    if (!waiting_ck) {
+      ck_event(float(latency) / 10.0f);
+    }
     return;
   }
   default:

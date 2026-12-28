@@ -143,6 +143,12 @@ public:
   typedef signal_t<> midi_sent_event_t;
   midi_sent_event_t midi_sent_event;
 
+  /// Fired whenever a valid packet from the peer is processed (a command, a
+  /// feedback packet or a MIDI packet). Used for liveness: any traffic from
+  /// the peer proves it is still there, not only a 'CK'.
+  typedef signal_t<> activity_event_t;
+  activity_event_t activity_event;
+
   static bool is_command(io_bytes_reader &);
   static bool is_feedback(io_bytes_reader &);
 

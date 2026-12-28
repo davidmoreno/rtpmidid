@@ -49,8 +49,11 @@ public:
   /// Time a peer has to complete the two-port handshake before it is dropped.
   /// Public so tests can shorten it.
   std::chrono::milliseconds handshake_timeout{5000};
-  /// Silence (no CK and no status change) before a connected peer is dropped.
+  /// Silence (no valid packet at all) before a connected peer is dropped.
   std::chrono::milliseconds ck_timeout{60000};
+  /// How often to send a 'CK0' probe to each connected peer. 0 disables
+  /// active probes (the peer must still send something within ck_timeout).
+  std::chrono::milliseconds ck_probe_interval{10000};
   udppeer_t control;
   udppeer_t midi;
   udppeer_t::on_read_t::connection_t on_read_control;
