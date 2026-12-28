@@ -10,22 +10,26 @@
     throw new Error("simulator.js must be loaded before ui.js");
   }
 
-  const WINDOW_MS = 5000; // visible past time span
+  const WINDOW_MS = 5000; // visible past time span (adjustable in the UI)
   const LEAD_MS = 1200; // future margin so queued events are visible ahead of "now"
   const LOOKBACK_MS = 2500; // draw events sent slightly before the window too
   const LANE_H = 42;
   const TOP = 14;
   const BOTTOM = 28;
-  const LEFT = 118;
+  const LEFT = 170;
   const RIGHT = 18;
   const TICK_H = 18;
 
   const LANES = [
-    { key: "send", label: "Send (intended)" },
-    { key: "arrive", label: "Arrive (network)" },
-    { key: "imm", label: "Play: immediate" },
-    { key: "fix", label: "Play: fixed" },
-    { key: "adp", label: "Play: adaptive" },
+    { key: "send", label: () => "Send (intended)" },
+    { key: "arrive", label: () => "Arrive (network)" },
+    { key: "imm", label: () => "Play: immediate" },
+    { key: "fix", label: () => "Play: fixed +" + sim.cfg.fixedBufferMs + "ms" },
+    {
+      key: "adp",
+      label: () =>
+        "Play: adaptive +" + sim.adaptive.bufferMs.toFixed(0) + "ms",
+    },
   ];
 
   const COLORS = {
@@ -54,6 +58,8 @@
     return {
       seed: parseInt(val("seed"), 10) || 1,
       intervalMs: parseFloat(val("intervalMs")),
+      pattern: val("pattern"),
+      restMs: parseFloat(val("restMs")),
       jitterMs: parseFloat(val("jitterMs")),
       delayModel: val("delayModel"),
       burstMeanIntervalMs: parseFloat(val("burstMeanIntervalMs")),
@@ -66,6 +72,8 @@
   let sim = new Sim.Simulator(readConfig());
   let running = true;
   let speed = 1;
+  let viewWindowMs = WINDOW_MS;
+  let mousePos = null; // canvas-relative coords for the hover inspector
   let lastFrameWall = performance.now();
   let lastStatsWall = 0;
   let lastSeedApplied = sim.cfg.seed;
@@ -84,11 +92,15 @@
       sim.cfg.fixedBufferMs + " ms";
     document.getElementById("outPercentile").textContent =
       sim.cfg.adaptivePercentile * 100;
+    document.getElementById("outRest").textContent = sim.cfg.restMs;
     document.getElementById("outSpeed").textContent = speed;
+    document.getElementById("outViewSpan").textContent =
+      (viewWindowMs / 1000).toFixed(1);
     controls.classList.toggle(
       "hide-burst",
       sim.cfg.delayModel !== "wifi"
     );
+    controls.classList.toggle("hide-rest", sim.cfg.pattern !== "phrases");
   }
 
   function applyLiveConfig() {
@@ -107,6 +119,8 @@
 
   for (const id of [
     "intervalMs",
+    "pattern",
+    "restMs",
     "jitterMs",
     "delayModel",
     "burstMeanIntervalMs",
@@ -122,6 +136,19 @@
   document.getElementById("speed").addEventListener("input", (e) => {
     speed = parseFloat(e.target.value);
     syncLabels();
+  });
+
+  document.getElementById("viewSpanSec").addEventListener("input", (e) => {
+    viewWindowMs = parseFloat(e.target.value) * 1000;
+    syncLabels();
+  });
+
+  canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  });
+  canvas.addEventListener("mouseleave", () => {
+    mousePos = null;
   });
 
   document.getElementById("btnPause").addEventListener("click", (e) => {
@@ -166,7 +193,11 @@
     set("latMean", fmt(m.latencyMeanMs, 0));
     set("latMax", fmt(m.latencyMaxMs, 0));
     set("latStd", fmt(m.latencyStdMs));
-    set("bufferNow", m.name === "immediate" ? "–" : fmt(m.bufferMs, 0));
+    set("bufferNow", m.name === "immediate" ? "–" : fmt(m.bufferMs, 0) + " ms");
+    set(
+      "resizes",
+      m.name === "adaptive" ? m.resizes + " / " + m.resyncs : "–"
+    );
     set(
       "late",
       m.lateCount === 0
@@ -258,10 +289,10 @@
       ctx.stroke();
 
       ctx.fillStyle = COLORS.text;
-      ctx.font = "11.5px system-ui, -apple-system, sans-serif";
+      ctx.font = "11px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      ctx.fillText(lane.label, LEFT - 8, y + LANE_H / 2);
+      ctx.fillText(lane.label(), LEFT - 18, y + LANE_H / 2);
 
       // lane accent dot
       const dotColor =
@@ -272,7 +303,7 @@
           : COLORS[lane.key];
       ctx.fillStyle = dotColor;
       ctx.beginPath();
-      ctx.arc(LEFT - 108, y + LANE_H / 2, 3, 0, Math.PI * 2);
+      ctx.arc(10, y + LANE_H / 2, 3, 0, Math.PI * 2);
       ctx.fill();
     });
 
@@ -357,7 +388,7 @@
 
     const plotW = cssW - LEFT - RIGHT;
     const now = sim.now;
-    const viewStart = now - WINDOW_MS;
+    const viewStart = now - viewWindowMs;
     const viewEnd = now + LEAD_MS;
     const viewSpan = viewEnd - viewStart;
     const x = (t) => LEFT + ((t - viewStart) / viewSpan) * plotW;
@@ -390,78 +421,170 @@
       visible.push(ev);
     }
 
-    // Count connectors per frame to keep dense traces light.
-    const maxConnectorAlpha = visible.length > 200 ? 0.08 : 0.2;
-
-    // Connectors first (behind ticks).
-    ctx.lineWidth = 1;
-    for (const ev of visible) {
+    // Precompute where each event shows up in every lane.
+    const evStates = visible.map((ev) => {
       const xs = x(ev.sendTime);
       const arrived = ev.arrival <= now;
       const xa = x(ev.arrival);
-      if (arrived) {
-        ctx.strokeStyle = "rgba(148,163,184," + maxConnectorAlpha * 0.75 + ")";
-        ctx.beginPath();
-        ctx.moveTo(xs, ySend);
-        ctx.lineTo(xa, yArrive);
-        ctx.stroke();
-      }
+      const stages = [{ x: xs, y: ySend, kind: "send" }];
+      if (arrived) stages.push({ x: xa, y: yArrive, kind: "arrive" });
+      const play = {};
       for (const kind of ["imm", "fix", "adp"]) {
         const st = playStates[kind];
         const p = st.playedById.get(ev.id);
         const pendingAt = st.pendingById.get(ev.id);
         const playAt = p ? p.playTime : pendingAt;
-        if (playAt === undefined) continue;
-        if (playAt > viewEnd) continue;
-        ctx.strokeStyle =
-          kind === "imm"
-            ? "rgba(251,146,60,0.14)"
-            : kind === "fix"
-            ? "rgba(167,139,250,0.14)"
-            : "rgba(45,212,191,0.14)";
+        play[kind] = { p, pendingAt, playAt };
+        if (playAt !== undefined && playAt <= viewEnd) {
+          stages.push({ x: x(playAt), y: yPlay[kind], kind: kind });
+        }
+      }
+      return { ev, xs, xa, arrived, stages, play };
+    });
+
+    // Connectors first (behind ticks): send -> arrive is the network travel,
+    // arrive -> play is the queue wait. Strong enough to read the lifecycle.
+    const dense = visible.length > 150;
+    const travelAlpha = dense ? 0.22 : 0.55;
+    const playAlpha = dense ? 0.12 : 0.35;
+    for (const s of evStates) {
+      const ev = s.ev;
+      ctx.lineWidth = 1.2;
+      if (s.arrived) {
+        ctx.globalAlpha = travelAlpha;
+        ctx.strokeStyle = delayColor(ev.networkDelay, sim.cfg.jitterMs);
         ctx.beginPath();
-        if (arrived) {
-          ctx.moveTo(xa, yArrive);
+        ctx.moveTo(s.xs, ySend);
+        ctx.lineTo(s.xa, yArrive);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      for (const kind of ["imm", "fix", "adp"]) {
+        const playAt = s.play[kind].playAt;
+        if (playAt === undefined || playAt > viewEnd) continue;
+        ctx.globalAlpha = playAlpha;
+        ctx.strokeStyle = COLORS[kind];
+        ctx.beginPath();
+        if (s.arrived) {
+          ctx.moveTo(s.xa, yArrive);
         } else {
-          ctx.moveTo(xs, ySend);
+          ctx.moveTo(s.xs, ySend);
         }
         ctx.lineTo(x(playAt), yPlay[kind]);
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
 
     // Ticks.
-    for (const ev of visible) {
+    for (const s of evStates) {
+      const ev = s.ev;
       const color = delayColor(ev.networkDelay, sim.cfg.jitterMs);
-      const xs = x(ev.sendTime);
-      if (ev.sendTime >= viewStart) tick(xs, ySend, COLORS.send, "past");
+      if (ev.sendTime >= viewStart) tick(s.xs, ySend, COLORS.send, "past");
 
-      if (ev.arrival <= now) {
-        const xa = x(ev.arrival);
-        if (ev.arrival >= viewStart) tick(xa, yArrive, color, "past");
+      if (s.arrived && ev.arrival >= viewStart) {
+        tick(s.xa, yArrive, color, "past");
       }
 
       for (const kind of ["imm", "fix", "adp"]) {
-        const st = playStates[kind];
-        const p = st.playedById.get(ev.id);
-        if (p) {
-          if (p.playTime < viewStart) continue;
+        const info = s.play[kind];
+        if (info.p) {
+          if (info.p.playTime < viewStart) continue;
           tick(
-            x(p.playTime),
+            x(info.p.playTime),
             yPlay[kind],
-            p.late ? COLORS.late : COLORS[kind],
-            p.late ? "late" : "past"
+            info.p.late ? COLORS.late : COLORS[kind],
+            info.p.late ? "late" : "past"
           );
-        } else {
-          const pendingAt = st.pendingById.get(ev.id);
-          if (pendingAt === undefined) continue;
-          if (pendingAt < viewStart || pendingAt > viewEnd) continue;
-          tick(x(pendingAt), yPlay[kind], COLORS[kind], "pending");
+        } else if (info.pendingAt !== undefined) {
+          if (info.pendingAt < viewStart || info.pendingAt > viewEnd) continue;
+          tick(x(info.pendingAt), yPlay[kind], COLORS[kind], "pending");
         }
       }
     }
 
+    // Hover inspector: highlight the nearest event's ticks and show its times.
+    let hovered = null;
+    if (
+      mousePos &&
+      mousePos.x >= LEFT &&
+      mousePos.x <= cssW - RIGHT &&
+      mousePos.y >= TOP &&
+      mousePos.y <= TOP + LANES.length * LANE_H
+    ) {
+      let bestDist = 22;
+      for (const s of evStates) {
+        for (const st of s.stages) {
+          const d = Math.abs(st.x - mousePos.x);
+          if (d < bestDist) {
+            bestDist = d;
+            hovered = s;
+          }
+        }
+      }
+    }
+    if (hovered) {
+      ctx.strokeStyle = "rgba(230,235,245,0.85)";
+      ctx.lineWidth = 1.2;
+      for (const st of hovered.stages) {
+        ctx.beginPath();
+        ctx.arc(st.x, st.y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
+
+    if (hovered) {
+      drawHoverCard(hovered, cssW);
+    }
+  }
+
+  function drawHoverCard(state, cssW) {
+    const ev = state.ev;
+    const lines = [
+      "event #" + ev.id + "  sent " + (ev.sendTime / 1000).toFixed(2) + " s",
+      state.arrived
+        ? "arrive: +" + ev.networkDelay.toFixed(1) + " ms (travel)"
+        : "arrive: in flight",
+    ];
+    for (const kind of ["imm", "fix", "adp"]) {
+      const label = kind === "imm" ? "immediate" : kind;
+      const info = state.play[kind];
+      if (info.p) {
+        const latency = info.p.playTime - ev.sendTime;
+        lines.push(
+          "play " + label + ": +" + latency.toFixed(1) + " ms" +
+            (info.p.late ? "  LATE" : "")
+        );
+      } else if (info.pendingAt !== undefined) {
+        const latency = info.pendingAt - ev.sendTime;
+        lines.push("play " + label + ": +" + latency.toFixed(1) + " ms (queued)");
+      }
+    }
+
+    const lineH = 15;
+    const pad = 8;
+    const boxW = 260;
+    const boxH = pad * 2 + lines.length * lineH;
+    const bx = Math.max(LEFT, cssW - RIGHT - boxW - 4);
+    const by = TOP + 4;
+    ctx.fillStyle = "rgba(11,16,32,0.94)";
+    ctx.strokeStyle = "rgba(148,163,184,0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, boxW, boxH, 6);
+    else ctx.rect(bx, by, boxW, boxH);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    lines.forEach((line, i) => {
+      ctx.fillStyle = i === 0 ? COLORS.text : "#cbd5e1";
+      ctx.fillText(line, bx + pad, by + pad + lineH * i + lineH / 2);
+    });
   }
 
   // -------------------------------------------------------------------- loop

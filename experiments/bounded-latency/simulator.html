@@ -17,9 +17,10 @@
         <span class="tag imm">immediate</span> (play on arrival — what we do
         today), <span class="tag fix">fixed buffer</span> (reorder, play at
         timestamp + estimated clock offset + 1&nbsp;s) and
-        <span class="tag adp">adaptive buffer</span> (same, buffer sized from
-        observed delay). The goal: keep a <em>bounded</em> playout latency and
-        make the rhythm even.
+        <span class="tag adp">adaptive buffer</span> (same, resized only at
+        silent gaps). The goal: keep a <em>bounded</em> playout latency and
+        make the rhythm even. Hover over the timeline to inspect one event's
+        send / arrive / play times.
       </p>
     </header>
 
@@ -41,6 +42,21 @@
           <span>Note interval <output id="outInterval">125</output> ms</span>
           <input id="intervalMs" type="range" min="20" max="500" step="5" value="125" />
           <small>= 16ths at 120 BPM</small>
+        </label>
+
+        <label class="control">
+          <span>Sender pattern</span>
+          <select id="pattern">
+            <option value="phrases" selected>Phrases (4 s notes + rest)</option>
+            <option value="continuous">Continuous notes</option>
+          </select>
+          <small>rests let adaptive resync</small>
+        </label>
+
+        <label class="control phrase-only">
+          <span>Rest length <output id="outRest">1000</output> ms</span>
+          <input id="restMs" type="range" min="200" max="2000" step="50" value="1000" />
+          <small>silence between phrases</small>
         </label>
 
         <label class="control">
@@ -88,6 +104,12 @@
           <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" />
           <small>display only</small>
         </label>
+
+        <label class="control">
+          <span>View span <output id="outViewSpan">5.0</output> s</span>
+          <input id="viewSpanSec" type="range" min="2" max="10" step="0.5" value="5" />
+          <small>timeline zoom (display only)</small>
+        </label>
       </section>
 
       <section class="stats" aria-label="Receiver metrics">
@@ -119,13 +141,14 @@
 
         <article class="card adp">
           <h2><span class="dot"></span>Adaptive buffer</h2>
-          <p class="sub">Same queue; buffer = recent delay percentile + margin.</p>
+          <p class="sub">Same queue; resized only at resync points (silence).</p>
           <dl>
             <div><dt>Rhythm jitter (std)</dt><dd><span id="adp-rhythmStd">–</span> ms</dd></div>
             <div><dt>Rhythm error p95 / max</dt><dd><span id="adp-rhythmP95">–</span> / <span id="adp-rhythmMax">–</span> ms</dd></div>
             <div><dt>Latency mean / max</dt><dd><span id="adp-latMean">–</span> / <span id="adp-latMax">–</span> ms</dd></div>
             <div><dt>Latency std</dt><dd><span id="adp-latStd">–</span> ms</dd></div>
-            <div><dt>Buffer now</dt><dd><span id="adp-bufferNow">–</span> ms</dd></div>
+            <div><dt>Buffer now</dt><dd><span id="adp-bufferNow">–</span></dd></div>
+            <div><dt>Buffer resizes / resyncs</dt><dd><span id="adp-resizes">–</span></dd></div>
             <div><dt>Late plays</dt><dd><span id="adp-late">–</span></dd></div>
           </dl>
         </article>
@@ -166,11 +189,35 @@
             and keep their relative spacing.
           </li>
           <li>
-            <strong>Bounded latency:</strong> an event plays at
-            <code>timestamp + offset + buffer</code>, so its latency is bounded
-            by the buffer. A packet that arrives after its slot is played
-            immediately and counted as <em>late</em> — the cost is visible in
-            the rhythm max.
+            <strong>Bounded latency, anchored to the sender:</strong> an event
+            plays at <code>timestamp + offset + buffer</code>, <em>not</em>
+            <code>arrival + buffer</code>. The send→arrive part is the network
+            delay (tens of ms); the arrive→play part is the queue wait. With a
+            1 s buffer and ~30 ms path delay, play is ~1.03 s after send and
+            the queue wait is ~1 s minus any excess delay. If play followed
+            arrival, the network jitter would come straight back.
+          </li>
+          <li>
+            <strong>Adaptive resizes only at resync points:</strong> changing
+            the buffer moves all future play times, so doing it between two
+            notes changes that gap by Δbuffer (a tempo hiccup). The adaptive
+            receiver therefore only resizes after a silence
+            (<code>gap ≥ max(resyncGapMs, 2.2 × interval)</code>) with an empty
+            queue, where the shift only stretches/shortens a rest. It still
+            grows immediately after a late packet — the rhythm there is broken
+            already, and the larger buffer puts the following notes back on
+            their intended spacing. Use the phrases/rest pattern to see it
+            shrink again; in continuous mode the buffer only ratchets up.
+          </li>
+          <li>
+            <strong>Bounded latency:</strong> latency is bounded by the buffer.
+            A packet that arrives after its slot is played immediately and
+            counted as <em>late</em> — the cost is visible in the rhythm max.
+          </li>
+          <li>
+            <strong>Rhythm metric:</strong> gaps that span a rest/resync are
+            excluded — a latency resize during silence shifts the next phrase
+            but does not distort the rhythm inside it.
           </li>
           <li>
             <strong>Networking assumptions:</strong> no packet loss in this
