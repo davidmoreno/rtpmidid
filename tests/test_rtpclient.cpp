@@ -21,6 +21,7 @@
 #include <chrono>
 #include <rtpmidid/iobytes.hpp>
 #include <rtpmidid/logger.hpp>
+#include <rtpmidid/network_monitor.hpp>
 #include <rtpmidid/packet.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/rtpclient.hpp>
@@ -487,6 +488,7 @@ void test_client_reconnects_after_peer_restart() {
   ASSERT_TRUE(client.peer.is_connected());
   auto first_local_port = client.local_base_port;
   auto first_token = client.peer.initiator_id;
+  auto first_local_ssrc = client.peer.local_ssrc;
   ASSERT_EQUAL(server->peers[0].address.port(), first_local_port);
 
   // Restart the remote on the same address and port.
@@ -503,6 +505,7 @@ void test_client_reconnects_after_peer_restart() {
   ASSERT_EQUAL(client.local_base_port, first_local_port);
   ASSERT_EQUAL(server2->peers[0].address.port(), first_local_port);
   ASSERT_NOT_EQUAL(client.peer.initiator_id, first_token);
+  ASSERT_NOT_EQUAL(client.peer.local_ssrc, first_local_ssrc);
 }
 
 /// A peer that stops answering CK (half-open connection, no BY) is detected by
@@ -564,6 +567,7 @@ void test_client_reconnects_after_ck_timeout() {
   ASSERT_EQUAL(tokens.size(), 2);
   auto first_local_port = client.local_base_port;
   auto first_token = tokens[0];
+  auto first_local_ssrc = client.peer.local_ssrc;
 
   // The peer ignores our CK: the connect_timeout fires, the client hangs up,
   // retries the endpoint and completes a new handshake.
@@ -579,6 +583,104 @@ void test_client_reconnects_after_ck_timeout() {
   ASSERT_GTE(tokens.size(), 4);
   ASSERT_NOT_EQUAL(tokens[0], tokens[2]);
   ASSERT_NOT_EQUAL(first_token, tokens[2]);
+  ASSERT_NOT_EQUAL(client.peer.local_ssrc, first_local_ssrc);
+}
+
+/// An interface change restarts the short CK phase immediately. If the peer
+/// answers, the connection stays; if it does not, the client reconnects right
+/// away instead of waiting ck_long_period.
+void test_interface_change_forces_ck_check_and_reconnects() {
+  rtpmidid::rtpclient_t client("Test");
+  client.connect_timeout = 120ms;
+  client.reconnect_timeout = 100ms;
+  client.ck_short_period = 20ms;
+  client.ck_long_period = 10s; // Would be far too long for the test otherwise.
+
+  rtpmidid::udppeer_t peer_control("127.0.0.1", 0);
+  int control_port = peer_control.get_address().port();
+  rtpmidid::udppeer_t peer_midi("127.0.0.1", control_port + 1);
+
+  int control_ins = 0;
+  int midi_ins = 0;
+  bool answer_ck = true;
+  std::vector<uint32_t> tokens;
+
+  auto handle_packet = [&](const rtpmidid::packet_t &data,
+                           rtpmidid::udppeer_t &peer,
+                           const rtpmidid::network_address_t &from,
+                           int &in_count) {
+    rtpmidid::packet_command_t command(data);
+    if (!command.is_command_packet()) {
+      return;
+    }
+    if (command.get_command() == rtpmidid::command_e::IN) {
+      rtpmidid::packet_command_in_ok_t in(data);
+      tokens.push_back(in.get_initiator_token());
+      in_count++;
+      std::array<uint8_t, 1500> buffer{};
+      rtpmidid::packet_command_in_ok_t response(buffer.data(), buffer.size());
+      response.initialize(rtpmidid::command_e::OK)
+          .set_sender_ssrc(0xBEEF)
+          .set_initiator_token(in.get_initiator_token())
+          .set_name("Manual packets");
+      peer.sendto(response.as_send_packet(), from);
+    } else if (command.get_command() == rtpmidid::command_e::CK && answer_ck) {
+      rtpmidid::packet_command_ck_t ck(data);
+      if (ck.get_count() == 0) {
+        std::array<uint8_t, 1500> buffer{};
+        rtpmidid::packet_command_ck_t response(buffer.data(), buffer.size());
+        response.initialize()
+            .set_count(1)
+            .set_sender_ssrc(0xBEEF)
+            .set_ck0(ck.get_ck0())
+            .set_ck1(100);
+        peer.sendto(response.as_send_packet(), from);
+      }
+    }
+  };
+
+  auto control_connection = peer_control.on_read.connect(
+      [&](const rtpmidid::packet_t &data,
+          const rtpmidid::network_address_t &from) {
+        handle_packet(data, peer_control, from, control_ins);
+      });
+  auto midi_connection =
+      peer_midi.on_read.connect([&](const rtpmidid::packet_t &data,
+                                    const rtpmidid::network_address_t &from) {
+        handle_packet(data, peer_midi, from, midi_ins);
+      });
+
+  client.add_server_address("127.0.0.1", std::to_string(control_port));
+  poller_wait_until(
+      [&] {
+        return client.peer.is_connected() &&
+               client.state == rtpmidid::rtpclient_t::state_e::WaitSendCkLong;
+      },
+      2000ms);
+  ASSERT_TRUE(client.peer.is_connected());
+  ASSERT_EQUAL(client.state, rtpmidid::rtpclient_t::state_e::WaitSendCkLong);
+  auto first_local_port = client.local_base_port;
+  auto first_local_ssrc = client.peer.local_ssrc;
+  ASSERT_EQUAL(tokens.size(), 2);
+
+  // The path is now silent, as after swapping wifi for wired without the peer
+  // noticing. A forced CK check must fail and reconnect without waiting 10 s.
+  answer_ck = false;
+  rtpmidid::network_monitor().interface_change_event();
+  ASSERT_EQUAL(client.state, rtpmidid::rtpclient_t::state_e::SendCkShort);
+
+  poller_wait_until(
+      [&] {
+        return control_ins >= 4 && midi_ins >= 4 && client.peer.is_connected();
+      },
+      2000ms);
+  ASSERT_GTE(control_ins, 4);
+  ASSERT_GTE(midi_ins, 4);
+  ASSERT_TRUE(client.peer.is_connected());
+  ASSERT_EQUAL(client.local_base_port, first_local_port);
+  ASSERT_GTE(tokens.size(), 4);
+  ASSERT_NOT_EQUAL(tokens[0], tokens[2]);
+  ASSERT_NOT_EQUAL(client.peer.local_ssrc, first_local_ssrc);
 }
 
 int main(int argc, char **argv) {
@@ -591,6 +693,7 @@ int main(int argc, char **argv) {
       TEST(test_client_try_several_connections),
       TEST(test_client_reconnects_after_peer_restart),
       TEST(test_client_reconnects_after_ck_timeout),
+      TEST(test_interface_change_forces_ck_check_and_reconnects),
   };
 
   testcase.run(argc, argv);

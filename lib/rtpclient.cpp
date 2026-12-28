@@ -20,6 +20,7 @@
 #include <rtpmidid/exceptions.hpp>
 #include <rtpmidid/logger.hpp>
 #include <rtpmidid/network.hpp>
+#include <rtpmidid/network_monitor.hpp>
 #include <rtpmidid/networkaddress.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/rtpclient.hpp>
@@ -46,6 +47,25 @@ using namespace rtpmidid;
 rtpclient_t::rtpclient_t(const std::string name)
     : peer(std::move(name)), journal_timer(peer) {
   peer.initiator_id = ::rtpmidid::rand_u32();
+  interface_change_connection =
+      network_monitor().interface_change_event.connect([this]() {
+        switch (state) {
+        case state_e::SendCkShort:
+        case state_e::WaitSendCkShort:
+        case state_e::WaitSendCkLong:
+        case state_e::SendCkLong:
+          // The path may have changed (wifi -> wired, new address...). Force
+          // the short CK phase now: it sends a CK0 immediately and reconnects
+          // if it gets no answer in connect_timeout.
+          INFO("Network interface changed, forcing CK check for '{}'",
+               peer.remote_name.empty() ? peer.local_name : peer.remote_name);
+          ck_count = 0;
+          handle_event(InterfaceChange);
+          break;
+        default:
+          break;
+        }
+      });
   peer_status_connection =
       peer.status_change_event.connect([this](rtppeer_t::status_e status) {
         if (!rtppeer_t::is_disconnected(status)) {
@@ -82,6 +102,7 @@ rtpclient_t::rtpclient_t(const std::string name)
 }
 
 rtpclient_t::~rtpclient_t() {
+  interface_change_connection.disconnect();
   peer_status_connection.disconnect();
   if (peer.is_connected()) {
     try {
@@ -225,9 +246,12 @@ void rtpclient_t::state_resolve_next_ip_port() {
 }
 
 void rtpclient_t::state_connect_control() {
-  // Fresh session token for every attempt: a late OK from the previous
-  // attempt must not complete this one, and reconnect is a new session.
+  // Fresh session token and SSRC for every attempt: a late OK from the
+  // previous attempt must not complete this one, and the remote must be able
+  // to tell the new stream from a stale peer of the previous session (which
+  // may still be around until its CK timeout expires).
   peer.initiator_id = ::rtpmidid::rand_u32();
+  peer.local_ssrc = ::rtpmidid::rand_u32();
 
   // Any, but could force the initial control port here
   const bool was_ephemeral = local_base_port_str == "0";

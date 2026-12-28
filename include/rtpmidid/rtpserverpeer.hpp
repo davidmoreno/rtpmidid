@@ -72,6 +72,7 @@ public:
   void arm_timer(std::chrono::milliseconds delay, bool is_ck_timeout);
   void rearm_ck_timeout();
   void on_activity();
+  void force_ck_check();
   void arm_probe();
   void arm_probe_in(std::chrono::milliseconds delay);
 };

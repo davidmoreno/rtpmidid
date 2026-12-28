@@ -75,6 +75,8 @@ public:
   /// React to a peer disconnect (BY/NO) while connected so we start the
   /// reconnect immediately instead of waiting for the next CK timeout.
   rtppeer_t::status_change_event_t::connection_t peer_status_connection;
+  /// Restart the CK phase when the local network interfaces change.
+  signal_t<>::connection_t interface_change_connection;
 
   rtppeer_t::status_change_event_t::connection_t
       control_connected_event_connection;

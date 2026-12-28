@@ -279,7 +279,8 @@ Development status / plan:
 - [x] Send all MIDI events to rtpmidi
 - [x] Receive all MIDI events from rtpmidi
 - [x] Periodic check all peers are still on, no new peers (passive any-packet
-      activity timeout + server CK probes; client CK timeout with reconnect)
+      activity timeout + server CK probes; client CK timeout with reconnect;
+      interface changes force an immediate CK check)
 - [x] Remove ports when peer dissapears (a port with an attached ALSA client
       is kept so a transient mDNS loss does not break the session)
 - [x] Client send CK every minute

@@ -52,6 +52,13 @@ stateDiagram
     WaitSendCkShort --> SendCkShort: SendCK
     WaitSendCkShort --> DisconnectBecauseCKTimeout: Timeout
 
+    # A network interface change restarts the short CK phase immediately, so a
+    # broken path is detected without waiting for the long period.
+    SendCkShort --> SendCkShort: InterfaceChange
+    WaitSendCkShort --> SendCkShort: InterfaceChange
+    WaitSendCkLong --> SendCkShort: InterfaceChange
+    SendCkLong --> SendCkShort: InterfaceChange
+
     SendCkLong --> WaitSendCkLong: WaitSendCK
     SendCkLong --> DisconnectBecauseCKTimeout: Timeout
     WaitSendCkLong --> SendCkLong: SendCK

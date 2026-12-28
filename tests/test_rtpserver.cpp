@@ -21,6 +21,7 @@
 #include "rtpmidid/iobytes.hpp"
 #include <chrono>
 #include <netinet/in.h>
+#include <rtpmidid/network_monitor.hpp>
 #include <rtpmidid/networkaddress.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/rtpserver.hpp>
@@ -497,6 +498,54 @@ void test_ck_rearms_the_peer_timeout() {
   ASSERT_TRUE(server.peers.empty());
 }
 
+/// A peer reconnecting from the same source transport (same local port) with a
+/// fresh initiator token is the same session restarted: reuse the peer instead
+/// of leaving the old one sending stale-SSRC packets. The stream state is reset
+/// because the token/SSRC changed.
+auto connect_msg_new_token = hex_to_bin("FF FF 'IN'"
+                                        "0000 0002"    // Protocol
+                                        "00 56 78 00"  // Initiator
+                                        "00 DE EB 00"  // SSRC
+                                        "'first' 00"); // Name
+
+void test_reconnect_same_port_new_token_reuses_peer() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_probe_interval = 0ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+
+  rtpmidid::io_bytes_writer_static<64> midi_io;
+  auto midi_connection = server.midi_event.connect(
+      [&midi_io](const rtpmidid::io_bytes &pb, rtpmidid::local_time_t) {
+        midi_io.copy_from(pb.start, pb.size());
+      });
+
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+  midi.send(rtpmidid::io_bytes_reader(midi_msg.start, midi_msg.size()));
+  ASSERT_EQUAL(midi_io.pos(), 3); // Sounding note
+
+  // Same sockets (same source IP and ports), new initiator token and SSRC.
+  control.send(rtpmidid::io_bytes_reader(connect_msg_new_token.start,
+                                         connect_msg_new_token.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg_new_token.start,
+                                      connect_msg_new_token.size()));
+
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->initiator_id, 0x00567800);
+  ASSERT_EQUAL(server.peers[0].peer->remote_ssrc, 0x00DEEB00);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+  // The old stream's sounding note was silenced and the new session started.
+  ASSERT_EQUAL(midi_io.pos(), 6);
+  ASSERT_EQUAL(midi_io.data[3], 0x80);
+  ASSERT_EQUAL(midi_io.data[4], 0x60);
+  ASSERT_EQUAL(midi_io.data[5], 0x00);
+}
+
 /// The server probes connected peers with its own CK0, so a peer that does not
 /// send CK on its own can still prove it is alive (and the answer gives the
 /// server latency and liveness).
@@ -562,6 +611,48 @@ void test_midi_activity_rearms_peer_timeout() {
 
   // When the activity stops, the peer is reaped after the timeout.
   poller_wait_until([&] { return server.peers.empty(); }, 1000ms);
+  ASSERT_TRUE(server.peers.empty());
+}
+
+/// An interface change forces an immediate CK probe to every connected peer.
+/// A live peer answers and keeps the normal timeout; a silent one is reaped
+/// after interface_change_timeout instead of waiting the full ck_timeout.
+void test_interface_change_probes_and_reaps_silent_peer() {
+  rtpmidid::rtpserver_t server("test", "0");
+  server.ck_timeout = 10s;
+  server.ck_probe_interval = 0ms;
+  server.interface_change_timeout = 100ms;
+
+  test_client_t control(0, server.port());
+  test_client_t midi(control.local_port + 1, server.port() + 1);
+  control.send(
+      rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  midi.send(rtpmidid::io_bytes_reader(connect_msg.start, connect_msg.size()));
+  ASSERT_EQUAL(server.peers.size(), 1);
+
+  // Drain the handshake OK on the MIDI port.
+  rtpmidid::io_bytes_static<64> ok_buffer;
+  rtpmidid::io_bytes_reader ok_reader(ok_buffer.start, ok_buffer.size());
+  midi.recv(std::move(ok_reader));
+  ASSERT_EQUAL(command_of(ok_reader), "OK");
+
+  // Live peer: it answers the forced probe and the shortened timeout is reset.
+  rtpmidid::network_monitor().interface_change_event();
+  poller_wait_for(50ms);
+  rtpmidid::io_bytes_static<64> probe_buffer;
+  rtpmidid::io_bytes_reader probe_reader(probe_buffer.start,
+                                         probe_buffer.size());
+  midi.recv(std::move(probe_reader));
+  ASSERT_EQUAL(command_of(probe_reader), "CK");
+  midi.send(rtpmidid::io_bytes_reader(ck_msg.start, ck_msg.size()));
+  poller_wait_for(250ms); // Longer than interface_change_timeout.
+  ASSERT_EQUAL(server.peers.size(), 1);
+  ASSERT_EQUAL(server.peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  // Silent peer: the same probe is not answered, so it is reaped quickly.
+  rtpmidid::network_monitor().interface_change_event();
+  poller_wait_until([&]() { return server.peers.empty(); }, 1000ms);
   ASSERT_TRUE(server.peers.empty());
 }
 
@@ -682,6 +773,7 @@ int main(int argc, char **argv) {
       TEST(test_midi_in_first_keeps_control_address),
       TEST(test_same_token_other_ip_is_a_new_peer),
       TEST(test_restart_same_connection_resets_stream),
+      TEST(test_reconnect_same_port_new_token_reuses_peer),
       TEST(test_peer_control_port),
       TEST(test_half_handshake_is_reaped),
       TEST(test_handshake_timeout_does_not_reap_a_connected_peer),
@@ -690,6 +782,7 @@ int main(int argc, char **argv) {
       TEST(test_server_probes_peer_with_ck),
       TEST(test_midi_activity_rearms_peer_timeout),
       TEST(test_probe_deadline_survives_other_peers_connecting),
+      TEST(test_interface_change_probes_and_reaps_silent_peer),
       TEST(test_peer_timer_deadline_survives_other_peers_connecting),
       TEST(test_remove_peer_does_not_leave_the_old_timer),
   };

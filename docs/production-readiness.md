@@ -112,7 +112,11 @@ regression in latency/ordering tests.
       are still on"): any valid packet re-arms the server's silence timeout,
       the server probes every connected peer with `CK0` every 10 s
       (`ck_probe_interval`), and half-open handshakes / silent peers are
-      reaped (5 s / 60 s). The client detects silence through its CK cycle.
+      reaped (5 s / 60 s). A local interface change (rtnetlink monitor) forces
+      a CK check on both sides: clients restart the short CK phase and
+      reconnect if it fails; servers probe immediately with a 5 s
+      `interface_change_timeout`. The client detects silence through its CK
+      cycle.
 - [x] DNS re-resolution and retry in `lib/rtpclient.cpp`: a CK timeout or peer
       goodbye goes through `TryConnectToAllKnownDNS`, which re-resolves every
       known endpoint; only an exhausted list backs off `reconnect_timeout`.

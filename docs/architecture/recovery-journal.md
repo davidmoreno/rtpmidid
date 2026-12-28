@@ -718,8 +718,11 @@ Still to come:
       `test_midi_activity_rearms_peer_timeout`). The server also probes each
       connected peer periodically with a `CK0` (`ck_probe_interval`, 10 s by
       default) so a quiet peer can answer and prove it is alive
-      (`test_server_probes_peer_with_ck`). Both deadlines survive the peers
-      vector reallocating or shifting
+      (`test_server_probes_peer_with_ck`). A local interface change (rtnetlink
+      `network_monitor`) forces an immediate probe with
+      `interface_change_timeout` (5 s), reaping a silent peer without waiting
+      the full `ck_timeout` (`test_interface_change_probes_and_reaps_silent_peer`).
+      Both deadlines survive the peers vector reallocating or shifting
       (`test_peer_timer_deadline_survives_other_peers_connecting`,
       `test_probe_deadline_survives_other_peers_connecting`,
       `test_remove_peer_does_not_leave_the_old_timer`) —
@@ -734,7 +737,13 @@ Still to come:
       (`test_alsa_listener_updates_live_client_endpoints`), and the ALSA port,
       its router connections and the network client peer survive a reconnect
       to a new endpoint (`test_alsa_port_survives_network_reconnect`) —
-      `tests/test_midirouter2.cpp`.
+      `tests/test_midirouter2.cpp`. A local interface change restarts the
+      short CK phase immediately, so a broken path reconnects without waiting
+      for `ck_long_period`
+      (`test_interface_change_forces_ck_check_and_reconnects`,
+      `tests/test_rtpclient.cpp`; netlink parsing in
+      `test_network_monitor_detects_link_and_address_changes`,
+      `tests/test_misc.cpp`).
 - [x] The poller removes a fired timer before running the callback, so a
       callback can cancel its own timer, re-arm it, add timers or destroy the
       owner (`tests/test_poller.cpp`).

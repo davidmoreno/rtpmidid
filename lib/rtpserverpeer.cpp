@@ -130,6 +130,21 @@ void rtpserverpeer_t::on_activity() {
   rearm_ck_timeout();
 }
 
+void rtpserverpeer_t::force_ck_check() {
+  if (!peer || !peer->is_connected()) {
+    return;
+  }
+  DEBUG("Network interface changed, probing peer '{}'", peer->remote_name);
+  // Ask the peer now instead of waiting for the periodic probe. Any answer is
+  // activity and restores the normal ck_timeout; silence lets the shortened
+  // timeout reap the old session so the peer can reconnect cleanly.
+  peer->send_ck0();
+  if (server && server->interface_change_timeout.count() > 0 &&
+      server->interface_change_timeout < server->ck_timeout) {
+    arm_timer(server->interface_change_timeout, true);
+  }
+}
+
 void rtpserverpeer_t::arm_probe() {
   if (!server || server->ck_probe_interval.count() <= 0) {
     return;

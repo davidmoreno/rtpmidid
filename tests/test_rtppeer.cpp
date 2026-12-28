@@ -916,6 +916,47 @@ void test_outgoing_timestamp_resets_on_new_session() {
   ASSERT_LTE(now_ticks, 50);
 }
 
+/// Packets from a stale session on the remote (same reused local port, old
+/// remote SSRC) must not reset the latency state machine or journal feedback.
+void test_wrong_ssrc_ck_and_feedback_are_ignored() {
+  rtpmidid::rtppeer_t peer("test");
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
+
+  int ck_events = 0;
+  auto ck_connection =
+      peer.ck_event.connect([&ck_events](float) { ck_events++; });
+
+  auto send_ck = [&](uint32_t ssrc, uint8_t count) {
+    rtpmidid::io_bytes_writer_static<64> buffer;
+    buffer.write_uint16(0xFFFF);
+    buffer.write_uint16(rtpmidid::rtppeer_t::CK);
+    buffer.write_uint32(ssrc);
+    buffer.write_uint8(count);
+    buffer.write_uint8(0);
+    buffer.write_uint16(0);
+    buffer.write_uint64(0);
+    buffer.write_uint64(0);
+    buffer.write_uint64(0);
+    peer.data_ready(buffer, rtpmidid::rtppeer_t::MIDI_PORT);
+  };
+
+  send_ck(0xDEADBEEF, 1);
+  ASSERT_EQUAL(ck_events, 0);
+  send_ck(peer.remote_ssrc, 1);
+  ASSERT_EQUAL(ck_events, 1);
+
+  peer.data_ready(hex_to_bin("FF FF 'RS' 'DEAD' 00 01 00 02"),
+                  rtpmidid::rtppeer_t::CONTROL_PORT);
+  ASSERT_FALSE(peer.recovery_journal.has_feedback());
+  ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 0);
+
+  peer.data_ready(hex_to_bin("FF FF 'RS' 'BEEF' 00 01 00 02"),
+                  rtpmidid::rtppeer_t::CONTROL_PORT);
+  ASSERT_TRUE(peer.recovery_journal.has_feedback());
+  ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 1);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_connect_disconnect),
@@ -937,6 +978,7 @@ int main(int argc, char **argv) {
       TEST(test_outgoing_future_timestamp_and_monotonic),
       TEST(test_outgoing_segmented_sysex_same_timestamp),
       TEST(test_outgoing_timestamp_resets_on_new_session),
+      TEST(test_wrong_ssrc_ck_and_feedback_are_ignored),
   };
 
   testcase.run(argc, argv);

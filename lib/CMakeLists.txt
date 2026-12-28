@@ -11,7 +11,7 @@ add_library(
   STATIC
   rtpmidipacket.cpp rtppeer.cpp playout.cpp journal.cpp journal_timer.cpp rtpclient.cpp rtpserver.cpp rtpserverpeer.cpp
   mdns_rtpmidi.cpp poller.cpp logger.cpp
-  utils.cpp stats.cpp networkaddress.cpp udppeer.cpp
+  utils.cpp stats.cpp networkaddress.cpp udppeer.cpp network_monitor.cpp
 )
 
 
@@ -35,7 +35,7 @@ add_library(
   SHARED
   rtpmidipacket.cpp rtppeer.cpp playout.cpp journal.cpp journal_timer.cpp rtpclient.cpp rtpserver.cpp rtpserverpeer.cpp
   mdns_rtpmidi.cpp poller.cpp logger.cpp
-  utils.cpp stats.cpp networkaddress.cpp udppeer.cpp
+  utils.cpp stats.cpp networkaddress.cpp udppeer.cpp network_monitor.cpp
 )
 
 target_link_libraries(rtpmidid-shared ${AVAHI_LIBRARIES})

@@ -24,6 +24,13 @@
  *     WaitSendCkShort --> SendCkShort: SendCK
  *     WaitSendCkShort --> DisconnectBecauseCKTimeout: Timeout
  * 
+ *     # A network interface change restarts the short CK phase immediately, so a
+ *     # broken path is detected without waiting for the long period.
+ *     SendCkShort --> SendCkShort: InterfaceChange
+ *     WaitSendCkShort --> SendCkShort: InterfaceChange
+ *     WaitSendCkLong --> SendCkShort: InterfaceChange
+ *     SendCkLong --> SendCkShort: InterfaceChange
+ * 
  *     SendCkLong --> WaitSendCkLong: WaitSendCK
  *     SendCkLong --> DisconnectBecauseCKTimeout: Timeout
  *     WaitSendCkLong --> SendCkLong: SendCK
@@ -132,6 +139,9 @@ void rtpclient_t::handle_event(event_e event){
                 case event_e::Timeout:
                     state = state_e::DisconnectBecauseCKTimeout;
                     break;
+                case event_e::InterfaceChange:
+                    state = state_e::SendCkShort;
+                    break;
             default:;
             }
             break;
@@ -143,11 +153,17 @@ void rtpclient_t::handle_event(event_e event){
                 case event_e::Timeout:
                     state = state_e::DisconnectBecauseCKTimeout;
                     break;
+                case event_e::InterfaceChange:
+                    state = state_e::SendCkShort;
+                    break;
             default:;
             }
             break;
         case state_e::WaitSendCkLong:
             switch(event){
+                case event_e::InterfaceChange:
+                    state = state_e::SendCkShort;
+                    break;
                 case event_e::SendCK:
                     state = state_e::SendCkLong;
                     break;
@@ -167,6 +183,9 @@ void rtpclient_t::handle_event(event_e event){
             break;
         case state_e::SendCkLong:
             switch(event){
+                case event_e::InterfaceChange:
+                    state = state_e::SendCkShort;
+                    break;
                 case event_e::WaitSendCK:
                     state = state_e::WaitSendCkLong;
                     break;
@@ -258,6 +277,8 @@ const char *rtpclient_t::to_string(rtpclient_t::event_e value) {
         return "LatencyMeasured";
     case rtpclient_t::event_e::Timeout:
         return "Timeout";
+    case rtpclient_t::event_e::InterfaceChange:
+        return "InterfaceChange";
     case rtpclient_t::event_e::Connect:
         return "Connect";
     default:

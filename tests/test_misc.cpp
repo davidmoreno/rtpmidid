@@ -19,8 +19,10 @@
 #include "./test_case.hpp"
 #include <avahi-common/address.h>
 #include <avahi-common/defs.h>
+#include <linux/rtnetlink.h>
 #include <rtpmidid/logger.hpp>
 #include <rtpmidid/mdns_rtpmidi.hpp>
+#include <rtpmidid/network_monitor.hpp>
 #include <unistd.h>
 
 void test_warning_once(void) {
@@ -153,11 +155,44 @@ void test_mdns_remote_announcement_changes() {
   ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
 }
 
+void test_network_monitor_detects_link_and_address_changes() {
+  auto &monitor = rtpmidid::network_monitor();
+  int events = 0;
+  auto connection = monitor.interface_change_event.connect([&]() { events++; });
+
+  std::array<char, 128> buffer{};
+  auto fill = [&](uint16_t type) {
+    buffer.fill(0);
+    auto *header = reinterpret_cast<nlmsghdr *>(buffer.data());
+    header->nlmsg_len = NLMSG_HDRLEN;
+    header->nlmsg_type = type;
+  };
+
+  fill(RTM_NEWADDR);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 1);
+  fill(RTM_DELADDR);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 2);
+  fill(RTM_NEWLINK);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 3);
+  fill(RTM_DELLINK);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 4);
+
+  // Other route-table messages are not interface changes.
+  fill(RTM_NEWROUTE);
+  ASSERT_FALSE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 4);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_warning_once),
       TEST(test_remote_address),
       TEST(test_mdns_remote_announcement_changes),
+      TEST(test_network_monitor_detects_link_and_address_changes),
   };
 
   testcase.run(argc, argv);
