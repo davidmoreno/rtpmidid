@@ -69,15 +69,20 @@ def parse_ping(lines):
     return samples, received, lost, duration
 
 
+def ordinal(n):
+    if 10 <= n % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def percentile(sorted_vals, p):
     if not sorted_vals:
         return 0.0
     idx = min(len(sorted_vals) - 1, max(0, math.ceil(p * len(sorted_vals)) - 1))
     return sorted_vals[idx]
 
-
-def ceil_to(v, step):
-    return math.ceil(v / step) * step
 
 
 def run_ping_live(cmd):
@@ -192,19 +197,30 @@ def main():
 
     print(f"samples: {len(samples)} over {duration:.1f} s, "
           f"lost {lost} ({loss_pct:.1f}%)" + (" [partial]" if interrupted else ""))
-    if len(samples) < 20:
-        print("  (short trace: percentiles beyond p95 are just the max; run")
-        print("   longer with --duration 30 for useful tails)")
-    print(f"RTT min/median/mean/max: {rmin:.1f} / {rmed:.1f} / {rmean:.1f} / "
-          f"{rmax:.1f} ms   (std {rstd:.1f} ms, spread {rmax - rmin:.1f} ms)")
+    print(f"RTT min/median/mean/max: {rmin:.2f} / {rmed:.2f} / {rmean:.2f} / "
+          f"{rmax:.2f} ms   (std {rstd:.2f} ms, spread {rmax - rmin:.2f} ms)")
     print("")
     print("excess RTT over minimum (ms):")
     row = []
     for name, p in [("p50", 0.50), ("p90", 0.90), ("p95", 0.95),
                     ("p99", 0.99), ("p99.9", 0.999)]:
-        row.append(f"{name} {percentile(excess_sorted, p):.1f}")
-    row.append(f"max {rmax - rmin:.1f}")
+        row.append(f"{name} {percentile(excess_sorted, p):.2f}")
+    row.append(f"max {rmax - rmin:.2f}")
     print("  " + "   ".join(row))
+    if len(samples) < 100:
+        p95_rank = len(samples) - max(1, math.ceil(0.95 * len(samples))) + 1
+        print(f"  note: percentiles are order statistics of {len(samples)} samples:")
+        print(f"        p95 is the {ordinal(p95_rank)} worst sample, "
+              "p99/p99.9 are the worst;")
+        print("        use --duration 30 (or more) for meaningful tails")
+
+    # Worst excursions with their wall offsets, to see spike patterns.
+    worst = sorted(range(len(samples)), key=lambda i: excess[i], reverse=True)[:5]
+    if worst and excess[worst[0]] > 0:
+        print("worst samples:")
+        for i in worst:
+            t, r = samples[i]
+            print(f"  t=+{t:6.2f}s  rtt={r:8.2f} ms  excess={excess[i]:8.2f} ms")
 
     # Spikes and stalls: runs of consecutive samples above the spike threshold.
     spike = args.spike_ms
@@ -228,13 +244,13 @@ def main():
           f"{len(runs)} runs, longest run {longest:.1f} s")
 
     print("")
-    print("suggested playout buffer, buffer = percentile(excess) + margin")
-    print(f"                               one-way (/2)   worst-case (full RTT)")
+    print(f"suggested playout buffer = excess + {args.margin_ms:g} ms margin (ms):")
+    print("  percentile   excess RTT   one-way (/2)   worst-case (full RTT)")
     for name, p in [("p95", 0.95), ("p99", 0.99), ("p99.9", 0.999), ("max", 1.0)]:
         ex = percentile(excess_sorted, p)
-        one = ceil_to(ex / 2 + args.margin_ms, 10)
-        full = ceil_to(ex + args.margin_ms, 10)
-        print(f"  {name:<5}                       {one:>8.0f} ms    {full:>12.0f} ms")
+        one = ex / 2 + args.margin_ms
+        full = ex + args.margin_ms
+        print(f"  {name:<9}  {ex:>10.2f}    {one:>12.2f}   {full:>18.2f}")
     print("")
     print("notes:")
     print("  - ping is round-trip and usually deprioritised; it shows order of")
