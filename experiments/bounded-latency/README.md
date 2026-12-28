@@ -2,6 +2,13 @@
 
 Experimental branch `bounded-latency`. Prototype first, no C++ changes yet.
 
+**Design/decision reference for the real implementation:
+[`docs/architecture/bounded-latency.md`](../../docs/architecture/bounded-latency.md)**
+— problem, model, strategies (fixed / adaptive-resync / adaptive-slew),
+parameters, metrics, observed simulator numbers, C++ sketch, test plan and open
+questions. This README is the quick guide to the prototype; the architecture
+doc is the reference to carry forward.
+
 ## The idea
 
 RTP-MIDI packets carry a **timestamp** (32-bit, 0.1 ms units; see

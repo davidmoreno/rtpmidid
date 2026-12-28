@@ -112,3 +112,8 @@ is a good place to see them move; `notes_unknown` counts how often it happens.
 `docs/architecture/recovery-journal.md` is the living spec for the journal
 (§4.4 for the guard timer): update it when the behaviour changes, and keep the
 `tests/...` checklist entries true.
+
+`docs/architecture/bounded-latency.md` is the design reference for the
+bounded-latency playout / de-jitter experiment (branch `bounded-latency`,
+prototype in `experiments/bounded-latency/`). Update it together with
+`simulator.js` when strategies/parameters/observed behaviour change.
