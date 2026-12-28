@@ -149,6 +149,10 @@ button:active {
   display: none;
 }
 
+.controls.hide-rest .phrase-only {
+  display: none;
+}
+
 /* ---------------------------------------------------------------- stats */
 
 .stats {

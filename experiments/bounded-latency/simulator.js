@@ -24,6 +24,9 @@
   const DEFAULTS = {
     seed: 12345,
     intervalMs: 125, // one note every 125 ms = 16ths at 120 BPM
+    pattern: "phrases", // "phrases" (notes + rests) | "continuous"
+    phraseMs: 4000, // notes duration before a rest
+    restMs: 1000, // silence between phrases; adaptive buffer resyncs here
     jitterMs: 60, // uniform 0..J, or exponential mean J/2
     delayModel: "wifi", // "uniform" | "exponential" | "wifi"
     burstMeanIntervalMs: 2500,
@@ -33,9 +36,9 @@
     adaptiveMarginMs: 10,
     adaptiveMinMs: 50,
     adaptiveMaxMs: 1500,
-    adaptiveDecayMsPerSec: 100,
+    resyncGapMs: 400, // silence (sender time) that allows a buffer resize
     offsetWindowMs: 10000, // window for the min-filter clock offset estimate
-    sampleWindowMs: 30000, // window for the adaptive delay distribution
+    sampleWindowMs: 10000, // window for the adaptive delay distribution
   };
 
   function clamp(v, lo, hi) {
@@ -247,7 +250,9 @@
       this.offset = new MinOffsetEstimator(cfg.offsetWindowMs);
       this.delays = []; // { t, d } excess delay above min offset
       this.bufferMs = cfg.adaptiveMinMs;
-      this.lastArrival = null;
+      this.lastTimestamp = null;
+      this.resizes = 0;
+      this.resyncs = 0;
     }
 
     _prune(t) {
@@ -277,39 +282,65 @@
       this.delays.push({ t: ev.arrival, d });
       this._prune(ev.arrival);
 
-      const dt =
-        this.lastArrival === null ? 0 : Math.max(0, ev.arrival - this.lastArrival);
-      this.lastArrival = ev.arrival;
+      // Resync point: a silence in the sender stream (rest, or a long gap) and
+      // nothing queued. Changing the buffer shifts future play times, so doing
+      // it here only stretches/shortens a silent gap (which has no rhythm to
+      // distort) instead of skewing the notes inside a phrase.
+      const gap =
+        this.lastTimestamp === null
+          ? Infinity
+          : ev.timestamp - this.lastTimestamp;
+      if (this.lastTimestamp === null || ev.timestamp > this.lastTimestamp) {
+        this.lastTimestamp = ev.timestamp;
+      }
+      const atResync =
+        gap >= resyncThreshold(cfg) && this.pending.length === 0;
 
-      // Target buffer: the high percentile of recent excess delay + margin.
       let target =
         this._quantile(cfg.adaptivePercentile) + cfg.adaptiveMarginMs;
       target = clamp(target, cfg.adaptiveMinMs, cfg.adaptiveMaxMs);
-
-      if (target > this.bufferMs) {
-        this.bufferMs = target; // grow immediately; safety first
-      } else {
-        // shrink slowly, so one quiet second does not cause a late burst
-        this.bufferMs = Math.max(
-          target,
-          this.bufferMs - (cfg.adaptiveDecayMsPerSec * dt) / 1000
+      if (atResync) {
+        this.resyncs++;
+        // Never resize below what this very packet needs.
+        const wanted = clamp(
+          Math.max(target, d + cfg.adaptiveMarginMs),
+          cfg.adaptiveMinMs,
+          cfg.adaptiveMaxMs
         );
+        if (wanted !== this.bufferMs) {
+          this.bufferMs = wanted;
+          this.resizes++;
+        }
       }
-      this.bufferMs = clamp(this.bufferMs, cfg.adaptiveMinMs, cfg.adaptiveMaxMs);
 
       const planned = ev.timestamp + this.offsetBase + this.bufferMs;
       const late = this._schedule(ev, planned);
       if (late) {
-        // A packet arrived beyond our estimate: bump the buffer right away so
-        // the next stall is absorbed.
+        // The packet missed its slot: the rhythm is already disturbed, so bump
+        // the buffer now to absorb the next stall. Because the late packet was
+        // played at arrival (~B + lateBy after its send time), the next packet
+        // scheduled with the raised buffer lands close to its intended gap.
         const lateBy = ev.arrival - planned;
-        this.bufferMs = clamp(
-          this.bufferMs + lateBy + cfg.adaptiveMarginMs,
+        const wanted = clamp(
+          Math.max(
+            this.bufferMs + lateBy + cfg.adaptiveMarginMs,
+            target
+          ),
           cfg.adaptiveMinMs,
           cfg.adaptiveMaxMs
         );
+        if (wanted !== this.bufferMs) {
+          this.bufferMs = wanted;
+          this.resizes++;
+        }
       }
     }
+  }
+
+  // A gap in sender time large enough to be silence (a rest, not simply one
+  // lost packet) and therefore a safe point to change playout latency.
+  function resyncThreshold(cfg) {
+    return Math.max(cfg.resyncGapMs || 400, (cfg.intervalMs || 125) * 2.2);
   }
 
   /* --------------------------------------------------------------- simulator */
@@ -354,9 +385,24 @@
     }
 
     _generateUpTo(t) {
+      const cfg = this.cfg;
+      const interval = Math.max(1, cfg.intervalMs);
+      const cycle =
+        cfg.pattern === "phrases"
+          ? Math.max(interval, cfg.phraseMs) + Math.max(interval, cfg.restMs)
+          : 0;
+      const phraseMs = Math.max(interval, cfg.phraseMs);
       while (this.nextSendTime <= t) {
+        if (cycle > 0) {
+          const phase = this.nextSendTime % cycle;
+          if (phase >= phraseMs) {
+            // Inside a rest: jump to the start of the next phrase.
+            this.nextSendTime += cycle - phase;
+            continue;
+          }
+        }
         const sendTime = this.nextSendTime;
-        this.nextSendTime += Math.max(1, this.cfg.intervalMs);
+        this.nextSendTime += interval;
         const delay = this.network.delayFor(sendTime);
         // Wire timestamp: 100 us units, sent as a 32-bit unsigned value.
         const timestamp = Math.round(sendTime * 10) / 10;
@@ -445,35 +491,36 @@
    *    has a large mean latency and a tiny spread.
    *  - rhythm error: for consecutive played events, (actual gap - intended
    *    gap). This is what a listener hears as "jitterness" (timing wobble),
-   *    independent of any constant added latency.
+   *    independent of any constant added latency. Pairs that span a silence
+   *    (rest/resync gap) are excluded: a latency resize there only shifts the
+   *    start of the next phrase, it does not distort rhythm inside a phrase.
    */
   function computeMetrics(receiver) {
+    const cfg = receiver.cfg;
+    const restGap = resyncThreshold(cfg);
     const played = receiver.played;
     const latencies = played.map((p) => p.playTime - p.ev.sendTime);
     const lat = meanStd(latencies);
 
     let sumAbs = 0;
-    let maxAbs = 0;
     const absErrors = [];
+    const rhythmErrors = [];
     let reordered = 0;
     for (let i = 1; i < played.length; i++) {
       const a = played[i - 1];
       const b = played[i];
       const actualGap = b.playTime - a.playTime;
       const intendedGap = b.ev.sendTime - a.ev.sendTime;
+      if (intendedGap > restGap) continue; // across a rest / resync
       const err = actualGap - intendedGap;
       absErrors.push(Math.abs(err));
+      rhythmErrors.push(err);
       sumAbs += Math.abs(err);
-      maxAbs = Math.max(maxAbs, Math.abs(err));
       if (b.ev.sendTime < a.ev.sendTime) reordered++;
     }
     absErrors.sort((a, b) => a - b);
-    const rhythm = meanStd(
-      played.slice(1).map((p, i) => {
-        const a = played[i];
-        return p.playTime - a.playTime - (p.ev.sendTime - a.ev.sendTime);
-      })
-    );
+    const rhythm = meanStd(rhythmErrors);
+    const maxAbs = absErrors.length ? absErrors[absErrors.length - 1] : 0;
 
     return {
       name: receiver.name,
@@ -489,6 +536,8 @@
       rhythmP95AbsMs: percentile(absErrors, 0.95),
       rhythmMaxAbsMs: maxAbs,
       reorderedPlayed: reordered,
+      resizes: receiver.resizes || 0,
+      resyncs: receiver.resyncs || 0,
       bufferMs:
         receiver.name === "adaptive"
           ? receiver.bufferMs
@@ -508,5 +557,6 @@
     AdaptiveBufferReceiver,
     computeMetrics,
     percentile,
+    resyncThreshold,
   };
 });

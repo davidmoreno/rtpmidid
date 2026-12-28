@@ -3,8 +3,9 @@
  * Headless sanity check for simulator.js: runs a trace and prints the metrics
  * for the three receivers, so the algorithms can be tested without a browser.
  *
- *   node check_sim.js                 # default WiFi-like trace, 120 s
- *   node check_sim.js 60 uniform 40   # seconds, model, jitterMs
+ *   node check_sim.js                          # default WiFi-like trace, 120 s
+ *   node check_sim.js 60 uniform 40            # seconds, model, jitterMs
+ *   node check_sim.js 60 wifi 60 1000 continuous # ... fixed buffer, pattern
  */
 "use strict";
 const Sim = require("./simulator.js");
@@ -13,14 +14,15 @@ const seconds = parseFloat(process.argv[2] || "120");
 const delayModel = process.argv[3] || "wifi";
 const jitterMs = process.argv[4] ? parseFloat(process.argv[4]) : undefined;
 const fixedBufferMs = process.argv[5] ? parseFloat(process.argv[5]) : undefined;
+const pattern = process.argv[6] || undefined;
 
-const sim = new Sim.Simulator({ delayModel, jitterMs, fixedBufferMs });
+const sim = new Sim.Simulator({ delayModel, jitterMs, fixedBufferMs, pattern });
 sim.advanceTo(seconds * 1000);
 
 const net = sim.networkStats();
 console.log(
-  `Trace: ${seconds}s, model=${delayModel}, jitter=${sim.cfg.jitterMs}ms, ` +
-    `interval=${sim.cfg.intervalMs}ms`
+  `Trace: ${seconds}s, model=${delayModel}, pattern=${sim.cfg.pattern}, ` +
+    `jitter=${sim.cfg.jitterMs}ms, interval=${sim.cfg.intervalMs}ms`
 );
 console.log(
   `Network: ${net.count} events, mean delay ${net.meanDelayMs.toFixed(1)}ms, ` +
@@ -42,6 +44,7 @@ const header = [
   "rhythm std",
   "rhythm p95",
   "rhythm max",
+  "resizes",
 ];
 const body = rows.map((m) => [
   m.name,
@@ -53,6 +56,7 @@ const body = rows.map((m) => [
   m.rhythmStdMs.toFixed(1),
   m.rhythmP95AbsMs.toFixed(1),
   m.rhythmMaxAbsMs.toFixed(1),
+  m.resizes ? `${m.resizes}/${m.resyncs}` : "-",
 ]);
 const widths = header.map((h, i) =>
   Math.max(h.length, ...body.map((r) => r[i].length))

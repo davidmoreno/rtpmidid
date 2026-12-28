@@ -19,14 +19,22 @@ correct slot; the stream keeps a constant, bounded latency and the rhythm is
 even. Start with a fixed 1 s buffer, then size it adaptively from observed
 network delay.
 
+**Playout is anchored to the sender, not to arrival.** The play time is
+`timestamp + offset + buffer`, not `arrival + buffer`. If play followed arrival,
+the network jitter would come straight back. For an event with ~30 ms path
+delay and a 1 s buffer, play happens ~1.03 s after send: ~30 ms travelling and
+~1 s in the queue. A packet delayed by an extra 200 ms waits only ~800 ms in the
+queue — total send→play latency stays ~1.03 s.
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `simulator.html` | Interactive diagram + mini app (open it in a browser) |
 | `simulator.js` | Pure simulation core: network model, receivers, metrics (also exports for Node) |
-| `ui.js` / `simulator.css` | Canvas timeline, controls, live metrics |
-| `check_sim.js` | Headless run of the same core: `node check_sim.js [seconds] [model] [jitterMs] [fixedBufferMs]` |
+| `ui.js` / `simulator.css` | Canvas timeline, controls, live metrics, hover inspector |
+| `check_sim.js` | Headless run: `node check_sim.js [seconds] [model] [jitterMs] [fixedBufferMs] [pattern]` |
+| `ping_jitter.py` | Measure RTT jitter with ping and get buffer hints |
 
 No build step and no dependencies. Either open `simulator.html` directly or
 serve the directory (`python3 -m http.server`) if the browser complains about
@@ -34,8 +42,10 @@ serve the directory (`python3 -m http.server`) if the browser complains about
 
 ## What the simulator does
 
-One sender emits a MIDI event every `intervalMs` (default 125 ms = 16ths at
-120 BPM) with `timestamp` on the sender clock. The network is lossless and adds
+One sender emits MIDI events every `intervalMs` (default 125 ms = 16ths at
+120 BPM) with `timestamp` on the sender clock. The default pattern is
+**phrases**: 4 s of notes followed by a 1 s rest (switch to `continuous` to see
+the difference for the adaptive receiver). The network is lossless and adds
 delay per packet:
 
 - `uniform`: delay uniform in `[0, J]`
@@ -56,10 +66,21 @@ The same arrival stream is fed to three receivers:
    `timestamp + offset + fixedBufferMs` (default 1000 ms).
 3. **adaptive** — same queue, but the buffer is
    `clamp(percentile(excess delay, p) + 10 ms, 50 ms, 1500 ms)`, percentile over
-   the last 30 s of observed `arrival − timestamp − offset`. It grows
-   immediately (and additionally jumps by the lateness when a packet misses its
-   slot), and shrinks slowly (100 ms/s) so a quiet second does not cause a late
-   burst.
+   the last 10 s of observed `arrival − timestamp − offset`. Its steps:
+
+   - **Resize only at resync points.** Changing the buffer moves every future
+     play time, so changing it between two notes changes that gap by Δbuffer
+     (a tempo hiccup). The adaptive receiver only applies a new size after a
+     silence (`gap ≥ max(resyncGapMs, 2.2 × interval)`, default 400 ms) with an
+     empty queue — i.e. during a rest, where the shift only stretches or
+     shortens a silent gap. In a continuous stream without rests it therefore
+     never shrinks; it holds the high-water mark for the session.
+   - **Grow immediately after a late packet.** The packet missed its slot, so
+     the rhythm is broken already; bumping the buffer by `lateBy + margin`
+     puts the following events back on their intended spacing (the late packet
+     was played ~buffer+lateBy after its send time, and the following ones now
+     target the new latency).
+   - The very first event counts as a resync (nothing is playing yet).
 
 Two implementation details that matter:
 
@@ -70,8 +91,7 @@ Two implementation details that matter:
 - **A packet that arrives after its slot is late.** That is either
   `planned < arrival` or a newer event was already played (it lost the race
   against the playout head). It is played immediately, counted as late, and
-  its lateness shows up in the rhythm max. A late packet cannot be un-late;
-  the adaptive buffer then grows to absorb the next one.
+  its lateness shows up in the rhythm max.
 
 ## Metrics shown
 
@@ -79,43 +99,54 @@ Two implementation details that matter:
   trades mean latency for predictability.
 - **Rhythm jitter (std)** and **rhythm error p95/max**: for consecutive played
   events, `(actual gap − intended gap)`. This is the "jitterness" a listener
-  hears, independent of constant added latency. For buffered receivers it is
-  ~0 unless an event is late or the offset/buffer estimate shifts mid-stream.
+  hears, independent of constant added latency. Pairs that span a rest/resync
+  gap are excluded: a latency resize there shifts the next phrase but does not
+  distort rhythm inside it.
 - **Late plays**: count and worst lateness.
-- **Buffer now**: the fixed buffer or the current adaptive value.
+- **Buffer now**: the fixed buffer or the current adaptive value; the adaptive
+  card also shows buffer resizes / resyncs.
 
-## Sample numbers (120 s, 960 events, J = 60 ms)
+The timeline has lanes for send, arrival, and the three play strategies, with
+connectors from send→arrive (network travel) and arrive→play (queue wait).
+Hovering an event shows the exact send / arrive / play times and latencies.
+
+## Sample numbers (120 s, J = 60 ms, phrases pattern)
 
 From `node check_sim.js 120 wifi`, `... uniform`, `... exponential`
-(rhythm values in ms):
+(rhythm values in ms; rest-spanning gaps excluded):
 
 | trace | receiver | buffer | late | lat mean | lat max | rhythm std | rhythm p95 | rhythm max |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| wifi | immediate | 0 | 0 | 48.5 | 726.4 | 86.0 | 180.6 | 644.1 |
-| wifi | fixed 1 s | 1000 | 0 | 1000.8 | 1004.4 | 0.2 | 0.0 | 3.8 |
-| wifi | adaptive p95 | ~393 | 19 | 214.5 | 728.8 | 36.2 | 16.7 | 454.9 |
-| wifi | adaptive p99.9 | ~725 | 1 | 528 | 730 | 12.7 | 0.3 | 272.0 |
-| uniform | immediate | 0 | 0 | 31.0 | 59.9 | 25.1 | 47.7 | 58.1 |
-| uniform | fixed 1 s | 1000 | 0 | 1000.7 | 1004.4 | 0.2 | 0.0 | 3.8 |
-| uniform | adaptive p95 | 67 | 0 | 67.1 | 108.8 | 1.5 | 0.3 | 40.4 |
-| exponential | immediate | 0 | 0 | 31.7 | 203.0 | 44.3 | 92.2 | 199.3 |
-| exponential | fixed 1 s | 1000 | 0 | 1000.4 | 1002.3 | 0.1 | 0.0 | 2.0 |
-| exponential | adaptive p95 | 99 | 30 | 106.7 | 206.9 | 9.6 | 13.9 | 129.0 |
+| wifi | immediate | 0 | 0 | 63.0 | 1341.2 | 97.7 | 156.1 | 1167.6 |
+| wifi | fixed 1 s | 1000 | 3 | 1001.7 | 1341.2 | 18.0 | 0.0 | 338.9 |
+| wifi | adaptive p95 | 118 | 26 | 451.6 | 1351.2 | 51.0 | 9.0 | 1103.1 |
+| wifi | adaptive p99 | 118 | 16 | 609.4 | 1351.2 | 36.4 | 0.1 | 756.3 |
+| uniform | immediate | 0 | 0 | 31.2 | 59.9 | 25.1 | 47.7 | 58.1 |
+| uniform | fixed 1 s | 1000 | 0 | 1000.8 | 1004.4 | 0.1 | 0.0 | 1.8 |
+| uniform | adaptive p95 | 69 | 1 | 66.5 | 108.8 | 1.6 | 0.0 | 40.4 |
+| exponential | immediate | 0 | 0 | 32.2 | 203.0 | 45.7 | 94.2 | 199.3 |
+| exponential | fixed 1 s | 1000 | 0 | 1000.4 | 1002.3 | 0.1 | 0.0 | 0.9 |
+| exponential | adaptive p95 | 141 | 19 | 124.4 | 213.0 | 8.8 | 5.7 | 120.3 |
 
 Reading:
 
-- With a fixed 1 s buffer the jitter is gone (rhythm std < 0.2 ms) and latency
-  is bounded at ~1 s for every trace, including 700 ms WiFi stalls.
+- With a fixed 1 s buffer the jitter is gone (rhythm std ~0.1 ms, p95 0) and
+  latency is bounded at ~1 s, but a stall longer than 1 s (the WiFi model's
+  exponential tail produced a 1341 ms one) still misses the slot: those are the
+  3 late plays and the 339 ms rhythm max.
 - Under uniform jitter the adaptive buffer gets the same rhythm quality at
-  ~70 ms latency, and grows only while the network is bad.
-- With heavy-tailed stalls there is a real trade-off: p95 keeps latency low
-  (often ~200 ms) but ~2% of events arrive after their slot and are late; p99.9
-  absorbs almost everything at ~0.5–0.7 s latency. Choosing the percentile (and
-  how fast the buffer decays) is the tuning knob, and the *rhythm max* is the
-  honest score, not the std.
-- The residual rhythm max on the uniform fixed trace (~4 ms) and the adaptive
-  max (~40 ms) are startup transients of the offset estimate / initial buffer;
-  they do not recur once the estimate has converged.
+  ~67 ms latency, and resizes only during rests.
+- With heavy-tailed stalls there is a real trade-off: p95 keeps latency
+  moderate but events arriving beyond the current buffer are late; p99.9
+  absorbs almost everything at higher latency. The rhythm max is the honest
+  score, not the std.
+- Continuous vs phrases (WiFi, adaptive p95): continuous holds its buffer at
+  ~720 ms for the whole session after the first stalls (latency mean 541 ms,
+  9 late, rhythm p95 0.0); phrases lets it drop back towards the target at
+  every rest. That is the cost of never resizing mid-phrase.
+- The residual rhythm max on the uniform adaptive trace (~40 ms) is a startup
+  transient from the initial 50 ms buffer / offset estimate; it does not
+  recur once the buffer has been set at the first rest.
 
 ## Questions to settle before touching C++
 
@@ -138,9 +169,15 @@ Reading:
 - **Timestamp wrap:** 32-bit 0.1 ms wraps every ~4.97 days. All comparisons
   (queue order, latency, min-filter) must use signed 32-bit differences.
 - **Sparse traffic:** with long silences there are no samples and no events to
-  play; the buffer decays while idle, so the first event after a silence may
-  find the offset stale. Decide whether to keep the last buffer until a new
-  sample arrives.
+  play; the second silence is also the natural place to re-anchor the offset
+  estimate, not just the buffer.
+- **Resync points:** in this prototype any silence longer than
+  `max(400 ms, 2.2 × interval)` is a resync point. Real music has rests, but a
+  continuous sequencer/drum machine may not. Do we want an explicit resync
+  signal (not in RFC 6295; Apple session control has no such field), or a
+  slower fallback (e.g. shrinking by ≤1 ms per note = sub-perceptual tempo
+  skew) when no silence occurs? The current answer is "hold the buffer until a
+  rest".
 - **Per-peer vs global:** each peer has its own timestamp base and its own
   clock offset; the queue and estimator must be per `rtppeer_t`. Output ports
   shared by several peers could also sum their latencies, which is fine since
@@ -148,5 +185,5 @@ Reading:
 - **Late policy:** play immediately (keeps the note, breaks the rhythm) vs drop
   (keeps the rhythm, loses the note). Current prototype plays immediately and
   counts it; a NoteOff that is late should probably always be played.
-- **Adaptive tuning:** percentile, margin, decay rate, min/max, and whether to
+- **Adaptive tuning:** percentile, margin, min/max, resync gap, and whether to
   use a stall detector (burst length) instead of only a delay percentile.
