@@ -38,8 +38,8 @@ the tests that prove each step.
 - [x] Wrap-safe extended RTP timestamp clock and min-offset estimator.
 - [x] `parse_midi()` captures arrival + RTP timestamp, accumulates MIDI-list
       deltas, computes deadlines, late policy, per-stream monotonic clamp.
-- [x] Strategies: `none`, `fixed`, `adaptive-resync`, `adaptive-slew`; late
-      bump; shadow outstanding deadlines.
+- [x] Strategies: `none`, `fixed`, `adaptive-resync`, `adaptive-slew`,
+      `adaptive-both`; late bump; shadow outstanding deadlines.
 - [x] Playout stats + JSON exposure.
 
 ### Phase 3 — Settings

@@ -239,6 +239,9 @@ void test_playout_settings(void) {
   reader.parse_line("strategy=adaptive-slew");
   ASSERT_EQUAL(settings.playout.strategy,
                rtpmidid::playout_strategy_e::adaptive_slew);
+  reader.parse_line("strategy=adaptive-both");
+  ASSERT_EQUAL(settings.playout.strategy,
+               rtpmidid::playout_strategy_e::adaptive_both);
   reader.parse_line("strategy=none");
   ASSERT_EQUAL(settings.playout.strategy, rtpmidid::playout_strategy_e::none);
 }

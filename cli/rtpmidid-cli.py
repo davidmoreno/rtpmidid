@@ -652,6 +652,42 @@ class Top:
             stddev = safe_get(data, "peer", "latency_ms", "stddev")
             return f"{avg}ms \u00B1 {stddev}ms"
 
+        def get_peer_playout(data):
+            playout = safe_get(data, "peer", "playout")
+            if not isinstance(playout, dict):
+                playout = safe_get(data, "playout")
+            if not isinstance(playout, dict):
+                peers = safe_get(data, "peers")
+                if isinstance(peers, list) and peers:
+                    playout = peers[0].get("playout", {})
+            if not isinstance(playout, dict):
+                return {}
+            return playout
+
+        def get_playout(data):
+            playout = get_peer_playout(data)
+            if not playout:
+                return ""
+            try:
+                buffer = float(playout.get("buffer_ms", 0))
+                p95 = float(playout.get("playout_latency_p95_ms", 0))
+                p99 = float(playout.get("playout_latency_p99_ms", 0))
+                return f"b={buffer:.1f} p95={p95:.1f} p99={p99:.1f}"
+            except (TypeError, ValueError):
+                return ""
+
+        def get_playout_late(data):
+            playout = get_peer_playout(data)
+            if not playout:
+                return ""
+            try:
+                late = int(playout.get("late_events", 0))
+                pct = float(playout.get("late_pct", 0))
+                max_late = float(playout.get("max_late_ms", 0))
+                return f"{late} {pct:.1f}% {max_late:.0f}ms"
+            except (TypeError, ValueError):
+                return ""
+
         def get_local_name(data):
             type_ = safe_get(data, "type")
             if type_.startswith("local_"):
@@ -674,7 +710,7 @@ class Top:
             {
                 "name": "Type",
                 "get": lambda data: safe_get(data, "type"),
-                "width": 40,
+                "width": 28,
                 "align": "left",
             },
             {
@@ -692,26 +728,38 @@ class Top:
             {
                 "name": "Status",
                 "get": get_peer_status,
-                "width": 20,
+                "width": 16,
                 "align": "left",
                 "style": lambda x: STATUS_STYLE.get(get_peer_status(x)),
             },
             {
                 "name": "Sent",
                 "get": lambda data: safe_get(data, "stats", "sent"),
-                "width": 8,
+                "width": 7,
                 "align": "right",
             },
             {
                 "name": "Received",
                 "get": lambda data: safe_get(data, "stats", "recv"),
-                "width": 8,
+                "width": 7,
                 "align": "right",
             },
             {
                 "name": "Latency",
                 # the unicode symbol for +- is \u00B1
                 "get": get_latency,
+                "width": 14,
+                "align": "right",
+            },
+            {
+                "name": "Playout",
+                "get": get_playout,
+                "width": 32,
+                "align": "right",
+            },
+            {
+                "name": "Late",
+                "get": get_playout_late,
                 "width": 20,
                 "align": "right",
             },
@@ -720,7 +768,7 @@ class Top:
                 "get": lambda data: ", ".join(
                     str(x) for x in safe_get(data, "send_to")
                 ),
-                "width": 10,
+                "width": 8,
             },
         ]
 

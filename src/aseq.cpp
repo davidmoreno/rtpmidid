@@ -846,6 +846,9 @@ void aseq_t::send_midi_impl(uint8_t source_port,
       if (lateness_ms > deadline_tolerance_ms) {
         missed_deadlines++;
         max_missed_ms = std::max(max_missed_ms, lateness_ms);
+        WARNING_RATE_LIMIT(
+            30, "ALSA playout: missed deadline by {:.1f} ms ({} missed)",
+            lateness_ms, missed_deadlines);
       }
     }
   });

@@ -140,6 +140,9 @@ void local_rawmidi_peer_t::record_execution(local_time_t now,
     missed_deadlines++;
     late_writes++;
     max_missed_ms = std::max(max_missed_ms, lateness_ms);
+    WARNING_RATE_LIMIT(
+        30, "rawmidi {}: missed playout deadline by {:.1f} ms ({} missed)",
+        device, lateness_ms, missed_deadlines);
   }
 }
 

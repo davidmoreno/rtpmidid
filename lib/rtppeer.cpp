@@ -669,6 +669,13 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
   auto emit_command = [&](const io_bytes_reader &midi) {
     const auto result = playout.on_event(arrival, cumulative_delta,
                                          !midi_must_play(midi), false);
+    if (result.late || result.drop) {
+      WARNING_RATE_LIMIT(
+          30, "Playout {}: {} event (late {}, dropped {}, max late {:.1f} ms)",
+          remote_name, result.drop ? "dropped late" : "late",
+          playout.late_events(), playout.dropped_events(),
+          playout.max_late_ms());
+    }
     if (!result.drop) {
       emit_midi(midi, result.play_at);
     }

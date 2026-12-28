@@ -56,6 +56,10 @@ public:
   std::chrono::milliseconds guard_min_period{100};
   /// Longest guard packet delay (RFC 4696 guardtime).
   std::chrono::milliseconds guard_max_period{1000};
+  /// How often to emit one aggregated playout/latency INFO line per active
+  /// peer. Set to 0 to log on every tick with new activity; only peers with new
+  /// events produce a line.
+  std::chrono::milliseconds latency_log_period{30000};
 
   explicit journal_timer_t(rtppeer_t &peer);
   ~journal_timer_t();
@@ -69,6 +73,7 @@ private:
   void tick();
   void on_status(rtppeer_t::status_e status);
   void on_midi_sent();
+  void maybe_log_latency(std::chrono::steady_clock::time_point now);
 
   rtppeer_t &peer;
   poller_t::timer_t timer;
@@ -78,6 +83,8 @@ private:
   std::chrono::steady_clock::time_point last_activity{};
   std::chrono::steady_clock::time_point last_guard{};
   std::chrono::milliseconds guard_period{100};
+  std::chrono::steady_clock::time_point last_latency_log{};
+  uint64_t last_logged_events = 0;
   bool scheduled = false;
   bool ever_ticked = false;
   /// Extended sequence number of the first guard packet of the episode in

@@ -33,6 +33,8 @@ const char *rtpmidid::to_string(playout_strategy_e strategy) {
     return "adaptive-resync";
   case playout_strategy_e::adaptive_slew:
     return "adaptive-slew";
+  case playout_strategy_e::adaptive_both:
+    return "adaptive-both";
   }
   return "none";
 }
@@ -47,6 +49,8 @@ bool rtpmidid::parse_playout_strategy(const std::string &value,
     strategy = playout_strategy_e::adaptive_resync;
   } else if (value == "adaptive-slew") {
     strategy = playout_strategy_e::adaptive_slew;
+  } else if (value == "adaptive-both") {
+    strategy = playout_strategy_e::adaptive_both;
   } else {
     return false;
   }
@@ -133,7 +137,8 @@ void playout_t::reset() {
   if (config_.strategy == playout_strategy_e::fixed) {
     buffer_ms_ = config_.fixed_buffer_ms;
   } else if (config_.strategy == playout_strategy_e::adaptive_resync ||
-             config_.strategy == playout_strategy_e::adaptive_slew) {
+             config_.strategy == playout_strategy_e::adaptive_slew ||
+             config_.strategy == playout_strategy_e::adaptive_both) {
     buffer_ms_ = config_.adaptive_min_ms;
   } else {
     buffer_ms_ = 0.0;
@@ -259,7 +264,7 @@ playout_result_t playout_t::on_event(local_time_t arrival,
   if (force_immediate) {
     events_immediate_++;
     record_event(arrival, arrival);
-    return {false, arrival};
+    return {false, false, arrival};
   }
 
   if (config_.strategy == playout_strategy_e::none) {
@@ -279,7 +284,7 @@ playout_result_t playout_t::on_event(local_time_t arrival,
     last_arrival_ = arrival;
     have_last_arrival_ = true;
     record_event(arrival, arrival);
-    return {false, arrival};
+    return {false, false, arrival};
   }
 
   const bool first_sender = !have_last_wire_ticks_;
@@ -299,24 +304,15 @@ playout_result_t playout_t::on_event(local_time_t arrival,
   const double target = current_target_ms();
   const double need = with_margin(last_excess_ms_);
 
-  switch (config_.strategy) {
-  case playout_strategy_e::fixed:
-    buffer_ms_ = config_.fixed_buffer_ms;
-    break;
-  case playout_strategy_e::adaptive_resync:
-    if (at_resync) {
-      resyncs_++;
-      const double wanted = std::max(target, need);
-      if (std::fabs(wanted - buffer_ms_) > 1.0e-9) {
-        buffer_ms_ = clamp_buffer(wanted);
-        resizes_++;
-      }
+  auto snap_at_resync = [&]() {
+    resyncs_++;
+    const double wanted = std::max(target, need);
+    if (std::fabs(wanted - buffer_ms_) > 1.0e-9) {
+      buffer_ms_ = clamp_buffer(wanted);
+      resizes_++;
     }
-    break;
-  case playout_strategy_e::adaptive_slew: {
-    if (at_resync) {
-      resyncs_++;
-    }
+  };
+  auto slew_toward_target = [&]() {
     double dt_ms = 0.0;
     if (have_last_arrival_) {
       const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -331,7 +327,30 @@ playout_result_t playout_t::on_event(local_time_t arrival,
         resizes_++;
       }
     }
-  } break;
+  };
+
+  switch (config_.strategy) {
+  case playout_strategy_e::fixed:
+    buffer_ms_ = config_.fixed_buffer_ms;
+    break;
+  case playout_strategy_e::adaptive_resync:
+    if (at_resync) {
+      snap_at_resync();
+    }
+    break;
+  case playout_strategy_e::adaptive_slew:
+    if (at_resync) {
+      resyncs_++;
+    }
+    slew_toward_target();
+    break;
+  case playout_strategy_e::adaptive_both:
+    if (at_resync) {
+      snap_at_resync();
+    } else {
+      slew_toward_target();
+    }
+    break;
   case playout_strategy_e::none:
     break;
   }
@@ -363,12 +382,13 @@ playout_result_t playout_t::on_event(local_time_t arrival,
       dropped_events_++;
       events_timed_++;
       record_event(arrival, arrival);
-      return {true, arrival};
+      return {true, true, arrival};
     }
 
     play_at = arrival;
     if (config_.strategy == playout_strategy_e::adaptive_resync ||
-        config_.strategy == playout_strategy_e::adaptive_slew) {
+        config_.strategy == playout_strategy_e::adaptive_slew ||
+        config_.strategy == playout_strategy_e::adaptive_both) {
       const double wanted = clamp_buffer(
           std::max({buffer_ms_ + late_by_ms + config_.adaptive_margin_ms,
                     target, need}));
@@ -394,7 +414,7 @@ playout_result_t playout_t::on_event(local_time_t arrival,
   pending_deadlines_.insert(play_at);
   events_timed_++;
   record_event(arrival, play_at);
-  return {false, play_at};
+  return {false, late, play_at};
 }
 
 playout_stats_t playout_t::stats() {
