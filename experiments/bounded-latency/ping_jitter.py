@@ -5,8 +5,12 @@ translate it into playout-buffer hints for the bounded-latency experiment.
 
 Usage:
   ./ping_jitter.py 192.168.1.50
+  ./ping_jitter.py --duration 30 192.168.1.50
   sudo ./ping_jitter.py --interval 0.125 --count 480 192.168.1.50
   ./ping_jitter.py --file ping.log
+
+Without --count/--duration it samples for 8 seconds. Ctrl-C (or SIGTERM)
+stops early and reports the samples collected so far.
 
 `ping` measures round-trip time (RTT), so its variation contains both
 directions. On WiFi one direction (usually AP -> client, or client -> AP during
@@ -17,6 +21,7 @@ power save) often dominates; the "one-way /2" column assumes symmetry and the
 import argparse
 import math
 import re
+import signal
 import statistics
 import subprocess
 import sys
@@ -75,12 +80,53 @@ def ceil_to(v, step):
     return math.ceil(v / step) * step
 
 
+def run_ping_live(cmd):
+    """Run ping, streaming output; returns (lines, interrupted).
+
+    SIGTERM is turned into KeyboardInterrupt so `timeout N ./ping_jitter.py`
+    still terminates cleanly and prints partial stats.
+    """
+    lines = []
+    interrupted = False
+
+    def on_sigterm(signum, frame):
+        raise KeyboardInterrupt
+
+    old_term = signal.signal(signal.SIGTERM, on_sigterm)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1)
+    try:
+        for line in proc.stdout:
+            lines.append(line)
+            m = TIME_RE.search(line)
+            if m and sys.stderr.isatty():
+                print(f"\r  seq={m.group(1)} time={m.group(2)} ms ...",
+                      end="", file=sys.stderr, flush=True)
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if sys.stderr.isatty():
+            print("\r" + " " * 48 + "\r", end="", file=sys.stderr)
+        signal.signal(signal.SIGTERM, old_term)
+    return lines, interrupted
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("host", nargs="?", help="host to ping")
     parser.add_argument("--file", help="parse an existing `ping -D` log instead")
-    parser.add_argument("--count", type=int, default=200, help="packets to send (default 200)")
+    parser.add_argument("--count", type=int, default=None,
+                        help="packets to send (default: sample for 8 s)")
+    parser.add_argument("--duration", type=float, default=None,
+                        help="seconds to sample (default 8 if no --count)")
     parser.add_argument("--interval", type=float, default=0.2,
                         help="seconds between pings; <0.2 needs root/sudo (default 0.2)")
     parser.add_argument("--spike-ms", type=float, default=50.0,
@@ -89,22 +135,36 @@ def main():
                         help="buffer safety margin (default 10)")
     args = parser.parse_args()
 
+    interrupted = False
     if args.file:
         with open(args.file) as f:
             lines = f.readlines()
         interval = args.interval
     elif args.host:
-        cmd = ["ping", "-D", "-n", "-c", str(args.count), "-i", str(args.interval),
-               "-W", "1", args.host]
-        print("running: " + " ".join(cmd), file=sys.stderr)
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode != 0 and not TIME_RE.search(proc.stdout):
-            sys.stderr.write(proc.stderr)
-            if "minimal interval" in proc.stderr or "Operation not permitted" in proc.stderr:
-                print("hint: intervals below 0.2 s need sudo (or use `-i 0.2`)", file=sys.stderr)
-            sys.exit(proc.returncode or 1)
-        lines = proc.stdout.splitlines()
+        count = args.count
+        duration = args.duration
+        if count is None and duration is None:
+            duration = 8.0
+        cmd = ["ping", "-D", "-n", "-i", str(args.interval), "-W", "1"]
+        if count is not None:
+            cmd += ["-c", str(count)]
+        if duration is not None:
+            cmd += ["-w", str(int(math.ceil(duration)))]
+        cmd.append(args.host)
+        print("running: " + " ".join(cmd), file=sys.stderr, flush=True)
+        lines, interrupted = run_ping_live(cmd)
         interval = args.interval
+        if not any(TIME_RE.search(line) for line in lines):
+            sys.stderr.write("".join(lines))
+            joined = "".join(lines)
+            if "minimal interval" in joined or "Operation not permitted" in joined:
+                print("hint: intervals below 0.2 s need sudo (or use `-i 0.2`)",
+                      file=sys.stderr)
+            elif interrupted:
+                print("no replies collected before interrupt", file=sys.stderr)
+            sys.exit(1)
+        if interrupted:
+            print("interrupted; reporting partial results", file=sys.stderr)
     else:
         parser.error("provide a host or --file")
 
@@ -131,7 +191,10 @@ def main():
     loss_pct = (lost / total * 100.0) if total else 0.0
 
     print(f"samples: {len(samples)} over {duration:.1f} s, "
-          f"lost {lost} ({loss_pct:.1f}%)")
+          f"lost {lost} ({loss_pct:.1f}%)" + (" [partial]" if interrupted else ""))
+    if len(samples) < 20:
+        print("  (short trace: percentiles beyond p95 are just the max; run")
+        print("   longer with --duration 30 for useful tails)")
     print(f"RTT min/median/mean/max: {rmin:.1f} / {rmed:.1f} / {rmean:.1f} / "
           f"{rmax:.1f} ms   (std {rstd:.1f} ms, spread {rmax - rmin:.1f} ms)")
     print("")
