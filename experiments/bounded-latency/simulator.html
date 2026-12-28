@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RTP-MIDI bounded latency / de-jitter experiment</title>
+    <link rel="stylesheet" href="simulator.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Bounded latency &amp; de-jitter experiment</h1>
+      <p class="intro">
+        RTP-MIDI packets carry a <strong>timestamp</strong> (0.1 ms units,
+        RFC 6295) saying when each event was generated. This page sends one note
+        every <em>interval</em> through a lossless but jittery network and feeds
+        the <strong>same</strong> arrival stream to three receivers:
+        <span class="tag imm">immediate</span> (play on arrival — what we do
+        today), <span class="tag fix">fixed buffer</span> (reorder, play at
+        timestamp + estimated clock offset + 1&nbsp;s) and
+        <span class="tag adp">adaptive buffer</span> (same, buffer sized from
+        observed delay). The goal: keep a <em>bounded</em> playout latency and
+        make the rhythm even.
+      </p>
+    </header>
+
+    <main>
+      <section class="controls" aria-label="Simulation controls">
+        <div class="control-group buttons">
+          <button id="btnPause" type="button">Pause</button>
+          <button id="btnRestart" type="button">Restart trace</button>
+          <button id="btnFastForward" type="button">Fast-forward 30 s</button>
+        </div>
+
+        <label class="control">
+          <span>Seed</span>
+          <input id="seed" type="number" min="1" step="1" value="12345" />
+          <small>Applies on restart</small>
+        </label>
+
+        <label class="control">
+          <span>Note interval <output id="outInterval">125</output> ms</span>
+          <input id="intervalMs" type="range" min="20" max="500" step="5" value="125" />
+          <small>= 16ths at 120 BPM</small>
+        </label>
+
+        <label class="control">
+          <span>Network jitter J <output id="outJitter">60</output> ms</span>
+          <input id="jitterMs" type="range" min="0" max="300" step="5" value="60" />
+          <small>uniform 0..J (or exp. mean J/2)</small>
+        </label>
+
+        <label class="control">
+          <span>Delay model</span>
+          <select id="delayModel">
+            <option value="wifi" selected>WiFi-like: jitter + stalls</option>
+            <option value="uniform">Uniform 0..J</option>
+            <option value="exponential">Exponential (mean J/2)</option>
+          </select>
+          <small>stalls delay every packet until they end</small>
+        </label>
+
+        <label class="control burst-only">
+          <span>Stall interval <output id="outBurstInterval">2500</output> ms</span>
+          <input id="burstMeanIntervalMs" type="range" min="300" max="10000" step="100" value="2500" />
+          <small>mean time between stalls</small>
+        </label>
+
+        <label class="control burst-only">
+          <span>Stall duration <output id="outBurstDuration">250</output> ms</span>
+          <input id="burstMeanDurationMs" type="range" min="20" max="1500" step="10" value="250" />
+          <small>mean stall length (exponential)</small>
+        </label>
+
+        <label class="control">
+          <span>Fixed buffer <output id="outFixed">1000</output> ms</span>
+          <input id="fixedBufferMs" type="range" min="50" max="2000" step="50" value="1000" />
+          <small>experiment starts at 1 s</small>
+        </label>
+
+        <label class="control">
+          <span>Adaptive percentile p<output id="outPercentile">95.0</output></span>
+          <input id="adaptivePercentile" type="range" min="90" max="99.9" step="0.1" value="95" />
+          <small>buffer ≈ p + 10 ms margin (max 1.5 s)</small>
+        </label>
+
+        <label class="control">
+          <span>Simulation speed <output id="outSpeed">1</output>×</span>
+          <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" />
+          <small>display only</small>
+        </label>
+      </section>
+
+      <section class="stats" aria-label="Receiver metrics">
+        <article class="card imm">
+          <h2><span class="dot"></span>Immediate</h2>
+          <p class="sub">Play on arrival. No queue, no reordering.</p>
+          <dl>
+            <div><dt>Rhythm jitter (std)</dt><dd><span id="imm-rhythmStd">–</span> ms</dd></div>
+            <div><dt>Rhythm error p95 / max</dt><dd><span id="imm-rhythmP95">–</span> / <span id="imm-rhythmMax">–</span> ms</dd></div>
+            <div><dt>Latency mean / max</dt><dd><span id="imm-latMean">–</span> / <span id="imm-latMax">–</span> ms</dd></div>
+            <div><dt>Latency std</dt><dd><span id="imm-latStd">–</span> ms</dd></div>
+            <div><dt>Buffer now</dt><dd>–</dd></div>
+            <div><dt>Late plays</dt><dd>–</dd></div>
+          </dl>
+        </article>
+
+        <article class="card fix">
+          <h2><span class="dot"></span>Fixed buffer</h2>
+          <p class="sub">Queue by timestamp; play at ts + offset + <span id="fix-bufferLabel">1000</span> ms.</p>
+          <dl>
+            <div><dt>Rhythm jitter (std)</dt><dd><span id="fix-rhythmStd">–</span> ms</dd></div>
+            <div><dt>Rhythm error p95 / max</dt><dd><span id="fix-rhythmP95">–</span> / <span id="fix-rhythmMax">–</span> ms</dd></div>
+            <div><dt>Latency mean / max</dt><dd><span id="fix-latMean">–</span> / <span id="fix-latMax">–</span> ms</dd></div>
+            <div><dt>Latency std</dt><dd><span id="fix-latStd">–</span> ms</dd></div>
+            <div><dt>Buffer now</dt><dd><span id="fix-bufferNow">–</span> ms</dd></div>
+            <div><dt>Late plays</dt><dd><span id="fix-late">–</span></dd></div>
+          </dl>
+        </article>
+
+        <article class="card adp">
+          <h2><span class="dot"></span>Adaptive buffer</h2>
+          <p class="sub">Same queue; buffer = recent delay percentile + margin.</p>
+          <dl>
+            <div><dt>Rhythm jitter (std)</dt><dd><span id="adp-rhythmStd">–</span> ms</dd></div>
+            <div><dt>Rhythm error p95 / max</dt><dd><span id="adp-rhythmP95">–</span> / <span id="adp-rhythmMax">–</span> ms</dd></div>
+            <div><dt>Latency mean / max</dt><dd><span id="adp-latMean">–</span> / <span id="adp-latMax">–</span> ms</dd></div>
+            <div><dt>Latency std</dt><dd><span id="adp-latStd">–</span> ms</dd></div>
+            <div><dt>Buffer now</dt><dd><span id="adp-bufferNow">–</span> ms</dd></div>
+            <div><dt>Late plays</dt><dd><span id="adp-late">–</span></dd></div>
+          </dl>
+        </article>
+      </section>
+
+      <section class="network-summary" aria-live="polite">
+        Network so far: <span id="netSummary">–</span>
+      </section>
+
+      <section class="timeline">
+        <canvas id="timeline"></canvas>
+        <div class="legend">
+          <span><i class="swatch send"></i>send (intended time)</span>
+          <span><i class="swatch arrive"></i>arrive (color = network delay, green→red)</span>
+          <span><i class="swatch imm"></i>played: immediate</span>
+          <span><i class="swatch fix"></i>played: fixed</span>
+          <span><i class="swatch adp"></i>played: adaptive</span>
+          <span><i class="swatch late"></i>late play (arrived after its slot)</span>
+          <span><i class="swatch pending"></i>queued, not played yet</span>
+        </div>
+      </section>
+
+      <section class="notes">
+        <h3>What the receivers do</h3>
+        <ul>
+          <li>
+            <strong>Clock offset:</strong> the sender timestamp is on the
+            sender's clock, so the receiver keeps a sliding-window
+            <em>minimum</em> of <code>arrival − timestamp</code>. Network delay
+            is never negative, so the minimum is the closest observation of the
+            true offset (10 s window here).
+          </li>
+          <li>
+            <strong>Queue by wire timestamp, not by computed play time:</strong>
+            pending events are ordered by their RTP timestamp and the offset and
+            buffer are applied when deciding whether an event is due. If the
+            offset estimate or buffer changes, all queued events shift together
+            and keep their relative spacing.
+          </li>
+          <li>
+            <strong>Bounded latency:</strong> an event plays at
+            <code>timestamp + offset + buffer</code>, so its latency is bounded
+            by the buffer. A packet that arrives after its slot is played
+            immediately and counted as <em>late</em> — the cost is visible in
+            the rhythm max.
+          </li>
+          <li>
+            <strong>Networking assumptions:</strong> no packet loss in this
+            model (the journal handles that separately); a stalled WiFi packet
+            that misses its slot cannot be un-late.
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <script src="simulator.js"></script>
+    <script src="ui.js"></script>
+  </body>
+</html>

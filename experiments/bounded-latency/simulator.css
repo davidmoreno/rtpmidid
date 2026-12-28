@@ -1,0 +1,327 @@
+:root {
+  --bg: #0b1020;
+  --panel: #141b2d;
+  --panel-2: #1b2438;
+  --border: #2a3550;
+  --text: #e6ebf5;
+  --muted: #93a1bd;
+  --send: #60a5fa;
+  --imm: #fb923c;
+  --fix: #a78bfa;
+  --adp: #2dd4bf;
+  --late: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+body {
+  padding: 24px clamp(12px, 3vw, 40px) 48px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.intro {
+  margin: 0 0 20px;
+  max-width: 92ch;
+  color: var(--muted);
+}
+
+.intro strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.tag.imm { color: var(--imm); }
+.tag.fix { color: var(--fix); }
+.tag.adp { color: var(--adp); }
+
+/* ------------------------------------------------------------- controls */
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 16px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.control-group.buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: #3d4c70;
+  background: #212c45;
+}
+button:active {
+  transform: translateY(1px);
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.control > span {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.control output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.control small {
+  color: #6f7d9c;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.control input[type="range"] {
+  width: 100%;
+  accent-color: var(--send);
+}
+
+.control input[type="number"],
+.control select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 6px;
+  width: 100%;
+}
+
+.controls.hide-burst .burst-only {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- stats */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 900px) {
+  .stats {
+    grid-template-columns: 1fr;
+  }
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.card.imm { border-top-color: var(--imm); }
+.card.fix { border-top-color: var(--fix); }
+.card.adp { border-top-color: var(--adp); }
+
+.card h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.card .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.card.imm h2 { color: var(--imm); }
+.card.fix h2 { color: var(--fix); }
+.card.adp h2 { color: var(--adp); }
+
+.card .sub {
+  margin: 2px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.card dl {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+}
+.card dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  border-bottom: 1px dashed #232d46;
+  padding-bottom: 4px;
+}
+.card dl > div:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.card dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.card dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.card dl > div:first-child dd {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.network-summary {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 2px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------- timeline */
+
+.timeline {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 10px 12px;
+  margin-bottom: 16px;
+}
+
+#timeline {
+  display: block;
+  width: 100%;
+  height: 300px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 6px 6px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.swatch.send { background: var(--send); }
+.swatch.arrive {
+  background: linear-gradient(90deg, #4ade80, #facc15, #ef4444);
+}
+.swatch.imm { background: var(--imm); }
+.swatch.fix { background: var(--fix); }
+.swatch.adp { background: var(--adp); }
+.swatch.late {
+  background: var(--late);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35);
+}
+.swatch.pending {
+  background: transparent;
+  border: 1px solid var(--muted);
+}
+
+/* ----------------------------------------------------------------- notes */
+
+.notes {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: var(--muted);
+}
+.notes h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--text);
+}
+.notes ul {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  max-width: 110ch;
+}
+.notes code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel-2);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.notes strong {
+  color: var(--text);
+  font-weight: 600;
+}
