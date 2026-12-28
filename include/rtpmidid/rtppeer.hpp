@@ -21,9 +21,12 @@
 #include "exceptions.hpp"
 #include "journal.hpp"
 #include "networkaddress.hpp"
+#include "playout.hpp"
 #include "signal.hpp"
 #include "stats.hpp"
+#include "time.hpp"
 #include <arpa/inet.h>
+#include <optional>
 #include <string>
 
 namespace rtpmidid {
@@ -92,6 +95,18 @@ public:
   // Need some buffer space for sysex. This may require memory alloc.
   std::vector<uint8_t> sysex;
   stats_t stats;
+  /// Per-receiving-stream playout configuration and state (bounded latency).
+  playout_config_t playout_config;
+  playout_t playout;
+  /// Outgoing RTP stream timing stats (forwarded events, monotonic clamps).
+  struct out_playout_stats_t {
+    uint64_t forwarded_events = 0;
+    uint64_t monotonic_clamps = 0;
+    double max_forwarded_delay_ms = 0.0;
+  };
+  out_playout_stats_t out_stats;
+  int64_t last_sent_out_ts = 0; // extended 0.1 ms outgoing wire timestamp
+  bool has_last_sent_out_ts = false;
   /// Recovery journal state: incoming journals repair lost note on/off
   /// (received side), and from Phase 3 on it also journals our own stream.
   recovery_journal_t recovery_journal;
@@ -105,7 +120,7 @@ public:
   /// Event for connected
   status_change_event_t status_change_event;
 
-  typedef signal_t<const io_bytes_reader &> midi_event_t;
+  typedef signal_t<const io_bytes_reader &, local_time_t> midi_event_t;
   /// Event for send MIDI.
   // It is const & to make automatic conversion from io_bytes_writer. Need the
   // const or the compiler thinks you are stupid and why give a object to
@@ -138,6 +153,12 @@ public:
   bool is_disconnected() { return status & DISCONNECTED; }
   static bool is_disconnected(status_e st) { return st & DISCONNECTED; }
   void reset();
+  /// Apply the playout strategy/parameters and reset the stream playout state.
+  void configure_playout(const playout_config_t &config) {
+    playout_config = config;
+    playout.set_config(config);
+  }
+  playout_stats_t playout_stats() { return playout.stats(); }
   /// End the incoming stream state (notes, journal, sequence tracking) because
   /// the remote started a new session on the same connection, keeping the
   /// connection status and the session identifiers.
@@ -155,21 +176,23 @@ public:
   static int read_delta_time(io_bytes_reader &, uint32_t &delta_time);
   int next_midi_packet_length(io_bytes_reader &);
   void parse_midi(io_bytes_reader &);
-  void parse_sysex(io_bytes_reader &, int16_t length);
+  void parse_sysex(io_bytes_reader &, int16_t length, local_time_t arrival,
+                   uint32_t cumulative_delta_ticks);
 
   /// Emit an incoming MIDI event: records it in the recovery journal receiver
-  /// state and forwards it to the midi_event subscribers.
-  void emit_midi(const io_bytes_reader &);
+  /// state (at arrival time) and forwards it to the midi_event subscribers with
+  /// its local play deadline.
+  void emit_midi(const io_bytes_reader &, local_time_t play_at);
 
   /// Build and send an RTP MIDI packet with these events, plus the recovery
   /// journal section (J=1) when journaling is enabled.
-  void send_midi_packet(const io_bytes_reader &events);
+  void send_midi_packet(const io_bytes_reader &events, local_time_t play_at);
 
   /// Send a MIDI list too long for one packet (a long SysEx), cut into RFC 6295
   /// segments, one packet each. See send_midi().
-  void send_midi_segmented(const io_bytes_reader &events);
+  void send_midi_segmented(const io_bytes_reader &events, local_time_t play_at);
 
-  void send_midi(const io_bytes_reader &buffer);
+  void send_midi(const io_bytes_reader &buffer, local_time_t play_at);
   void send_goodbye(port_e to_port);
 
   /// Send an 'RS' receiver feedback packet on the control port, with the
@@ -182,6 +205,12 @@ public:
    * journaling is disabled.
    */
   bool send_journal_packet();
+  /// Compute the outgoing 32-bit wire timestamp for a packet. With a play_at
+  /// this is now + remaining delay, monotonically clamped per outgoing stream;
+  /// without one (guard packets) it is the current wire clock, still clamped.
+  uint32_t packet_timestamp_for(std::optional<local_time_t> play_at);
+  /// Write and send one packet with an already chosen RTP timestamp.
+  void write_midi_packet(const io_bytes_reader &events, uint32_t timestamp);
   void connect_to(port_e rtp_port);
   void send_ck0();
   uint64_t get_timestamp();

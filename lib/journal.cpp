@@ -546,8 +546,8 @@ static bool seq_before(uint32_t extended_seq, uint16_t checkpoint) {
 // Receiver side: the RJRS (RFC 4696, "Receiving Streams: The Recovery Journal")
 //
 
-size_t
-recovery_journal_t::session_end(signal_t<const io_bytes_reader &> &midi_out) {
+size_t recovery_journal_t::session_end(
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
   size_t count = 0;
   for (uint8_t channel = 0; channel < 16; channel++) {
     for (uint8_t note = 0; note < 128; note++) {
@@ -705,17 +705,18 @@ void recovery_journal_t::midi_played(const io_bytes_reader &events,
 
 void recovery_journal_t::emit_note(
     uint8_t status, uint8_t note, uint8_t velocity,
-    signal_t<const io_bytes_reader &> &midi_out) {
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
   std::array<uint8_t, 3> event{status, uint8_t(note & 0x7F),
                                uint8_t(velocity & 0x7F)};
   io_bytes bytes(event.data(), event.size());
-  midi_out(bytes);
+  // Repaired events have no original timestamp in the journal: play now.
+  midi_out(bytes, now_local());
 }
 
 void recovery_journal_t::handle_chapter_n(
     uint8_t channel, const journal_chapter_n_t &chapter, uint16_t checkpoint,
     journal_loss_e loss, uint32_t timestamp,
-    signal_t<const io_bytes_reader &> &midi_out) {
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
   auto &state = channels_[channel & 0x0F].notes;
   // Journal commands for notes whose state we did not know: their NoteOn was
   // never received. Counted here and reported once per journal at the end, with
@@ -833,7 +834,7 @@ void recovery_journal_t::handle_chapter_n(
 
 void recovery_journal_t::parse_journal(
     io_bytes_reader &journal, journal_loss_e loss, uint32_t timestamp,
-    signal_t<const io_bytes_reader &> &midi_out) {
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
   if (!enabled || loss == journal_loss_e::none) {
     // Journals describe the past. If nothing was lost, there is nothing to
     // repair: this is the common case, as peers like Apple's driver set J=1 on

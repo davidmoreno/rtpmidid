@@ -24,6 +24,7 @@
 #include "rtpmidid/iobytes.hpp"
 #include "rtpmidid/poller.hpp"
 #include "rtpmidid/rtppeer.hpp"
+#include "settings.hpp"
 #include "utils.hpp"
 #include <memory>
 
@@ -31,10 +32,11 @@ namespace rtpmididns {
 network_rtpmidi_client_t::network_rtpmidi_client_t(
     std::shared_ptr<rtpmidid::rtpclient_t> peer_)
     : peer(peer_) {
+  peer->peer.configure_playout(settings.playout);
 
   midi_connection = peer->peer.midi_event.connect(
-      [this](const rtpmidid::io_bytes_reader &data) {
-        router->send_midi(peer_id, mididata_t{data});
+      [this](const rtpmidid::io_bytes_reader &data, local_time_t play_at) {
+        router->send_midi(peer_id, mididata_t{data, play_at});
       });
 
   status_change_event_connection = peer->peer.status_change_event.connect(
@@ -61,7 +63,7 @@ network_rtpmidi_client_t::~network_rtpmidi_client_t() {}
 
 void network_rtpmidi_client_t::send_midi(midipeer_id_t from,
                                          const mididata_t &data) {
-  peer->peer.send_midi(data);
+  peer->peer.send_midi(data, data.play_at);
 };
 
 json_t network_rtpmidi_client_t::status() {

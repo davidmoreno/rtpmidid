@@ -62,16 +62,15 @@ local_alsa_multi_listener_t::new_alsa_connection(const aseq_t::port_t &port,
         name, this->name);
 
   midipeer_id_t networkpeer_id = MIDIPEER_ID_INVALID;
-  router->for_each_peer<network_rtpmidi_listener_t>(
-      [&](auto *peer) {
-        if (peer->name_ == name) {
-          peer->use_count++;
-          networkpeer_id = peer->peer_id;
-          aseqpeers[port] = networkpeer_id;
-          DEBUG("One more user for peer: {}, count: {}", peer->peer_id,
-                peer->use_count);
-        }
-      });
+  router->for_each_peer<network_rtpmidi_listener_t>([&](auto *peer) {
+    if (peer->name_ == name) {
+      peer->use_count++;
+      networkpeer_id = peer->peer_id;
+      aseqpeers[port] = networkpeer_id;
+      DEBUG("One more user for peer: {}, count: {}", peer->peer_id,
+            peer->use_count);
+    }
+  });
 
   if (networkpeer_id == MIDIPEER_ID_INVALID) {
     std::shared_ptr<midipeer_t> networkpeer =
@@ -149,30 +148,9 @@ void local_alsa_multi_listener_t::send_midi(midipeer_id_t from,
     // DEBUG("Look for dest alsa peer: {} == {} ? {}", peer.second, from,
     //       peer.second == from);
     if (peer.second == from) {
-      auto mididata_copy =
-          mididata_t(data); // Its just the pointers, not the data itself
       auto port = peer.first;
-      alsatrans_encoder.mididata_to_evs_f(
-          mididata_copy, [this, port](snd_seq_event_t *ev) {
-            // DEBUG("Send to ALSA port {}:{}", port.client, port.port);
-            snd_seq_ev_set_source(ev, this->port);
-            snd_seq_ev_set_dest(ev, port.client, port.port);
-            snd_seq_ev_set_direct(ev);
-            auto result = snd_seq_event_output(seq->seq, ev);
-            if (result < 0) {
-              ERROR("Error sending from={} to={}: {}", this->port, port,
-                    snd_strerror(result));
-              snd_seq_drop_input(seq->seq);
-              snd_seq_drop_output(seq->seq);
-            }
-            result = snd_seq_drain_output(seq->seq);
-            if (result < 0) {
-              ERROR("Error drain sending from={} to={}: {}", this->port, port,
-                    snd_strerror(result));
-              snd_seq_drop_input(seq->seq);
-              snd_seq_drop_output(seq->seq);
-            }
-          });
+      seq->send_midi_to_port(this->port, alsatrans_encoder, data, port.client,
+                             port.port);
     }
   }
 }
@@ -190,7 +168,8 @@ json_t local_alsa_multi_listener_t::status() {
 
   return json_t{
       {"name", name}, //
-      {"connections", connections}
+      {"connections", connections},
+      {"playout", seq->playout_status()}
       //
   };
 }

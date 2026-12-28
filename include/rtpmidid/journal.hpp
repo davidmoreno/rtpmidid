@@ -21,6 +21,7 @@
 #include "exceptions.hpp"
 #include "iobytes.hpp"
 #include "signal.hpp"
+#include "time.hpp"
 #include <array>
 #include <cstdint>
 #include <utility>
@@ -387,7 +388,7 @@ public:
    */
   void parse_journal(io_bytes_reader &journal, journal_loss_e loss,
                      uint32_t timestamp,
-                     signal_t<const io_bytes_reader &> &midi_out);
+                     signal_t<const io_bytes_reader &, local_time_t> &midi_out);
 
   /// True while the receiver believes some note is still sounding.
   bool has_sounding_notes() const;
@@ -402,7 +403,7 @@ public:
    * its NoteOff is exactly that. This is also what cleans up after a network
    * death, where no journal will ever arrive.
    */
-  size_t session_end(signal_t<const io_bytes_reader &> &midi_out);
+  size_t session_end(signal_t<const io_bytes_reader &, local_time_t> &midi_out);
 
   /// Extended sequence number of the highest packet received, for 'RS'
   /// feedback.
@@ -438,12 +439,12 @@ private:
   void note_on(uint8_t channel, uint8_t note, uint8_t velocity,
                uint32_t timestamp);
   void note_off(uint8_t channel, uint8_t note, uint32_t timestamp);
-  void handle_chapter_n(uint8_t channel, const journal_chapter_n_t &,
-                        uint16_t checkpoint, journal_loss_e loss,
-                        uint32_t timestamp,
-                        signal_t<const io_bytes_reader &> &midi_out);
+  void
+  handle_chapter_n(uint8_t channel, const journal_chapter_n_t &,
+                   uint16_t checkpoint, journal_loss_e loss, uint32_t timestamp,
+                   signal_t<const io_bytes_reader &, local_time_t> &midi_out);
   void emit_note(uint8_t status, uint8_t note, uint8_t velocity,
-                 signal_t<const io_bytes_reader &> &midi_out);
+                 signal_t<const io_bytes_reader &, local_time_t> &midi_out);
 
   uint32_t next_sent_extended_seq(uint16_t seq_nr);
   void send_note_on(uint8_t channel, uint8_t note, uint8_t velocity,

@@ -23,6 +23,7 @@
 #include "midirouter.hpp"
 #include "rtpmidid/iobytes.hpp"
 #include "rtpmidid/mdns_rtpmidi.hpp"
+#include "settings.hpp"
 #include "utils.hpp"
 
 namespace rtpmididns {
@@ -34,18 +35,18 @@ extern std::shared_ptr<::rtpmidid::mdns_rtpmidi_t> mdns;
 network_rtpmidi_listener_t::network_rtpmidi_listener_t(
     const std::string &name, const std::string &udp_port)
     : name_(name), server(name, udp_port) {
+  server.playout_config = settings.playout;
   if (mdns)
     mdns->announce_rtpmidi(name, server.port());
 
-  midi_connection =
-      server.midi_event.connect([this](const rtpmidid::io_bytes_reader &data) {
+  midi_connection = server.midi_event.connect(
+      [this](const rtpmidid::io_bytes_reader &data, local_time_t play_at) {
         // DEBUG("Got data: {}", data.size());
         if (!router) {
           WARNING("Bad configured peer");
           return;
         }
-        // rtpmididns::mididata_t mididata(data.start, data.pos());
-        router->send_midi(this->peer_id, data);
+        router->send_midi(this->peer_id, mididata_t{data, play_at});
       });
   status_change_connection = server.status_change_event.connect(
       [this](std::shared_ptr<rtpmidid::rtppeer_t> peer,
@@ -64,7 +65,7 @@ network_rtpmidi_listener_t::~network_rtpmidi_listener_t() {
 
 void network_rtpmidi_listener_t::send_midi(midipeer_id_t from,
                                            const mididata_t &mididata) {
-  server.send_midi_to_all_peers(mididata);
+  server.send_midi_to_all_peers(mididata, mididata.play_at);
 }
 
 json_t network_rtpmidi_listener_t::status() {

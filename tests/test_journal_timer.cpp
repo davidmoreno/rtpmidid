@@ -106,7 +106,7 @@ void test_timer_sends_feedback_and_guard_packets() {
                              ),
                   rtpmidid::rtppeer_t::MIDI_PORT);
   // ... and something to guard.
-  peer.send_midi(hex_to_bin("90 49 40"));
+  peer.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local());
   ASSERT_EQUAL(peer.recovery_journal.sender_has_pending_state(), true);
 
   // Wait for the timer to do its job: the first tick sends the feedback and
@@ -157,7 +157,7 @@ void test_timer_stops_guards_when_the_peer_is_caught_up() {
                              "'BEEF'"
                              "03 90 48 40"),
                   rtpmidid::rtppeer_t::MIDI_PORT);
-  peer.send_midi(hex_to_bin("90 49 40"));
+  peer.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local());
 
   // Wait for the timer to report and to start guarding.
   poller_wait_until(
@@ -235,7 +235,7 @@ void test_guards_stop_when_the_peer_report_lags_behind() {
   rs_timer = poller.add_timer_event(2ms, rs_tick);
 
   // A note nobody will turn off: pending state worth guarding.
-  peer.send_midi(hex_to_bin("90 49 40"));
+  peer.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local());
   ASSERT_TRUE(peer.recovery_journal.sender_has_pending_state());
 
   poller_wait_until([&]() { return seen_guard; }, 500ms);

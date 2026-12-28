@@ -1,9 +1,20 @@
 # Bounded-latency playout (de-jitter) — design notes
 
-Status: **experimental**, branch `bounded-latency`. Nothing in `lib/` implements
-this yet. The reference prototype, interactive diagram and simulation core live
-in [`experiments/bounded-latency/`](../../experiments/bounded-latency/README.md).
-This document is the design/decision reference for implementing it in rtpmidid.
+Status: **implemented**, branch `bounded-latency`. The C++ implementation follows
+the contract in
+[`bounded-latency-implementation.md`](bounded-latency-implementation.md); the
+reference prototype, interactive diagram and simulation core remain in
+[`experiments/bounded-latency/`](../../experiments/bounded-latency/README.md).
+This document remains the problem/strategy reference and the simulator record.
+
+**Implementation contract:** the agreed C++ decisions are in
+[`bounded-latency-implementation.md`](bounded-latency-implementation.md). That
+document supersedes this one where they differ: deadlines are fixed at ingress
+and executed by the sinks, there is no receiver-owned pending queue or
+retiming, there is no cancellation, and every event carries a mandatory
+`play_at` in a shared local monotonic clock. The problem description,
+simulator results and strategy formulas here remain the reference for the
+model.
 
 Related reading:
 
@@ -537,6 +548,41 @@ Simulator/experiments to reproduce the design numbers:
 - **ALSA scheduling**: real output has its own latency/queue; measured total
   end-to-end latency must include ALSA/rawmidi write behavior; simulator
   ignores it.
+
+## 9.1 Implemented behaviour notes
+
+- Configuration lives in the INI `[playout]` section (`strategy`, `buffer_ms`,
+  `adaptive_*`, `sample_window_ms`, `offset_window_ms`, `resync_gap_ms`,
+  `slew_ms_per_s`, `late_policy`, `missed_deadline_tolerance_ms`). Default
+  strategy is `none`: events are still timestamped and measured, but play at
+  arrival.
+- Deadlines are computed at ingress and fixed; there is no receiver-owned queue
+  and no retiming of already-dispatched events. `playout_t` keeps only a shadow
+  of outstanding deadlines for adaptive resync decisions and statistics.
+- A late event plays at arrival (or is dropped when `late_policy=drop`, except
+  NoteOff / All Notes Off / SysEx), then is clamped to the stream's monotonic
+  deadline. Adaptive strategies bump the buffer for future events on a late
+  event; `adaptive-resync` only resizes at a sender silence with no outstanding
+  deadline, while `adaptive-slew` chases the target at the configured rate.
+- Sinks are deadline-ordered: ALSA uses a kernel sequencer queue with the HR
+  timer when available (system timer fallback); rawmidi has a copy-owning timed
+  queue ordered by `(play_at, insertion)`; outgoing RTP forwards immediately
+  with a future timestamp clamped monotonically per outgoing stream and shared
+  across segmented SysEx.
+- A SysEx assembled over several RTP packets bypasses playout queueing and is
+  emitted at completion time. Journal repairs and `session_end()` note-offs also
+  play immediately at `now_local()`.
+- **Accepted limitation (no cancellation):** future events already handed to
+  ALSA, rawmidi or an outgoing RTP stream are not cancelled on reset,
+  disconnect or session end. `session_end()` NoteOffs play immediately while a
+  queued future NoteOn may still execute later, which can produce ghost/stuck
+  notes. This is covered by a known-limitation test; per-source cancellation is
+  future work.
+- Statistics are exposed in peer/sink `status()` JSON (and therefore the
+  control socket): offset/buffer/excess-delay/playout-latency percentiles, late
+  and dropped counters, resizes/resyncs, sink executed/missed/lateness and ALSA
+  schedule/pool/fallback counters, rawmidi queue depth/retry backlog, and RTP
+  output forwarded/clamped counts.
 
 ## 10. Quick reference
 

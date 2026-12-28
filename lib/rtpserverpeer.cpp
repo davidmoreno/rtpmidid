@@ -30,6 +30,7 @@ rtpserverpeer_t::rtpserverpeer_t(io_bytes_reader &&buffer,
   id = server->max_peer_data_id++;
 
   peer = std::make_shared<rtppeer_t>(name);
+  peer->configure_playout(server->playout_config);
 
   DEBUG("Connected from {}", addr.to_string());
   peer->remote_address = addr.dup();
@@ -62,7 +63,9 @@ void rtpserverpeer_t::setup_connections() {
       [this](rtppeer_t::status_e st) { status_change(st); });
 
   midi_event_connection = peer->midi_event.connect(
-      [this](const io_bytes_reader &data) { server->midi_event(data); });
+      [this](const io_bytes_reader &data, local_time_t play_at) {
+        server->midi_event(data, play_at);
+      });
 
   ck_event_connection =
       peer->ck_event.connect([this](float) { rearm_ck_timeout(); });

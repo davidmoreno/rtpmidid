@@ -21,6 +21,7 @@
 #include "json.hpp"
 #include "midirouter.hpp"
 #include "rtpmidid/mdns_rtpmidi.hpp"
+#include "settings.hpp"
 #include "utils.hpp"
 
 namespace rtpmididns {
@@ -31,6 +32,7 @@ network_rtpmidi_multi_listener_t::network_rtpmidi_multi_listener_t(
     const std::string &name, const std::string &port,
     std::shared_ptr<aseq_t> aseq_)
     : aseq(aseq_), server(name, port) {
+  server.playout_config = settings.playout;
   if (mdns)
     mdns->announce_rtpmidi(name, server.port());
 

@@ -29,21 +29,22 @@ using namespace rtpmidid;
 
 /// Collects the MIDI the recovery journal emits, as hex strings.
 struct midi_collector_t {
-  signal_t<const io_bytes_reader &> signal;
+  signal_t<const io_bytes_reader &, local_time_t> signal;
   std::vector<std::string> events;
-  signal_t<const io_bytes_reader &>::connection_t connection;
+  signal_t<const io_bytes_reader &, local_time_t>::connection_t connection;
 
   midi_collector_t() {
-    connection = signal.connect([this](const io_bytes_reader &data) {
-      std::string hex;
-      for (auto *p = data.start; p < data.end; p++) {
-        hex += FMT::format("{:02X} ", *p);
-      }
-      while (!hex.empty() && hex.back() == ' ') {
-        hex.pop_back();
-      }
-      events.push_back(hex);
-    });
+    connection =
+        signal.connect([this](const io_bytes_reader &data, local_time_t) {
+          std::string hex;
+          for (auto *p = data.start; p < data.end; p++) {
+            hex += FMT::format("{:02X} ", *p);
+          }
+          while (!hex.empty() && hex.back() == ' ') {
+            hex.pop_back();
+          }
+          events.push_back(hex);
+        });
   }
 
   void clear() { events.clear(); }

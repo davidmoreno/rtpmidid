@@ -24,8 +24,10 @@
 #include "../src/midipeer.hpp"
 #include "../src/midirouter.hpp"
 #include "../src/network_rtpmidi_listener.hpp"
+#include "../src/utils.hpp"
 #include "../tests/test_case.hpp"
 #include "rtpmidid/iobytes.hpp"
+#include "rtpmidid/rtppeer.hpp"
 #include "test_utils.hpp"
 #include <alsa/seq_event.h>
 #include <alsa/seqmid.h>
@@ -94,7 +96,8 @@ void test_basic_midirouter() {
 
   router->connect(peerA, peerB);
   auto mididata = hex_to_bin("90 64 7F");
-  auto data = rtpmididns::mididata_t(mididata.start, mididata.size());
+  auto data = rtpmididns::mididata_t(mididata.start, mididata.size(),
+                                     rtpmididns::now_local());
 
   router->send_midi(peerA, data);
 
@@ -251,12 +254,33 @@ void test_connect_disconnect_signals() {
   ASSERT_EQUAL(peerb->connections, 0);
 }
 
+void test_peer_status_includes_playout_stats() {
+  rtpmidid::rtppeer_t peer("status-test");
+  rtpmidid::playout_config_t cfg;
+  cfg.strategy = rtpmidid::playout_strategy_e::fixed;
+  cfg.fixed_buffer_ms = 250.0;
+  peer.configure_playout(cfg);
+  auto status = rtpmididns::peer_status(peer);
+  ASSERT_TRUE(status.contains("playout"));
+  ASSERT_EQUAL(status["playout"]["strategy"].get<std::string>(), "fixed");
+  ASSERT_TRUE(status["playout"].contains("buffer_ms"));
+  ASSERT_TRUE(status["playout"].contains("excess_delay_p95_ms"));
+  ASSERT_TRUE(status["playout"].contains("playout_latency_p99_ms"));
+  ASSERT_TRUE(status["playout"].contains("late_events"));
+  ASSERT_TRUE(status["playout"].contains("events_timed"));
+  ASSERT_TRUE(status.contains("rtp_output"));
+  ASSERT_TRUE(status["rtp_output"].contains("forwarded_events"));
+  ASSERT_TRUE(status["rtp_output"].contains("monotonic_clamps"));
+  ASSERT_TRUE(status["rtp_output"].contains("max_forwarded_delay_ms"));
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_basic_midirouter),
       TEST(test_midirouter_from_alsa),
       TEST(test_midirouter_for_each_peer),
       TEST(test_connect_disconnect_signals),
+      TEST(test_peer_status_includes_playout_stats),
   };
 
   testcase.run(argc, argv);
