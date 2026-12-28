@@ -35,11 +35,12 @@ enum class playout_strategy_e {
   fixed,
   adaptive_resync,
   adaptive_slew,
+  adaptive_both,
 };
 
 const char *to_string(playout_strategy_e strategy);
-/// Parses `none`, `fixed`, `adaptive-resync`, `adaptive-slew`. Returns false if
-/// the value is not a known strategy.
+/// Parses `none`, `fixed`, `adaptive-resync`, `adaptive-slew`, `adaptive-both`.
+/// Returns false if the value is not a known strategy.
 bool parse_playout_strategy(const std::string &value,
                             playout_strategy_e &strategy);
 
@@ -81,6 +82,7 @@ struct playout_stats_t {
 
 struct playout_result_t {
   bool drop = false;
+  bool late = false;
   local_time_t play_at{};
 };
 
@@ -145,6 +147,9 @@ public:
   /// Current adaptive/fixed buffer length in milliseconds.
   double buffer_ms() const { return buffer_ms_; }
   bool wire_clock_initialized() const { return wire_initialized_; }
+  uint64_t late_events() const { return late_events_; }
+  uint64_t dropped_events() const { return dropped_events_; }
+  double max_late_ms() const { return max_late_ms_; }
 
   /// Statistics over the configured sliding window. Non-const: prunes the
   /// sample windows at the last event time.

@@ -109,3 +109,27 @@ this message is sent.
 ```sh
 rtpmidid-cli /tmp/rtpmidid.sock status | jq -r "[\"id\", \"name\", \"type\", \"recv\", \"sent\", \"address\", \"send_to\", \"status\", \"latency_ms\"],(.result.router[]|[.id, .name, .type, .stats.recv, .stats.sent, .peer.remote.hostname // \"-\", .send_to[0], (.peers[0].status // .peer.status // (.peers|length)), (.peer.latency_ms // .peers[0].latency_ms)]) | @csv" |csvlook
 ```
+
+## Playout / latency statistics
+
+`status` returns the playout statistics of each RTP-MIDI peer under
+`peer.playout` (or `playout` for local ALSA peers):
+
+- `strategy`, `buffer_ms`, `offset_ms`, `excess_delay_ms`,
+  `excess_delay_p95_ms`, `excess_delay_p99_ms`
+- `playout_latency_p95_ms`, `playout_latency_p99_ms` (scheduled lead time)
+- `late_events`, `late_pct`, `max_late_ms`, `dropped_events`
+- `resizes`, `resyncs`, `events_timed`, `events_immediate`
+
+RTP output stats are under `peer.rtp_output` (`forwarded_events`,
+`monotonic_clamps`, `max_forwarded_delay_ms`). ALSA and rawmidi sink statuses
+also include their own `playout` object with executed/missed/lateness metrics.
+
+The CLI top view shows the playout buffer and p95/p99 playout latency, plus the
+late event count/percentage/max lateness. The periodic daemon log also emits one
+aggregated `Playout <peer>: ...` INFO line every 30 seconds for peers with new
+events; missed sink deadlines are logged as rate-limited WARNINGs.
+
+```sh
+rtpmidid-cli /tmp/rtpmidid.sock status | jq '.result.router[] | select(.peer.playout) | {id, name, playout: .peer.playout, rtp_output: .peer.rtp_output}'
+```

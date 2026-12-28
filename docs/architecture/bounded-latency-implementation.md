@@ -44,7 +44,8 @@ Related:
   single-packet SysEx is timed normally.
 - **Per-stream sink attribution:** not added; D4 stays as agreed.
 - **Configuration:** `[playout]` section in the INI, default strategy `none`
-  (still timestamped and measured).
+  (still timestamped and measured). Strategies: `none`, `fixed`,
+  `adaptive-resync`, `adaptive-slew`, `adaptive-both`.
 
 
 ## 1. Time model
@@ -165,6 +166,8 @@ Buffer changes:
   deadline in the future) and apply to subsequent events.
 - `adaptive-slew`: change the buffer gradually; apply to subsequent events.
   Already dispatched deadlines are not moved.
+- `adaptive-both`: snap to target at resync points (silence with no outstanding
+  deadline) and slew between them.
 - A late-triggered buffer bump applies only to events received after the bump.
   It cannot re-space events already handed to sinks.
 
@@ -330,8 +333,9 @@ Definitions to settle before exposing numbers:
 - [x] `parse_midi()` saves the RTP timestamp, captures `arrival`, accumulates
       MIDI-list deltas, computes extended wire time, min-offset, excess delay,
       candidate deadline, late policy, per-stream monotonic clamp.
-- [x] Buffer strategies (`fixed`, `adaptive-resync`, `adaptive-slew`, `none`)
-      applied to future events only; shadow outstanding-deadline tracking.
+- [x] Buffer strategies (`fixed`, `adaptive-resync`, `adaptive-slew`,
+      `adaptive-both`, `none`) applied to future events only; shadow
+      outstanding-deadline tracking.
 - [x] Settings/INI/default.ini for strategy, buffer and adaptive parameters.
 - [x] Ingress timestamps for local ALSA, rawmidi, control, journal repairs and
       `session_end()`.

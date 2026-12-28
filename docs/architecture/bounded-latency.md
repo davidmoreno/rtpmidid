@@ -47,8 +47,8 @@ receiver can use it to schedule a **bounded-latency playout queue**:
 - delay each event until `timestamp + clock_offset + buffer`,
 - reorder out-of-order packets naturally (queue keyed by timestamp),
 - keep total latency bounded and the rhythm even,
-- with a configurable buffer strategy: fixed, adaptive-resync, adaptive-slew
-  (see §3).
+- with a configurable buffer strategy: fixed, adaptive-resync, adaptive-slew,
+  adaptive-both (see §3).
 
 ## 2. Core model
 
@@ -199,11 +199,13 @@ buffer += clamp(target − buffer, −maxStep, +maxStep)
 - Late-triggered bump is still immediate in the prototype (same rationale as
   §3.2); only the ordinary chasing of the target is rate-limited.
 
-### 3.4 `adaptive-both` (prototype-only combination)
+### 3.4 `adaptive-both` (resync + slew combination)
 
-Available in the simulator: snap to target at resync points, slew between them.
-Useful to evaluate once the three main strategies exist; can be a config value
-or omitted in production.
+Snap to target at resync points, slew between them. Implemented as the
+`adaptive-both` config value: a silence with no outstanding deadline snaps
+immediately (like `adaptive-resync`), while continuous streams chase the target
+gradually (like `adaptive-slew`). Late-triggered bumps are immediate as in the
+other adaptive strategies.
 
 ### 3.5 `none` (baseline / compatibility)
 
@@ -218,7 +220,7 @@ implementation. Config keys are illustrative — settle names before coding.
 
 | Prototype key | Default | Meaning / notes |
 |---|---:|---|
-| `strategy` (`reconcileStrategy`) | `resync` in simulator; production suggestion `none` default | `none` / `fixed` / `adaptive-resync` / `adaptive-slew` (+ optional `adaptive-both`) |
+| `strategy` (`reconcileStrategy`) | `resync` in simulator; production suggestion `none` default | `none` / `fixed` / `adaptive-resync` / `adaptive-slew` / `adaptive-both` |
 | `fixedBufferMs` | 1000 | Constant buffer for `fixed`. Range experiment 50…2000 ms |
 | `adaptivePercentile` | 0.92 | Percentile of excess delay in sliding window. ~64 samples per 10 s at 125 ms; p92 ≈ 6th-worst sample. |
 | `adaptiveMarginPct` | 10 | Relative margin: `target = p × (1 + rel/100) + fixed`. Covers tail estimation noise. |
@@ -464,7 +466,7 @@ Per peer or global defaults (names to settle):
 
 ```
 [rtpmidi]
-; none | fixed | adaptive-resync | adaptive-slew
+; none | fixed | adaptive-resync | adaptive-slew | adaptive-both
 playout_strategy = none
 playout_buffer_ms = 1000          ; fixed
 playout_adaptive_percentile = 92  ; adaptive
@@ -563,7 +565,8 @@ Simulator/experiments to reproduce the design numbers:
   NoteOff / All Notes Off / SysEx), then is clamped to the stream's monotonic
   deadline. Adaptive strategies bump the buffer for future events on a late
   event; `adaptive-resync` only resizes at a sender silence with no outstanding
-  deadline, while `adaptive-slew` chases the target at the configured rate.
+  deadline, `adaptive-slew` chases the target at the configured rate, and
+  `adaptive-both` snaps at resync silences and slews between them.
 - Sinks are deadline-ordered: ALSA uses a kernel sequencer queue with the HR
   timer when available (system timer fallback); rawmidi has a copy-owning timed
   queue ordered by `(play_at, insertion)`; outgoing RTP forwards immediately
@@ -582,7 +585,10 @@ Simulator/experiments to reproduce the design numbers:
   control socket): offset/buffer/excess-delay/playout-latency percentiles, late
   and dropped counters, resizes/resyncs, sink executed/missed/lateness and ALSA
   schedule/pool/fallback counters, rawmidi queue depth/retry backlog, and RTP
-  output forwarded/clamped counts.
+  output forwarded/clamped counts. The CLI top view shows buffer, p95/p99
+  playout latency and late counts; the daemon logs one aggregated playout line
+  per active peer every 30 s (`latency_log_period` in `journal_timer_t`), and
+  rate-limited WARNINGs for late/dropped events and missed sink deadlines.
 
 ## 10. Quick reference
 

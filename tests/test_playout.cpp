@@ -138,6 +138,7 @@ void test_late_event_plays_now_and_counts() {
   playout.start_packet(arrival1, 1250);
   auto r1 = playout.on_event(arrival1, 0);
   ASSERT_FALSE(r1.drop);
+  ASSERT_TRUE(r1.late);
   ASSERT_TRUE(r1.play_at == arrival1);
 
   auto stats = playout.stats();
@@ -364,6 +365,50 @@ void test_shared_local_clock_and_ticks() {
                std::chrono::nanoseconds(std::chrono::milliseconds(100)));
 }
 
+/// Combined adaptive-both: snap to target at resync silences, slew between
+/// them (unlike adaptive-resync, which holds the buffer inside a phrase).
+void test_adaptive_both_snaps_at_silence_and_slews_between() {
+  playout_config_t cfg;
+  cfg.strategy = playout_strategy_e::adaptive_both;
+  cfg.adaptive_min_ms = 50.0;
+  cfg.adaptive_max_ms = 1500.0;
+  cfg.adaptive_percentile = 0.92;
+  cfg.adaptive_margin_pct = 10.0;
+  cfg.resync_gap_ms = 400.0;
+  cfg.slew_ms_per_s = 0.1; // tiny, so a slew step is clearly distinguishable
+  playout_t playout(cfg);
+
+  const auto base = at_ms(250.0);
+  auto send_event = [&](double send_ms, double delay_ms) {
+    const auto arrival =
+        base + std::chrono::nanoseconds(int64_t((send_ms + delay_ms) * 1e6));
+    const uint32_t ts = uint32_t(int64_t(send_ms * 10.0));
+    playout.start_packet(arrival, ts);
+    return playout.on_event(arrival, 0);
+  };
+
+  // First event is a resync: target is adaptiveMinMs 50.
+  send_event(0.0, 0.0);
+  assert_near(playout.buffer_ms(), 50.0);
+  ASSERT_EQUAL(playout.stats().resyncs, 1u);
+
+  // Inside the phrase the target is 52.8 ms (48 ms excess + 10 %), but the
+  // buffer only slews by 0.1 ms/s * 0.173 s = 0.0173 ms.
+  send_event(125.0, 48.0);
+  assert_near(playout.buffer_ms(), 50.02, 0.01);
+  ASSERT_LT(playout.buffer_ms(), 51.0);
+  auto stats = playout.stats();
+  ASSERT_EQUAL(stats.resyncs, 1u);
+  ASSERT_GTE(stats.resizes, 1u);
+
+  // After a silence with no outstanding deadline the buffer snaps to target.
+  send_event(800.0, 48.0);
+  assert_near(playout.buffer_ms(), 52.8);
+  stats = playout.stats();
+  ASSERT_EQUAL(stats.resyncs, 2u);
+  ASSERT_EQUAL(stats.late_events, 0u);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_shared_local_clock_and_ticks),
@@ -372,6 +417,7 @@ int main(int argc, char **argv) {
       TEST(test_late_event_plays_now_and_counts),
       TEST(test_adaptive_resync_only_at_silence),
       TEST(test_adaptive_slew_is_rate_limited),
+      TEST(test_adaptive_both_snaps_at_silence_and_slews_between),
       TEST(test_per_stream_monotonic_clamp),
       TEST(test_none_strategy_is_immediate_but_measured),
       TEST(test_late_drop_respects_allow_drop),

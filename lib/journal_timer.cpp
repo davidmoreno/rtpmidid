@@ -18,6 +18,7 @@
  */
 
 #include <rtpmidid/journal_timer.hpp>
+#include <rtpmidid/logger.hpp>
 
 using namespace rtpmidid;
 
@@ -58,6 +59,8 @@ void journal_timer_t::on_status(rtppeer_t::status_e status) {
     guard_period = guard_min_period;
     ever_ticked = false;
     has_guard_anchor = false;
+    last_latency_log = std::chrono::steady_clock::now();
+    last_logged_events = 0;
     schedule();
     return;
   }
@@ -84,6 +87,7 @@ void journal_timer_t::tick() {
   schedule(); // Re-arm first: a throw below must not stop the timer
 
   auto now = std::chrono::steady_clock::now();
+  maybe_log_latency(now);
   auto &journal = peer.recovery_journal;
 
   // Receiver feedback: tells the peer which packets we have, so it can shrink
@@ -132,4 +136,37 @@ void journal_timer_t::tick() {
     last_guard = now;
     guard_period = std::min(guard_period * 2, guard_max_period);
   }
+}
+
+void journal_timer_t::maybe_log_latency(
+    std::chrono::steady_clock::time_point now) {
+  if (!peer.is_connected()) {
+    return;
+  }
+  if (latency_log_period.count() > 0 &&
+      now - last_latency_log < latency_log_period) {
+    return;
+  }
+  const auto stats = peer.playout_stats();
+  const uint64_t total = stats.events_timed + stats.events_immediate +
+                         peer.out_stats.forwarded_events;
+  if (total == last_logged_events) {
+    last_latency_log = now;
+    return;
+  }
+  const auto &name =
+      peer.remote_name.empty() ? peer.local_name : peer.remote_name;
+  INFO("Playout {}: strategy={} buffer={:.1f}ms offset={:.1f}ms "
+       "excess p95/p99={:.1f}/{:.1f}ms playout p95/p99={:.1f}/{:.1f}ms "
+       "late={} ({:.1f}%, max {:.1f}ms) dropped={} resizes={} resyncs={} "
+       "events={}+{} fwd={} clamps={}",
+       name, to_string(peer.playout_config.strategy), stats.buffer_ms,
+       stats.offset_ms, stats.excess_delay_p95_ms, stats.excess_delay_p99_ms,
+       stats.playout_latency_p95_ms, stats.playout_latency_p99_ms,
+       stats.late_events, stats.late_pct, stats.max_late_ms,
+       stats.dropped_events, stats.resizes, stats.resyncs, stats.events_timed,
+       stats.events_immediate, peer.out_stats.forwarded_events,
+       peer.out_stats.monotonic_clamps);
+  last_latency_log = now;
+  last_logged_events = total;
 }
