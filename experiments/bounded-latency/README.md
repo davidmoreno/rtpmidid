@@ -102,7 +102,12 @@ Two implementation details that matter:
   hears, independent of constant added latency. Pairs that span a rest/resync
   gap are excluded: a latency resize there shifts the next phrase but does not
   distort rhythm inside it.
-- **Late plays**: count and worst lateness.
+- **Late plays**: count, % of played events, and worst lateness. The adaptive
+  card's percentile is a buffer target, not the late rate: with ~80 samples in
+  the 10 s window, p99/p99.9 are the single worst sample, the 10 ms margin
+  turns "above percentile" into "must exceed percentile + margin" to be late,
+  and WiFi stalls make lates cluster in episodes rather than arrive as an
+  independent 5 % of packets.
 - **Buffer now**: the fixed buffer or the current adaptive value; the adaptive
   card also shows buffer resizes / resyncs.
 
