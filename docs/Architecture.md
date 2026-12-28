@@ -2,6 +2,10 @@
 
 These are some random notes on the rtpmidi internal architecture.
 
+See also: [recovery journal](architecture/recovery-journal.md),
+[bounded-latency playout / de-jitter design](architecture/bounded-latency.md)
+(experimental branch).
+
 ## `midipeer_t`
 
 Internally all connections to ALSA, to network, to rtpmidi... anything that can
