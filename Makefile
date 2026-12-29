@@ -41,6 +41,7 @@ help:
 	@echo " test      -- Runs all test"
 	@echo " test-no-journaling -- Runs tests with journaling compiled out"
 	@echo " fuzz      -- Runs the long fuzzing harness (FUZZ_ARGS=...)"
+	@echo " fuzz-libfuzzer -- Builds Clang/libFuzzer coverage-guided targets"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
 	@echo " man       -- Generate man pages"
 	@echo
@@ -135,6 +136,12 @@ test: build-test
 	cd build &&	cmake .. -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -G "Unix Makefiles" $(CMAKE_EXTRA_ARGS)
 	cd build/tests && make -j
 	cd build/tests && CTEST_OUTPUT_ON_FAILURE=1 make test
+
+.PHONY: fuzz-libfuzzer
+fuzz-libfuzzer:
+	mkdir -p build-libfuzzer
+	cd build-libfuzzer && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DENABLE_TESTS=OFF -DLIBS_ONLY=ON -DENABLE_LIBFUZZER=ON -DENABLE_PCH=OFF $(CMAKE_EXTRA_ARGS)
+	cmake --build build-libfuzzer -j$(JOBS)
 
 .PHONY: fuzz
 fuzz:

@@ -157,10 +157,14 @@ soak test still pending).
       the Apple control packet parser; add corpus tests for malformed input.
       `tests/test_fuzz.cpp` does deterministic mutation fuzzing over all of
       them (and packet helpers), plus random inputs and stateful peer batches.
-      Long campaigns run crash-isolated with `test_fuzz --long-fuzz` (or
-      `make fuzz`), parallelized across CPU cores by default (`--jobs N`):
-      fatal signals/hangs save the input, generate a core dump and print where
-      it was stored.
+      Coverage-guided Clang/libFuzzer targets live in `tests/fuzz_*.cpp` with
+      seed corpora (`tests/fuzz_corpus/`) and a protocol dictionary
+      (`tests/fuzz_rtpmidi.dict`). Long campaigns can also run with
+      `test_fuzz --long-fuzz` / `make fuzz`, parallelized across CPU cores by
+      default (`--jobs N`) with dictionary/interesting-value mutations and
+      RSS/hang monitoring: fatal signals/hangs/memory blowups save the input,
+      generate a core dump and print where it was stored. See
+      `docs/FUZZING.md`.
 - [ ] Run ASan/UBSan in CI; keep the existing ctest suite green. (Run locally
       with `-DCMAKE_CXX_FLAGS=-fsanitize=address`: 19/19 tests clean.)
 - [x] Bound every allocation driven by network data (packet buffer, SysEx

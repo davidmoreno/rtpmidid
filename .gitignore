@@ -6,3 +6,4 @@ dump.*
 packaging/dist/
 packaging/publish/
 build-no-journaling
+build-libfuzzer

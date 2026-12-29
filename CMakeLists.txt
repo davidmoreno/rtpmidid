@@ -6,6 +6,8 @@ option(ENABLE_TESTS "Enable tests" ON)
 # Compile RFC 6295 recovery journal support into librtpmidid. ON by default;
 # build with -DLIBRTPMIDID_ENABLE_JOURNALING=OFF to compile it out.
 option(LIBRTPMIDID_ENABLE_JOURNALING "Enable RFC 6295 recovery journaling" ON)
+# Build coverage-guided libFuzzer targets (requires Clang with libFuzzer).
+option(ENABLE_LIBFUZZER "Build Clang libFuzzer coverage-guided targets" OFF)
 if (LIBRTPMIDID_ENABLE_JOURNALING)
   set(LIBRTPMIDID_ENABLE_JOURNALING_VALUE 1)
 else()
@@ -59,6 +61,15 @@ endif()
 
 add_definitions("-std=c++${CPP_VERSION} -Wall -Werror")
 add_definitions(-DLIBRTPMIDID_ENABLE_JOURNALING=${LIBRTPMIDID_ENABLE_JOURNALING_VALUE})
+
+if (ENABLE_LIBFUZZER)
+  if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "ENABLE_LIBFUZZER requires Clang: pass -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang")
+  endif()
+  message(STATUS "Building Clang libFuzzer targets (ASan+UBSan instrumented)")
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer -g)
+  add_link_options(-fsanitize=address,undefined)
+endif()
 
 set (CMAKE_LINKER_FLAGS_DEBUG "${CMAKE_LINKER_FLAGS_DEBUG} -fno-omit-frame-pointer")
 message(STATUS "Build type ${CMAKE_BUILD_TYPE}")
@@ -157,4 +168,17 @@ endif(NOT LIBS_ONLY)
 
 if (ENABLE_TESTS STREQUAL "ON")
   add_subdirectory(tests)
+endif()
+
+if (ENABLE_LIBFUZZER)
+  set(LIBFUZZER_TARGETS fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_packet)
+  if (LIBRTPMIDID_ENABLE_JOURNALING)
+    list(APPEND LIBFUZZER_TARGETS fuzz_journal)
+  endif()
+  foreach(fuzz_target IN LISTS LIBFUZZER_TARGETS)
+    add_executable(${fuzz_target} tests/${fuzz_target}.cpp)
+    target_link_libraries(${fuzz_target} rtpmidid-shared ${FMT_LIBRARIES})
+    target_compile_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+    target_link_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+  endforeach()
 endif()

@@ -86,11 +86,55 @@ static std::vector<bytes_t> seed_packets() {
   };
 }
 
+/// Protocol keywords and other interesting byte sequences (like AFL/libFuzzer
+/// dictionaries, plus interesting integer boundary values).
+static const std::vector<bytes_t> &fuzz_dictionary() {
+  static const std::vector<bytes_t> dict = {
+      {'I', 'N'},
+      {'O', 'K'},
+      {'N', 'O'},
+      {'B', 'Y'},
+      {'C', 'K'},
+      {'R', 'S'},
+      {0xFF, 0xFF},
+      {0x61},
+      {0x80},
+      {0x90},
+      {0xB0},
+      {0xC0},
+      {0xE0},
+      {0xF0},
+      {0xF7},
+      {0xF4},
+      {0xFF},
+      {0x80, 0x00, 0x00},
+      {0x40, 0x10},
+      {0x08},
+      {0x40},
+      {0x10},
+      {0x00, 0x00, 0x00, 0x00},
+      {0xFF, 0xFF, 0xFF, 0xFF},
+      {0x7F, 0x7F, 0x7F, 0x7F},
+      {0x80, 0x00, 0x00, 0x01},
+      {0x7F, 0xFF, 0xFF, 0xFF},
+  };
+  return dict;
+}
+
+static const std::vector<uint32_t> &interesting_integers() {
+  static const std::vector<uint32_t> values = {
+      0,          1,          0x7F,       0x80,       0xFF,       0x100,
+      0x7FFF,     0x8000,     0xFFFF,     0x10000,    0x7FFFFFFF, 0x80000000,
+      0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFF80, 0x55555555,
+  };
+  return values;
+}
+
 /// Apply a few random structural mutations to a seed packet.
 template <typename Rng> static void mutate(bytes_t &data, Rng &rng) {
   const int rounds = 1 + int(rng() % 8);
   for (int r = 0; r < rounds; r++) {
-    const int op = int(rng() % 14);
+    const int op = int(rng() % 18);
     if (data.empty()) {
       data.push_back(uint8_t(rng()));
     }
@@ -197,6 +241,71 @@ template <typename Rng> static void mutate(bytes_t &data, Rng &rng) {
       for (auto &b : data) {
         if (rng() % 3) {
           b &= 0x7F;
+        }
+      }
+      break;
+    }
+    case 14: { // inject a dictionary token
+      const auto &tokens = fuzz_dictionary();
+      const auto &token = tokens[rng() % tokens.size()];
+      auto idx = rng() % (data.size() + 1);
+      data.insert(data.begin() + std::ptrdiff_t(idx), token.begin(),
+                  token.end());
+      break;
+    }
+    case 15: { // overwrite a slice with a dictionary token
+      const auto &tokens = fuzz_dictionary();
+      const auto &token = tokens[rng() % tokens.size()];
+      if (!data.empty()) {
+        auto idx = rng() % data.size();
+        for (size_t i = 0; i < token.size() && idx + i < data.size(); i++) {
+          data[idx + i] = token[i];
+        }
+      }
+      break;
+    }
+    case 16: { // AFL-style interesting integer at a random offset
+      if (data.size() >= 4) {
+        const auto &values = interesting_integers();
+        uint32_t value = values[rng() % values.size()];
+        auto idx = rng() % (data.size() - 3);
+        if (rng() % 2) {
+          data[idx] = uint8_t(value >> 8);
+          data[idx + 1] = uint8_t(value);
+        } else if (rng() % 2) {
+          data[idx] = uint8_t(value >> 24);
+          data[idx + 1] = uint8_t(value >> 16);
+          data[idx + 2] = uint8_t(value >> 8);
+          data[idx + 3] = uint8_t(value);
+        } else { // little endian
+          data[idx] = uint8_t(value);
+          data[idx + 1] = uint8_t(value >> 8);
+          data[idx + 2] = uint8_t(value >> 16);
+          data[idx + 3] = uint8_t(value >> 24);
+        }
+      }
+      break;
+    }
+    case 17: { // increment/decrement an 8/16/32 bit field
+      if (!data.empty()) {
+        auto idx = rng() % data.size();
+        int delta = (rng() % 2) ? 1 : -1;
+        if (rng() % 3 == 0 && idx + 3 < data.size()) {
+          uint32_t v = (uint32_t(data[idx]) << 24) |
+                       (uint32_t(data[idx + 1]) << 16) |
+                       (uint32_t(data[idx + 2]) << 8) | uint32_t(data[idx + 3]);
+          v = uint32_t(int32_t(v) + delta);
+          data[idx] = uint8_t(v >> 24);
+          data[idx + 1] = uint8_t(v >> 16);
+          data[idx + 2] = uint8_t(v >> 8);
+          data[idx + 3] = uint8_t(v);
+        } else if (rng() % 2 && idx + 1 < data.size()) {
+          uint16_t v = uint16_t((data[idx] << 8) | data[idx + 1]);
+          v = uint16_t(v + uint16_t(delta));
+          data[idx] = uint8_t(v >> 8);
+          data[idx + 1] = uint8_t(v);
+        } else {
+          data[idx] = uint8_t(data[idx] + delta);
         }
       }
       break;
@@ -595,7 +704,7 @@ static const char *const fuzz_parser_names[] = {
 
 static bytes_t generate_long_input(std::mt19937_64 &rng,
                                    const std::vector<bytes_t> &seeds) {
-  switch (rng() % 6) {
+  switch (rng() % 7) {
   case 0:
     return random_bytes(rng, 4096);
   case 1: { // random RTP MIDI-ish skeleton
@@ -628,6 +737,16 @@ static bytes_t generate_long_input(std::mt19937_64 &rng,
     bytes_t data(1 + rng() % 256);
     for (auto &b : data) {
       b = (rng() % 2) ? values[rng() % std::size(values)] : uint8_t(rng());
+    }
+    return data;
+  }
+  case 4: { // token soup, like a dictionary-driven generator
+    bytes_t data;
+    const auto &tokens = fuzz_dictionary();
+    auto count = 1 + rng() % 12;
+    for (size_t i = 0; i < count; i++) {
+      const auto &token = tokens[rng() % tokens.size()];
+      data.insert(data.end(), token.begin(), token.end());
     }
     return data;
   }
@@ -671,7 +790,7 @@ static void run_long_fuzz_child(uint64_t seed, uint64_t max_iterations,
   }
 
   // Silence parser warnings/errors while fuzzing: the parent reports crashes.
-  logger2.set_log_level(static_cast<logger_level_t>(100));
+  logger2.disable();
 
   std::mt19937_64 rng(seed);
   const auto seeds = seed_packets();
@@ -932,6 +1051,7 @@ struct long_fuzz_options_t {
   uint64_t seed = 0;
   bool has_seed = false;
   uint64_t hang_timeout_seconds = 15;
+  uint64_t rss_limit_mb = 2048;
   uint64_t crash_after = 0;
   unsigned jobs = 0; // 0 = auto (hardware concurrency)
   std::string crash_dir;
@@ -999,6 +1119,11 @@ static bool parse_long_fuzz_args(int argc, char **argv,
         error = "Invalid --hang-timeout value: " + value;
         return false;
       }
+    } else if (expect_value("--rss-limit-mb", arg, value)) {
+      if (!parse_u64_arg(value.c_str(), opts.rss_limit_mb)) {
+        error = "Invalid --rss-limit-mb value: " + value;
+        return false;
+      }
     } else if (expect_value("--crash-after", arg, value)) {
       if (!parse_u64_arg(value.c_str(), opts.crash_after)) {
         error = "Invalid --crash-after value: " + value;
@@ -1047,8 +1172,21 @@ static void print_long_fuzz_help() {
       "  --crash-dir PATH         Directory for crash input/core files\n"
       "  --hang-timeout N         Seconds without progress before declaring a "
       "hang (default 15)\n"
+      "  --rss-limit-mb N         Per-worker RSS limit in MB (default 2048, 0 "
+      "disables)\n"
       "  --crash-after N          Deliberately SIGSEGV at iteration N (harness "
       "self-test)\n");
+}
+
+static uint64_t process_rss_bytes(pid_t pid) {
+  std::ifstream in("/proc/" + std::to_string(pid) + "/statm");
+  unsigned long size = 0;
+  unsigned long resident = 0;
+  if (!(in >> size >> resident)) {
+    return 0;
+  }
+  const long page_size = sysconf(_SC_PAGESIZE);
+  return page_size > 0 ? uint64_t(resident) * uint64_t(page_size) : 0;
 }
 
 static int run_long_fuzz(const long_fuzz_options_t &opts) {
@@ -1100,10 +1238,12 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
   const auto now0 = std::chrono::steady_clock::now();
 
   std::printf("Long fuzzing: jobs=%u, seed=%llu, seconds=%llu, "
-              "iterations=%llu (total), hang-timeout=%llus, gcore=%s\n",
+              "iterations=%llu (total), hang-timeout=%llus, "
+              "rss-limit=%lluMB, gcore=%s\n",
               jobs, (unsigned long long)seed, (unsigned long long)opts.seconds,
               (unsigned long long)opts.iterations,
               (unsigned long long)opts.hang_timeout_seconds,
+              (unsigned long long)opts.rss_limit_mb,
               gcore.empty() ? "unavailable (using kernel core dump)"
                             : gcore.c_str());
   std::printf("Kernel core_pattern: %s\n", core_pattern.c_str());
@@ -1147,6 +1287,7 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
   const auto start = now0;
   auto last_progress_print = now0;
   bool hung = false;
+  bool memory_exceeded = false;
   int crash_signal = 0;
   int event_worker = -1;
   bool worker_reaped = false;
@@ -1215,6 +1356,14 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
         hung = true;
         event_worker = int(i);
         event_detected = true;
+      }
+      if (!event_detected && !w.reaped && opts.rss_limit_mb > 0) {
+        const auto rss = process_rss_bytes(w.pid);
+        if (rss > opts.rss_limit_mb * 1024 * 1024) {
+          memory_exceeded = true;
+          event_worker = int(i);
+          event_detected = true;
+        }
       }
     }
 
@@ -1286,8 +1435,12 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
   }
   {
     std::ofstream out(case_txt);
-    out << "result=" << (hung ? "hang" : "crash") << "\n";
-    if (!hung) {
+    out << "result=" << (memory_exceeded ? "memory" : (hung ? "hang" : "crash"))
+        << "\n";
+    if (memory_exceeded) {
+      out << "rss_limit_bytes=" << (opts.rss_limit_mb * 1024 * 1024) << "\n";
+    }
+    if (!hung && !memory_exceeded) {
       out << "signal=" << crash_signal << " " << signal_name(crash_signal)
           << "\n";
     }
@@ -1305,12 +1458,17 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
     out << "\n";
   }
 
+  const char *event_name =
+      memory_exceeded ? "MEMORY LIMIT" : (hung ? "HANG" : "CRASH");
   std::printf("\n\n%s detected at worker %d (pid %d), iteration %llu "
               "(seed=%llu, parser=%s, %zu input octets)\n",
-              hung ? "HANG" : "CRASH", event_worker, int(failed_pid),
+              event_name, event_worker, int(failed_pid),
               (unsigned long long)iteration, (unsigned long long)worker_seed,
               parser_name, input.size());
-  if (!hung) {
+  if (memory_exceeded) {
+    std::printf("RSS limit exceeded: %llu MB\n",
+                (unsigned long long)opts.rss_limit_mb);
+  } else if (!hung) {
     std::printf("Signal: %s\n", signal_name(crash_signal).c_str());
   }
   std::printf("Crash input saved to: %s\n", case_bin.c_str());

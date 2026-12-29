@@ -184,7 +184,12 @@ peer stateful for batches of mutations, and has explicit regressions for the
 SysEx cap, peer-table cap/handshake reaping, and playout buffer caps. It runs in
 both the journaling-on and journaling-off builds. `make test` includes it.
 
-For longer campaigns there is a crash-isolated supervisor mode:
+For coverage-guided fuzzing use the optional Clang/libFuzzer targets
+(`-DENABLE_LIBFUZZER=ON`, targets in `tests/fuzz_*.cpp`, seed corpora in
+`tests/fuzz_corpus/`, dictionary in `tests/fuzz_rtpmidi.dict`); see
+[docs/FUZZING.md](FUZZING.md) for commands and the full technique checklist.
+
+For longer campaigns there is also a crash-isolated supervisor mode:
 
 ```sh
 make fuzz                                       # until Ctrl-C, all CPU cores

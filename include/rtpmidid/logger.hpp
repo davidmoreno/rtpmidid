@@ -41,18 +41,24 @@ class logger_t {
   // we use a preallocated array to avoid any allocation on debug
   buffer_t buffer;
   logger_level_t current_log_level = logger_level_t::INFO;
+  bool logging_enabled = true;
 
 public:
   buffer_t::iterator log_preamble(logger_level_t level, const char *filename,
                                   int lineno);
   void log_postamble(buffer_t::iterator it);
-  void set_log_level(logger_level_t level) { current_log_level = level; }
+  void set_log_level(logger_level_t level) {
+    current_log_level = level;
+    logging_enabled = true;
+  }
+  /// Silence all log output (used by fuzzers). set_log_level() re-enables it.
+  void disable() { logging_enabled = false; }
 
   template <typename... Args>
   constexpr void log(logger_level_t level, const char *filename, int lineno,
                      FMT::format_string<Args...> message, Args... args) {
     // Runtime filtering: only log if level is at or above current_log_level
-    if (level < current_log_level) {
+    if (!logging_enabled || level < current_log_level) {
       return;
     }
 
@@ -71,9 +77,10 @@ public:
 namespace rtpmidid {
 extern rtpmidid::logger_t logger2;
 
-// Convert string to logger level (case-insensitive, accepts "debug"/"info"/"warning"/"error" or "0"/"1"/"2"/"3")
+// Convert string to logger level (case-insensitive, accepts
+// "debug"/"info"/"warning"/"error" or "0"/"1"/"2"/"3")
 logger_level_t str_to_log_level(const std::string &value);
-};
+}; // namespace rtpmidid
 
 /// Compatibility with c++23, std::print, std::println
 #if __cplusplus < 202302L
