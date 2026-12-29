@@ -187,12 +187,15 @@ both the journaling-on and journaling-off builds. `make test` includes it.
 For longer campaigns there is a crash-isolated supervisor mode:
 
 ```sh
-make fuzz                                   # until Ctrl-C
-make fuzz FUZZ_ARGS="--seconds 3600"
-./build/tests/test_fuzz --long-fuzz --iterations 1000000 --seed 1234
+make fuzz                                       # until Ctrl-C, all CPU cores
+make fuzz FUZZ_ARGS="--seconds 3600 --jobs 8"
+./build/tests/test_fuzz --long-fuzz --iterations 1000000 --seed 1234 --jobs 4
 ```
 
-The child runs randomized transformations continuously across all parsers. If
+By default `--long-fuzz` forks one worker per CPU core (`--jobs N` / `-j N`
+to choose explicitly; total `--iterations` is divided across workers and each
+worker uses a distinct derived seed). Each worker runs randomized
+transformations continuously across all parsers. If
 it crashes (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE), or stops making progress for
 `--hang-timeout` seconds, the parent writes the failing input to
 `<crash-dir>/case.bin` and metadata to `case.txt`, generates a core dump with

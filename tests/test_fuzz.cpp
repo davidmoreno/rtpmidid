@@ -48,6 +48,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -546,8 +547,14 @@ struct fuzz_shared_t {
   uint8_t input[4096];
 };
 
+struct fuzz_crash_msg_t {
+  uint32_t worker;
+  int32_t signal;
+};
+
 static fuzz_shared_t *g_fuzz_shared = nullptr;
 static int g_fuzz_crash_pipe = -1;
+static uint32_t g_fuzz_worker_index = 0;
 
 static uint64_t monotonic_ns() {
   struct timespec ts{};
@@ -557,8 +564,10 @@ static uint64_t monotonic_ns() {
 
 static void fuzz_fatal_signal_handler(int sig) {
   if (g_fuzz_crash_pipe >= 0) {
-    char c = char(sig);
-    auto ignored = write(g_fuzz_crash_pipe, &c, 1); // async-signal-safe
+    fuzz_crash_msg_t msg{g_fuzz_worker_index, sig};
+    // Small fixed-size write into a pipe: atomic (<= PIPE_BUF) and
+    // async-signal-safe.
+    auto ignored = write(g_fuzz_crash_pipe, &msg, sizeof(msg));
     (void)ignored;
   }
   // Stay alive (stopped in this handler) so the parent can generate a core
@@ -924,6 +933,7 @@ struct long_fuzz_options_t {
   bool has_seed = false;
   uint64_t hang_timeout_seconds = 15;
   uint64_t crash_after = 0;
+  unsigned jobs = 0; // 0 = auto (hardware concurrency)
   std::string crash_dir;
 };
 
@@ -994,6 +1004,14 @@ static bool parse_long_fuzz_args(int argc, char **argv,
         error = "Invalid --crash-after value: " + value;
         return false;
       }
+    } else if (expect_value("--jobs", arg, value) ||
+               expect_value("-j", arg, value)) {
+      uint64_t jobs = 0;
+      if (!parse_u64_arg(value.c_str(), jobs) || jobs == 0 || jobs > 1024) {
+        error = "Invalid --jobs value: " + value;
+        return false;
+      }
+      opts.jobs = unsigned(jobs);
     } else if (expect_value("--crash-dir", arg, value)) {
       opts.crash_dir = value;
     } else if (opts.enabled) {
@@ -1023,7 +1041,9 @@ static void print_long_fuzz_help() {
       "  --seconds N              Stop after N seconds (default: until "
       "Ctrl-C)\n"
       "  --iterations N           Stop after N iterations\n"
-      "  --seed N                 PRNG seed (default: time/pid based)\n"
+      "  --seed N                 Base PRNG seed (default: time/pid based)\n"
+      "  --jobs N, -j N           Parallel worker processes (default: CPU "
+      "cores)\n"
       "  --crash-dir PATH         Directory for crash input/core files\n"
       "  --hang-timeout N         Seconds without progress before declaring a "
       "hang (default 15)\n"
@@ -1032,6 +1052,13 @@ static void print_long_fuzz_help() {
 }
 
 static int run_long_fuzz(const long_fuzz_options_t &opts) {
+  unsigned jobs = opts.jobs;
+  if (jobs == 0) {
+    jobs = std::thread::hardware_concurrency();
+    if (jobs == 0) {
+      jobs = 1;
+    }
+  }
   const uint64_t seed = opts.has_seed
                             ? opts.seed
                             : (monotonic_ns() ^ (uint64_t(getpid()) << 32) ^
@@ -1045,21 +1072,36 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
     std::printf("Could not create crash pipe: %s\n", strerror(errno));
     return 2;
   }
-  auto *sh = static_cast<fuzz_shared_t *>(
-      mmap(nullptr, sizeof(fuzz_shared_t), PROT_READ | PROT_WRITE,
+  const size_t shared_size = sizeof(fuzz_shared_t) * jobs;
+  auto *shared = static_cast<fuzz_shared_t *>(
+      mmap(nullptr, shared_size, PROT_READ | PROT_WRITE,
            MAP_SHARED | MAP_ANONYMOUS, -1, 0));
-  if (sh == MAP_FAILED) {
+  if (shared == MAP_FAILED) {
     std::printf("Could not mmap shared fuzz state: %s\n", strerror(errno));
+    close(pipefd[0]);
+    close(pipefd[1]);
     return 2;
   }
-  memset(sh, 0, sizeof(*sh));
-  sh->seed = seed;
-  sh->heartbeat_ns = monotonic_ns();
-  g_fuzz_shared = sh;
+  memset(shared, 0, shared_size);
 
-  std::printf("Long fuzzing: seed=%llu, seconds=%llu, iterations=%llu, "
-              "hang-timeout=%llus, gcore=%s\n",
-              (unsigned long long)seed, (unsigned long long)opts.seconds,
+  const uint64_t base_iterations = opts.iterations ? opts.iterations / jobs : 0;
+  const uint64_t extra_iterations =
+      opts.iterations ? opts.iterations % jobs : 0;
+
+  struct worker_t {
+    pid_t pid = -1;
+    bool reaped = false;
+    uint64_t last_iteration = 0;
+    uint64_t last_heartbeat = 0;
+    std::chrono::steady_clock::time_point last_change{};
+  };
+  std::vector<worker_t> workers(jobs);
+  const pid_t parent_pid = getpid();
+  const auto now0 = std::chrono::steady_clock::now();
+
+  std::printf("Long fuzzing: jobs=%u, seed=%llu, seconds=%llu, "
+              "iterations=%llu (total), hang-timeout=%llus, gcore=%s\n",
+              jobs, (unsigned long long)seed, (unsigned long long)opts.seconds,
               (unsigned long long)opts.iterations,
               (unsigned long long)opts.hang_timeout_seconds,
               gcore.empty() ? "unavailable (using kernel core dump)"
@@ -1067,114 +1109,172 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
   std::printf("Kernel core_pattern: %s\n", core_pattern.c_str());
   std::fflush(stdout);
 
-  const pid_t parent_pid = getpid();
-  const pid_t child = fork();
-  if (child < 0) {
-    std::printf("Could not fork fuzzer: %s\n", strerror(errno));
-    return 2;
-  }
-  if (child == 0) {
-    close(pipefd[0]);
-    g_fuzz_crash_pipe = pipefd[1];
-    run_long_fuzz_child(seed, opts.iterations, opts.seconds, pause_on_crash,
-                        opts.crash_after, parent_pid);
-    _exit(2);
+  for (unsigned i = 0; i < jobs; i++) {
+    auto *slot = &shared[i];
+    slot->seed = seed + i;
+    slot->heartbeat_ns = monotonic_ns();
+    g_fuzz_shared = slot;
+    g_fuzz_worker_index = i;
+    pid_t child = fork();
+    if (child < 0) {
+      std::printf("Could not fork fuzzer worker %u: %s\n", i, strerror(errno));
+      for (unsigned j = 0; j < i; j++) {
+        kill(workers[j].pid, SIGKILL);
+        int ignored_status = 0;
+        waitpid(workers[j].pid, &ignored_status, 0);
+      }
+      close(pipefd[0]);
+      close(pipefd[1]);
+      munmap(shared, shared_size);
+      return 2;
+    }
+    if (child == 0) {
+      close(pipefd[0]);
+      g_fuzz_crash_pipe = pipefd[1];
+      const uint64_t worker_iterations =
+          opts.iterations ? base_iterations + (i < extra_iterations ? 1 : 0)
+                          : 0;
+      const uint64_t crash_after = (i == 0) ? opts.crash_after : 0;
+      run_long_fuzz_child(slot->seed, worker_iterations, opts.seconds,
+                          pause_on_crash, crash_after, parent_pid);
+      _exit(2);
+    }
+    workers[i].pid = child;
+    workers[i].last_change = now0;
   }
   close(pipefd[1]);
 
-  auto now = std::chrono::steady_clock::now();
-  auto start = now;
-  auto last_change = now;
-  auto last_progress_print = now;
-  uint64_t last_iteration = 0;
-  uint64_t last_heartbeat = sh->heartbeat_ns;
-
+  const auto start = now0;
+  auto last_progress_print = now0;
   bool hung = false;
   int crash_signal = 0;
-  int child_status = 0;
-  bool child_reaped = false;
+  int event_worker = -1;
+  bool worker_reaped = false;
+  unsigned alive_count = jobs;
 
   while (true) {
+    bool event_detected = false;
     struct pollfd pfd{};
     pfd.fd = pipefd[0];
     pfd.events = POLLIN;
     int pr = poll(&pfd, 1, 100);
     if (pr > 0 && (pfd.revents & POLLIN)) {
-      char c = 0;
-      if (read(pipefd[0], &c, 1) == 1) {
-        crash_signal = static_cast<unsigned char>(c);
+      fuzz_crash_msg_t msg{};
+      auto n = read(pipefd[0], &msg, sizeof(msg));
+      if (n == ssize_t(sizeof(msg)) && msg.worker < jobs) {
+        event_worker = int(msg.worker);
+        crash_signal = msg.signal;
+        event_detected = true;
+      }
+    }
+
+    if (!event_detected) {
+      for (unsigned i = 0; i < jobs; i++) {
+        auto &w = workers[i];
+        if (w.reaped) {
+          continue;
+        }
+        int status = 0;
+        pid_t ret = waitpid(w.pid, &status, WNOHANG);
+        if (ret != w.pid) {
+          continue;
+        }
+        w.reaped = true;
+        alive_count--;
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+          continue;
+        }
+        event_worker = int(i);
+        worker_reaped = true;
+        if (WIFSIGNALED(status)) {
+          crash_signal = WTERMSIG(status);
+        } else {
+          crash_signal = 0;
+        }
+        event_detected = true;
         break;
       }
     }
 
-    pid_t w = waitpid(child, &child_status, WNOHANG);
-    if (w == child) {
-      child_reaped = true;
-      if (WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0) {
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start);
-        auto it = __atomic_load_n(&sh->iteration, __ATOMIC_ACQUIRE);
-        const double secs = std::max(0.001, elapsed.count() / 1000.0);
-        std::printf("\nLong fuzzing finished cleanly: %llu iterations in "
-                    "%.2fs (%.0f iter/s)\n",
-                    (unsigned long long)it, secs, double(it) / secs);
-        std::fflush(stdout);
-        close(pipefd[0]);
-        munmap(sh, sizeof(*sh));
-        return 0;
+    const auto now = std::chrono::steady_clock::now();
+    uint64_t total_iterations = 0;
+    for (unsigned i = 0; i < jobs; i++) {
+      auto &w = workers[i];
+      auto *slot = &shared[i];
+      const auto it = __atomic_load_n(&slot->iteration, __ATOMIC_ACQUIRE);
+      const auto hb = __atomic_load_n(&slot->heartbeat_ns, __ATOMIC_ACQUIRE);
+      total_iterations += it;
+      if (it != w.last_iteration || hb != w.last_heartbeat) {
+        w.last_iteration = it;
+        w.last_heartbeat = hb;
+        w.last_change = now;
       }
-      if (WIFSIGNALED(child_status)) {
-        crash_signal = WTERMSIG(child_status);
-        break;
+      if (!event_detected && !w.reaped && opts.hang_timeout_seconds > 0 &&
+          std::chrono::duration_cast<std::chrono::seconds>(now - w.last_change)
+                  .count() >= int64_t(opts.hang_timeout_seconds)) {
+        hung = true;
+        event_worker = int(i);
+        event_detected = true;
       }
-      // Unexpected exit code.
-      crash_signal = 0;
-      break;
     }
 
-    now = std::chrono::steady_clock::now();
-    const auto it = __atomic_load_n(&sh->iteration, __ATOMIC_ACQUIRE);
-    const auto hb = __atomic_load_n(&sh->heartbeat_ns, __ATOMIC_ACQUIRE);
-    if (it != last_iteration || hb != last_heartbeat) {
-      last_iteration = it;
-      last_heartbeat = hb;
-      last_change = now;
-    }
-    if (opts.hang_timeout_seconds > 0 &&
-        std::chrono::duration_cast<std::chrono::seconds>(now - last_change)
-                .count() >= int64_t(opts.hang_timeout_seconds)) {
-      hung = true;
+    if (event_detected) {
       break;
+    }
+    if (alive_count == 0) {
+      const auto elapsed =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - start);
+      const double secs = std::max(0.001, elapsed.count() / 1000.0);
+      std::printf("\nLong fuzzing finished cleanly: %llu iterations over %u "
+                  "workers in %.2fs (%.0f iter/s)\n",
+                  (unsigned long long)total_iterations, jobs, secs,
+                  double(total_iterations) / secs);
+      std::fflush(stdout);
+      close(pipefd[0]);
+      munmap(shared, shared_size);
+      return 0;
     }
     if (now - last_progress_print >= 1s) {
       last_progress_print = now;
       const double secs = std::chrono::duration<double>(now - start).count();
       const uint32_t parser_now =
-          __atomic_load_n(&sh->parser, __ATOMIC_ACQUIRE);
-      std::printf("\rFuzzing... %llu iterations (%.0f/s), last parser: %s   ",
-                  (unsigned long long)it, secs > 0 ? double(it) / secs : 0.0,
+          __atomic_load_n(&shared[event_worker >= 0 ? event_worker : 0].parser,
+                          __ATOMIC_ACQUIRE);
+      std::printf("\rFuzzing... %llu iterations (%.0f/s) across %u/%u active "
+                  "workers, last parser: %s   ",
+                  (unsigned long long)total_iterations,
+                  secs > 0 ? double(total_iterations) / secs : 0.0, alive_count,
+                  jobs,
                   fuzz_parser_names[std::min<uint32_t>(
                       parser_now, uint32_t(std::size(fuzz_parser_names) - 1))]);
       std::fflush(stdout);
     }
   }
 
-  // A crash/hang was detected. Capture the shared state before anything else.
-  const auto iteration = __atomic_load_n(&sh->iteration, __ATOMIC_ACQUIRE);
-  const auto parser = __atomic_load_n(&sh->parser, __ATOMIC_ACQUIRE);
-  const auto len = std::min<size_t>(__atomic_load_n(&sh->len, __ATOMIC_ACQUIRE),
-                                    sizeof(sh->input));
-  bytes_t input(sh->input, sh->input + len);
+  // A crash/hang was detected. Capture the state of the offending worker.
+  if (event_worker < 0 || event_worker >= int(jobs)) {
+    event_worker = 0;
+  }
+  auto *slot = &shared[event_worker];
+  const auto iteration = __atomic_load_n(&slot->iteration, __ATOMIC_ACQUIRE);
+  const auto parser = __atomic_load_n(&slot->parser, __ATOMIC_ACQUIRE);
+  const auto len = std::min<size_t>(
+      __atomic_load_n(&slot->len, __ATOMIC_ACQUIRE), sizeof(slot->input));
+  const auto worker_seed = __atomic_load_n(&slot->seed, __ATOMIC_ACQUIRE);
+  bytes_t input(slot->input, slot->input + len);
   const char *parser_name = fuzz_parser_names[std::min<uint32_t>(
       parser, std::size(fuzz_parser_names) - 1)];
+  const pid_t failed_pid = workers[event_worker].pid;
 
   auto ts = std::time(nullptr);
   std::filesystem::path crashdir;
   if (!opts.crash_dir.empty()) {
     crashdir = std::filesystem::absolute(opts.crash_dir);
   } else {
-    crashdir = std::filesystem::current_path() /
-               FMT::format("rtpmidid-fuzz-crash-{}-{}", uint64_t(ts), child);
+    crashdir =
+        std::filesystem::current_path() /
+        FMT::format("rtpmidid-fuzz-crash-{}-{}", uint64_t(ts), failed_pid);
   }
   std::filesystem::create_directories(crashdir);
   auto case_bin = crashdir / "case.bin";
@@ -1191,9 +1291,11 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
       out << "signal=" << crash_signal << " " << signal_name(crash_signal)
           << "\n";
     }
+    out << "worker=" << event_worker << " of " << jobs << "\n";
     out << "parser=" << parser << " " << parser_name << "\n";
     out << "iteration=" << iteration << "\n";
-    out << "seed=" << seed << "\n";
+    out << "seed=" << worker_seed << " (base " << seed << " + " << event_worker
+        << ")\n";
     out << "len=" << input.size() << "\n";
     out << "core_pattern=" << core_pattern << "\n";
     out << "input_hex=";
@@ -1203,10 +1305,11 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
     out << "\n";
   }
 
-  std::printf("\n\n%s detected at iteration %llu (seed=%llu, parser=%s, "
-              "%zu input octets)\n",
-              hung ? "HANG" : "CRASH", (unsigned long long)iteration,
-              (unsigned long long)seed, parser_name, input.size());
+  std::printf("\n\n%s detected at worker %d (pid %d), iteration %llu "
+              "(seed=%llu, parser=%s, %zu input octets)\n",
+              hung ? "HANG" : "CRASH", event_worker, int(failed_pid),
+              (unsigned long long)iteration, (unsigned long long)worker_seed,
+              parser_name, input.size());
   if (!hung) {
     std::printf("Signal: %s\n", signal_name(crash_signal).c_str());
   }
@@ -1215,8 +1318,8 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
 
   bool core_saved = false;
   std::filesystem::path core_path;
-  if (!child_reaped && !gcore.empty()) {
-    if (dump_core_with_gcore(gcore, child, crashdir, core_path)) {
+  if (!worker_reaped && !gcore.empty()) {
+    if (dump_core_with_gcore(gcore, failed_pid, crashdir, core_path)) {
       core_saved = true;
       std::printf("Core dump saved to: %s\n", core_path.c_str());
     } else {
@@ -1224,10 +1327,14 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
                   (crashdir / "gcore.log").c_str());
     }
   }
-  if (!child_reaped) {
-    kill(child, SIGKILL);
-    int ignored_status = 0;
-    waitpid(child, &ignored_status, 0);
+  for (unsigned i = 0; i < jobs; i++) {
+    auto &w = workers[i];
+    if (!w.reaped) {
+      kill(w.pid, SIGKILL);
+      int ignored_status = 0;
+      waitpid(w.pid, &ignored_status, 0);
+      w.reaped = true;
+    }
   }
   if (!core_saved) {
     if (!core_pattern.empty() && core_pattern[0] == '|') {
@@ -1235,7 +1342,7 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
                   core_pattern.c_str());
       std::printf("If using systemd-coredump, inspect with: coredumpctl info "
                   "%d\n",
-                  int(child));
+                  int(failed_pid));
     } else {
       std::printf("Kernel core_pattern: %s\n", core_pattern.c_str());
     }
@@ -1244,7 +1351,7 @@ static int run_long_fuzz(const long_fuzz_options_t &opts) {
   std::fflush(stdout);
 
   close(pipefd[0]);
-  munmap(sh, sizeof(*sh));
+  munmap(shared, shared_size);
   return 1;
 }
 

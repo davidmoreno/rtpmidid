@@ -158,8 +158,9 @@ soak test still pending).
       `tests/test_fuzz.cpp` does deterministic mutation fuzzing over all of
       them (and packet helpers), plus random inputs and stateful peer batches.
       Long campaigns run crash-isolated with `test_fuzz --long-fuzz` (or
-      `make fuzz`): fatal signals/hangs save the input, generate a core dump
-      and print where it was stored.
+      `make fuzz`), parallelized across CPU cores by default (`--jobs N`):
+      fatal signals/hangs save the input, generate a core dump and print where
+      it was stored.
 - [ ] Run ASan/UBSan in CI; keep the existing ctest suite green. (Run locally
       with `-DCMAKE_CXX_FLAGS=-fsanitize=address`: 19/19 tests clean.)
 - [x] Bound every allocation driven by network data (packet buffer, SysEx
