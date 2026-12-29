@@ -100,6 +100,14 @@ void rtpmididns::control_socket_t::connection_ready() {
   int fd = accept(socket, NULL, NULL);
 
   if (fd != -1) {
+    if (clients.size() >= max_clients) {
+      WARNING_RATE_LIMIT(30,
+                         "Control socket client limit ({}) reached, "
+                         "closing new connection",
+                         max_clients);
+      ::close(fd);
+      return;
+    }
     client_t client;
     client.listener = rtpmidid::poller.add_fd_in(
         fd, [this](int fd) { this->data_ready(fd); });

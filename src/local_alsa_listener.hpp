@@ -44,6 +44,8 @@ public:
   std::string remote_name;
   std::string local_name;
   std::vector<rtpmidid::rtpclient_t::endpoint_t> endpoints;
+  /// Maximum endpoints accumulated for one logical remote peer.
+  size_t max_endpoints = 32;
   std::string hostname;
   std::string port;
 

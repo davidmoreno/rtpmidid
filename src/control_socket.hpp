@@ -39,6 +39,10 @@ class control_socket_t {
 
 public:
   int socket;
+  /// Upper bound on concurrent control socket clients. Local misbehaving or
+  /// abandoned clients cannot grow the daemon without limit; excess
+  /// connections are closed immediately.
+  size_t max_clients = 32;
   std::vector<client_t> clients;
   rtpmidid::poller_t::listener_t connection_listener;
   time_t start_time;

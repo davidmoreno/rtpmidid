@@ -100,6 +100,9 @@ int rtpmidid::peer_control_port(const network_address_t &addr,
 rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
                                                   const network_address_t &addr,
                                                   rtppeer_t::port_e port) {
+  if (buffer.size() < 4) {
+    return nullptr; // Too short to even have a command / RTP payload type
+  }
   // Commands may be by SSRC or initiator_id
   auto command =
       rtppeer_t::commands_e((uint16_t(buffer.start[2]) << 8) + buffer.start[3]);
@@ -108,6 +111,9 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
   case rtppeer_t::IN:
   case rtppeer_t::OK:
   case rtppeer_t::NO: {
+    if (buffer.size() < 12) {
+      return nullptr; // Truncated command: ignore instead of reading past it
+    }
     buffer.position = buffer.start + 8;
     auto initiator_id = buffer.read_uint32();
     buffer.position = buffer.start;
@@ -124,6 +130,9 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
     return peer;
   }
   case rtppeer_t::BY: {
+    if (buffer.size() < 16) {
+      return nullptr;
+    }
     buffer.position = buffer.start + 12;
     auto ssrc_id = buffer.read_uint32();
     buffer.position = buffer.start;
@@ -132,6 +141,9 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
   }
   case rtppeer_t::CK:
   case rtppeer_t::RS: {
+    if (buffer.size() < 8) {
+      return nullptr;
+    }
     buffer.position = buffer.start + 4;
     auto ssrc = buffer.read_uint32();
     buffer.position = buffer.start;
@@ -139,8 +151,10 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
   }
   default:
     if (port == rtppeer_t::MIDI_PORT && (buffer.start[1] & 0x7F) == 0x61) {
-      buffer.read_uint32();
-      buffer.read_uint32();
+      if (buffer.size() < 12) {
+        return nullptr;
+      }
+      buffer.position = buffer.start + 8;
       auto ssrc = buffer.read_uint32();
       buffer.position = buffer.start;
 
@@ -211,6 +225,13 @@ void rtpserver_t::data_ready(const io_bytes_reader &data,
   } else {
     if (rtppeer_t::is_command(buffer) && buffer.start[2] == 'I' &&
         buffer.start[3] == 'N') {
+      if (peers.size() >= max_peers) {
+        WARNING_RATE_LIMIT(30,
+                           "Server peer table full ({} peers), ignoring IN "
+                           "from {}",
+                           peers.size(), addr.to_string());
+        return;
+      }
       // Store the control address, even when the IN arrived at the MIDI port:
       // replies and outgoing MIDI are addressed from it (`sendto` adds one for
       // the MIDI port), so keeping the MIDI source there would send our MIDI to

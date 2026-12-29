@@ -681,6 +681,14 @@ void rtpmidid::mdns_rtpmidi_t::discovered_remote(
                            other.port == remote.port;
                   });
   if (!endpoint_already_known) {
+    if (remote_announcements.size() >= max_remote_announcements) {
+      WARNING_RATE_LIMIT(30,
+                         "Too many remote mDNS announcements ({}), ignoring "
+                         "{} at {}:{}",
+                         remote_announcements.size(), remote.name,
+                         remote.address, remote.port);
+      return;
+    }
     discover_event(remote.name, remote.address, std::to_string(remote.port));
   }
   remote_announcements.push_back(remote);

@@ -60,6 +60,9 @@ bool rtpmidid::parse_playout_strategy(const std::string &value,
 void rolling_samples_t::add(local_time_t at, double value_ms) {
   prune(at);
   samples.push_back({at, value_ms});
+  while (samples.size() > max_samples) {
+    samples.pop_front();
+  }
 }
 
 void rolling_samples_t::prune(local_time_t at) {
@@ -178,6 +181,9 @@ playout_t::observe_timing(local_time_t arrival, int64_t wire_ext_ticks) {
   }
   while (!offset_samples_.empty() && offset_samples_.back().value >= sample) {
     offset_samples_.pop_back();
+  }
+  while (offset_samples_.size() >= rolling_samples_t::max_samples) {
+    offset_samples_.pop_front();
   }
   offset_samples_.push_back({arrival, sample});
   const auto offset = offset_samples_.front().value;
@@ -411,7 +417,9 @@ playout_result_t playout_t::on_event(local_time_t arrival,
     have_last_emitted_wire_ = true;
   }
 
-  pending_deadlines_.insert(play_at);
+  if (pending_deadlines_.size() < max_pending_deadlines) {
+    pending_deadlines_.insert(play_at);
+  }
   events_timed_++;
   record_event(arrival, play_at);
   return {false, late, play_at};

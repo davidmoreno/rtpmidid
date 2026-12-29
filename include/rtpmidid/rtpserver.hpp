@@ -41,6 +41,11 @@ public:
   midi_event_t midi_event;
 
   int max_peer_data_id = 1;
+  /// Upper bound on entries in @c peers, including peers still in the
+  /// two-port handshake. New IN requests are ignored once the table is full.
+  /// This caps memory use and timers under an IN flood; half-handshakes are
+  /// also reaped by @c handshake_timeout.
+  size_t max_peers = 64;
   std::vector<rtpserverpeer_t> peers;
 
   std::string name;

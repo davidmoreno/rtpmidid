@@ -89,6 +89,12 @@ struct playout_result_t {
 /// Sliding-window sample buffer with nearest-rank percentiles (same definition
 /// as the bounded-latency simulator: idx = ceil(p * n) - 1).
 class rolling_samples_t {
+public:
+  /// Hard cap on retained samples, in addition to the time window. A burst of
+  /// packets cannot grow the sliding window without bound.
+  static constexpr size_t max_samples = 4096;
+
+private:
   struct sample_t {
     local_time_t at;
     double value_ms;
@@ -115,6 +121,10 @@ public:
 /// was already handed to a sink.
 class playout_t {
 public:
+  /// Hard cap on tracked pending deadlines. Future-timestamped packets from a
+  /// malicious peer cannot grow this set without bound.
+  static constexpr size_t max_pending_deadlines = 4096;
+
   playout_t();
   explicit playout_t(const playout_config_t &config_);
 

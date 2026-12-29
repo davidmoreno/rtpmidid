@@ -143,3 +143,40 @@ process-wide singleton; if the netlink socket cannot be opened it is inert.
   live peer, and endpoint additions/removals reach the live `rtpclient`. A
   service removed from mDNS drops its endpoint but keeps the ALSA port while
   an ALSA client is still connected.
+
+## Resource limits and malformed input
+
+The network parsers treat every packet as hostile input and keep all
+per-connection state bounded:
+
+- **RTP MIDI / control parsers** validate every length and offset before reading
+  (`io_bytes_reader`, `packet_t`). Malformed packets throw, are caught by the
+  poller, and never abort the daemon. `read_str0()` handles unterminated names,
+  MIDI delta times are limited to 4 octets, and MIDI-list lengths/deltas cannot
+  overrun the packet section.
+- **SysEx reassembly** is capped at `rtppeer_t::max_sysex_bytes` (256 KiB). A
+  peer that keeps sending continuation segments past the cap has the partial
+  SysEx dropped with a rate-limited warning; `reset()` / `reset_session()` also
+  discard partial SysEx.
+- **Server peer table** is capped at `rtpserver_t::max_peers` (64). New `IN`
+  requests beyond the cap are ignored with a rate-limited warning. Incomplete
+  two-port `IN` handshakes are reaped by `handshake_timeout` (5 s), so they can
+  never wait forever; connected peers are reaped by `ck_timeout` (60 s).
+- **Control socket** accepts at most `control_socket_t::max_clients` (32)
+  concurrent clients; excess connections are closed.
+- **mDNS** is unauthenticated: `mdns_rtpmidi_t::max_remote_announcements`
+  (256), `rtpmidi_remote_handler_t::max_peers` (64) and
+  `local_alsa_listener_t::max_endpoints` (32) bound the remote peer/endpoint
+  tables that a flood of announcements can create.
+- **Playout** uses bounded sliding windows (`rolling_samples_t::max_samples`,
+  4096 samples) and tracks at most `playout_t::max_pending_deadlines` (4096)
+  pending deadlines, so a burst or future-timestamp flood cannot grow memory
+  without limit.
+- **Recovery journal decoding** is bounded by the protocol: at most 16 channel
+  journals, 128 note/controller logs each, and the channel `LENGTH` skip field.
+
+`tests/test_fuzz.cpp` runs deterministic mutation fuzzing over the RTP-MIDI,
+Apple control, packet helper and journal decoders (plus random inputs), keeps a
+peer stateful for batches of mutations, and has explicit regressions for the
+SysEx cap, peer-table cap/handshake reaping, and playout buffer caps. It runs in
+both the journaling-on and journaling-off builds. `make test` includes it.

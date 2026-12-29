@@ -73,6 +73,10 @@ public:
   AvahiEntryGroup *group = nullptr;
   AvahiServiceBrowser *service_browser = nullptr;
   std::vector<announcement_t> announcements;
+  /// Upper bound on discovered remote endpoints. mDNS is unauthenticated, so
+  /// a host advertising many services must not grow daemon memory without
+  /// limit. Public so tests can shrink it.
+  size_t max_remote_announcements = 256;
   std::vector<remote_announcement_t> remote_announcements;
   // name, address, port
   signal_t<const std::string &, const std::string &, const std::string &>

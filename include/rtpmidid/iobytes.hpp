@@ -64,21 +64,35 @@ public:
   io_bytes &operator=(const io_bytes &other) = default;
 
   void check_enough(size_t nbytes) const {
-    if (position + nbytes > end)
-      throw exception("Try to access end of buffer at {}",
-                      (position - start) + nbytes);
+    if (!start || position < start || position > end ||
+        nbytes > size_t(end - position)) {
+      const auto pos =
+          start && position >= start ? size_t(position - start) : size_t(0);
+      throw exception("Try to access end of buffer at {}", pos + nbytes);
+    }
   }
   void assert_valid_position() const {
-    if (position > end)
-      throw exception("Invalid buffer position {}", position - start);
+    if (!start || position < start || position > end)
+      throw exception("Invalid buffer position {}",
+                      start ? size_t(position - start) : size_t(0));
   }
   void skip(int nbytes) {
+    if (nbytes < 0) {
+      if (!start || position < start ||
+          size_t(position - start) < size_t(-int64_t(nbytes))) {
+        throw exception("Invalid buffer skip {}", nbytes);
+      }
+    } else if (!start || position > end ||
+               size_t(nbytes) > size_t(end - position)) {
+      throw exception("Invalid buffer skip {}", nbytes);
+    }
     position += nbytes;
     assert_valid_position();
   }
   void seek(size_t pos) {
+    if (!start || pos > size())
+      throw exception("Invalid buffer seek {}", pos);
     position = start + pos;
-    assert_valid_position();
   }
   size_t remaining() const { return end - position; }
   size_t size() const { return end - start; }
@@ -188,7 +202,7 @@ public:
   }
 
   void write_str0(const std::string_view &view) {
-    check_enough(view.size());
+    check_enough(view.size() + 1);
     for (auto c : view) {
       *position++ = c;
     }
@@ -295,16 +309,20 @@ public:
 
   // The returned str is the address inside the buffer.
   std::string_view read_str0() {
+    if (!start || position < start || position > end) {
+      throw exception("Invalid buffer position in read_str0");
+    }
     auto *strstart = position;
-    while (*position && position < end) {
+    while (position < end && *position) {
       position++;
     }
-    // Normally I stopped because of *position == 0.. But I might have got out
-    // of range If I'm on range, construct the std::string up tp pos
     // NOLINTNEXTLINE
     std::string_view ret(reinterpret_cast<char *>(strstart),
                          size_t(position - strstart));
-    position++;
+    if (position < end) {
+      position++; // Skip the terminator. An unterminated string leaves us at
+                  // end, which is safe (the caller gets the available bytes).
+    }
     return ret;
   }
 };

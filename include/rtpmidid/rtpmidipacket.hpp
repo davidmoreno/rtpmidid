@@ -109,7 +109,7 @@ public:
   std::string to_string() const {
     if (!is_midi_packet()) {
       std::string first_12_bytes_hex;
-      for (int i = 0; i < 12; i++) {
+      for (size_t i = 0; i < size && i < 12; i++) {
         first_12_bytes_hex += FMT::format("{:02x} ", data[i]);
       }
       return FMT::format("RTP Packet: Invalid MIDI packet {}",
@@ -206,7 +206,7 @@ public:
   std::string to_string() const {
     if (!is_command_packet()) {
       std::string first_12_bytes_hex;
-      for (int i = 0; i < 12; i++) {
+      for (size_t i = 0; i < size && i < 12; i++) {
         first_12_bytes_hex += FMT::format("{:02x} ", data[i]);
       }
       return FMT::format("RTP Command Packet: Invalid Command packet {}",
@@ -227,11 +227,20 @@ public:
   uint32_t get_initiator_token() const { return get_uint32(8); }
   std::string get_name() const {
     // only for IN
+    if (size <= 16) {
+      return "";
+    }
     auto command = get_command();
     if (command != IN && command != OK) {
       return "";
     }
-    return std::string((char *)&data[16]);
+    auto *name = reinterpret_cast<const char *>(&data[16]);
+    const size_t max_len = size - 16;
+    size_t len = 0;
+    while (len < max_len && name[len]) {
+      len++;
+    }
+    return std::string(name, len);
   }
 
   packet_command_in_ok_t &initialize(command_e cmd) {
@@ -259,7 +268,16 @@ public:
     auto command = get_command();
     bool is_more_than_16_bytes = command == IN || command == OK;
     if (is_more_than_16_bytes) {
-      return 16 + strlen((char *)&data[16]) + 1;
+      if (size <= 16) {
+        return 16;
+      }
+      auto *name = reinterpret_cast<const char *>(&data[16]);
+      const size_t max_len = size - 16;
+      size_t len = 0;
+      while (len < max_len && name[len]) {
+        len++;
+      }
+      return 16 + len + (len < max_len ? 1 : 0);
     } else {
       return 16;
     }
@@ -273,7 +291,7 @@ public:
   std::string to_string() const {
     if (!is_command_packet()) {
       std::string first_12_bytes_hex;
-      for (int i = 0; i < 16; i++) {
+      for (size_t i = 0; i < size && i < 16; i++) {
         first_12_bytes_hex += FMT::format("{:02x} ", data[i]);
       }
       return FMT::format("RTP Command Packet: Invalid Command packet {}",
@@ -353,7 +371,7 @@ public:
   std::string to_string() const {
     if (!is_command_packet()) {
       std::string first_12_bytes_hex;
-      for (int i = 0; i < 12; i++) {
+      for (size_t i = 0; i < size && i < 12; i++) {
         first_12_bytes_hex += FMT::format("{:02x} ", data[i]);
       }
       return FMT::format("RTP Command Packet: Invalid Command packet {}",

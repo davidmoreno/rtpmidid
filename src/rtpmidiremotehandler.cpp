@@ -66,6 +66,12 @@ void rtpmidi_remote_handler_t::discover_peer(const std::string &name,
     }
   }
 
+  if (peers.size() >= max_peers) {
+    WARNING_RATE_LIMIT(30, "Too many remote mDNS peers ({}), ignoring {}",
+                       peers.size(), fullname);
+    return;
+  }
+
   DEBUG("New peer=\"{}\"", fullname);
   auto peer = rtpmididns::make_local_alsa_listener(router, name, hostname, port,
                                                    aseq, "0");

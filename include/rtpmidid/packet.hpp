@@ -22,6 +22,7 @@
 #include <array>
 #include <rtpmidid/logger.hpp>
 #include <stddef.h>
+#include <stdexcept>
 #include <stdint.h>
 #include <string>
 
@@ -48,15 +49,26 @@ public:
   uint8_t *get_data() const { return data; }
   size_t get_size() const { return size; }
 
-  uint8_t get_uint8(size_t offset) const { return data[offset]; }
+  void check_bounds(size_t offset, size_t length) const {
+    if (!data || offset > size || length > size - offset) {
+      throw std::out_of_range("Packet read out of bounds");
+    }
+  }
+  uint8_t get_uint8(size_t offset) const {
+    check_bounds(offset, 1);
+    return data[offset];
+  }
   uint16_t get_uint16(size_t offset) const {
+    check_bounds(offset, 2);
     return (data[offset] << 8) | data[offset + 1];
   }
   uint32_t get_uint32(size_t offset) const {
+    check_bounds(offset, 4);
     return (data[offset] << 24) | (data[offset + 1] << 16) |
            (data[offset + 2] << 8) | data[offset + 3];
   }
   uint64_t get_uint64(size_t offset) const {
+    check_bounds(offset, 8);
     return ((uint64_t(data[offset]) << 56) |
             (uint64_t(data[offset + 1]) << 48) |
             (uint64_t(data[offset + 2]) << 40) |
@@ -92,8 +104,8 @@ public:
   packet_type_e get_packet_type() const;
 
   packet_t slice(size_t offset, size_t length) const {
-    if (offset + length > size) {
-      throw std::runtime_error("Slice out of bounds");
+    if (!data || offset > size || length > size - offset) {
+      throw std::out_of_range("Slice out of bounds");
     }
     return packet_t(data + offset, length);
   }
