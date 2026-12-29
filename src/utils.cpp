@@ -24,6 +24,7 @@ namespace rtpmididns {
 json_t peer_status(rtpmidid::rtppeer_t &peer) {
   auto stats = peer.stats.average_and_stddev();
   auto playout = peer.playout_stats();
+  const auto &journal = peer.recovery_journal.stats;
   return json_t{
       //
       {"latency_ms",
@@ -59,6 +60,26 @@ json_t peer_status(rtpmidid::rtppeer_t &peer) {
            {"forwarded_events", peer.out_stats.forwarded_events},
            {"monotonic_clamps", peer.out_stats.monotonic_clamps},
            {"max_forwarded_delay_ms", peer.out_stats.max_forwarded_delay_ms},
+       }},
+      {"journal",
+       {
+           {"enabled", peer.recovery_journal.enabled},
+           {"journals_received", journal.journals_received},
+           {"journals_sent", journal.journals_sent},
+           {"losses", journal.losses},
+           {"out_of_order", journal.out_of_order},
+           {"malformed", journal.malformed},
+           {"notes_repaired_on", journal.notes_repaired_on},
+           {"notes_repaired_off", journal.notes_repaired_off},
+           {"notes_skipped", journal.notes_skipped},
+           {"notes_unknown", journal.notes_unknown},
+           {"notes_silenced", journal.notes_silenced},
+           {"controllers_repaired", journal.controllers_repaired},
+           {"pitch_bends_repaired", journal.pitch_bends_repaired},
+           {"program_changes_repaired", journal.program_changes_repaired},
+           {"guard_packets", journal.guard_packets},
+           {"feedback_sent", journal.feedback_sent},
+           {"feedback_received", journal.feedback_received},
        }},
       {"local",
        {

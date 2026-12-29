@@ -200,10 +200,12 @@ how to report a bug with a capture (`make capture`).
 
 ### 8. Observability and diagnostics
 
-- [ ] Expose recovery-journal counters (`notes_repaired_on`,
-      `notes_skipped`, `notes_unknown`, guard activity, `out_of_order`) through
-      the control socket JSON-RPC and `rtpmidid-cli` (playout stats are already
-      exposed on the bounded-latency branch; see `docs/CONTROL.md`).
+- [x] Expose recovery-journal counters (`notes_repaired_on`/`off`,
+      `notes_skipped`, `notes_unknown`, `controllers_repaired`,
+      `pitch_bends_repaired`, `program_changes_repaired`, guard activity,
+      `out_of_order`, feedback) through the control socket `status` JSON as
+      `peer.journal` and in `rtpmidid-cli` (playout stats are already exposed;
+      see `docs/CONTROL.md`).
 - [ ] Document log levels and rate-limited warnings.
 - [ ] Consider a "doctor"/self-check command summarizing discovered peers,
       negotiated ports, SSRC/connection state and last stats.

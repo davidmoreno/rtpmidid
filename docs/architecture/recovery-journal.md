@@ -35,7 +35,7 @@ References:
 | Scope | Both directions, **Chapters P/C/W/N**; M/E/T/A and system chapters skipped, not implemented |
 | Sending policy | **Always `J=1`** + **closed-loop** checkpoints driven by `'RS'` feedback + guard packets |
 | Configuration | **No INI knob** — journaling is on by default. Build-time toggle `LIBRTPMIDID_ENABLE_JOURNALING` (CMake option, default `ON`); library users can also clear `recovery_journal_t::enabled` (tests do this) |
-| Observability | Counters on `recovery_journal_t::stats` (`rtppeer_t::recovery_journal`): notes, controllers, pitch bends and program changes repaired; exposing them through the daemon JSON-RPC surface / Web UI is future work |
+| Observability | Counters on `recovery_journal_t::stats` (`rtppeer_t::recovery_journal`), exposed per peer as `peer.journal` in the control socket JSON (`status`) and shown in `rtpmidid-cli`: notes, controllers, pitch bends and program changes repaired |
 | Delivery | This spec, then phased implementation (see [Phases](#9-phases)) — Phases 1-6 done |
 
 ## 1. Why the recovery journal
@@ -666,10 +666,10 @@ Integration in `rtppeer_t` (no daemon changes needed for the core):
 | `send_feedback()` | periodic, with the highest sequence number seen (`journal_timer_t`) | **4, done** |
 | `reset()` | `session_end()` before forgetting the note state | **4, done** |
 
-Daemon-side follow-ups (Phase 5): counters into `rtp_peer_status_t`
-(`src/dm_json_status.hpp`, `src/utils.cpp`), regenerate dm-json goldens
-(`make test-gen`), document in `docs/development/control-protocol.md` and
-optionally surface in the Web UI monitor.
+Daemon-side exposure: `peer_status()` in `src/utils.cpp` includes the counters
+as `peer.journal` (field list in [docs/CONTROL.md](../CONTROL.md)), shown in the
+`rtpmidid-cli` top view `Journal` column and JSON detail panel. Web UI exposure
+is still a possible follow-up.
 
 ## 6. Threading
 
@@ -716,10 +716,11 @@ and N:
   and `OFF` configurations tested (`tests/test_no_journaling.cpp` for `OFF`).
 - Counters (Phase 5): `recovery_journal_t::stats` reports, per peer, journals
   received/sent, notes repaired/skipped/silenced, losses, out-of-order packets,
-  malformed journals, guard packets and feedback, exercised by
-  `tests/test_recovery_journal.cpp` and `tests/test_rtppeer.cpp`. Exposing them through the daemon JSON-RPC
-  surface and the Web UI is a separate change and **is not part of this
-  library-side port**.
+  malformed journals, controllers/pitch/program repairs, guard packets and
+  feedback, exercised by `tests/test_recovery_journal.cpp` and
+  `tests/test_rtppeer.cpp`. They are exposed per peer as `peer.journal` in the
+  control socket JSON (`status`) and shown in `rtpmidid-cli`; see
+  [docs/CONTROL.md](../CONTROL.md).
 
 The old receive-side `parse_journal`, `parse_journal_chapter` and
 `parse_journal_chapter_N` are **deleted**; incoming journals are handled by
@@ -841,14 +842,16 @@ Feedback, guard packets and session exit (`tests/test_journal_timer.cpp` and
       disconnect reaches the local device as a NoteOff. Regression: the `BY`
       path used to skip `reset()`, leaving the note stuck.
 
-Observability. **Counters are in the library (Phase 5)**; the daemon RPC and Web
-UI surface are not part of this library-side port:
+Observability:
 
-- [x] `recovery_journal_t::stats` counts repairs, losses, skipped and silenced
-      notes, guard packets and feedback after a real loss and repair.
-- [ ] Exposing them in `rtp_peer_status_t` and JSON-RPC (`router.status`,
-      `peer.status`, `router.peer_updated`) and the Web UI Peers table —
-      separate change, not included here.
+- [x] `recovery_journal_t::stats` counts repairs per chapter, losses, skipped
+      and silenced notes, guard packets and feedback after a real loss and
+      repair.
+- [x] Exposed per peer as `peer.journal` in the control socket `status` JSON
+      (`tests/test_midirouter.cpp`) and shown in `rtpmidid-cli` (top view
+      `Journal` column and JSON detail panel).
+- [ ] Web UI Peers table (Journal column with a tooltip breakdown) — separate
+      frontend change, not included here.
 
 Still to come:
 
@@ -961,13 +964,12 @@ Manual interop matrix (document results in the PR):
   `test_journal_timer.cpp` (feedback and guard packets on the real poller, guards
   stopping when the peer is caught up, timer stopping on disconnect) and by the
   `session_end` tests; the `tcpdump` part remains for manual validation.*
-- **Phase 5 — observability + docs (library part done).** Counters live in
-  `recovery_journal_t::stats`; the daemon JSON-RPC surface
-  (`rtp_peer_status_t::journal` → `router.status`, `peer.status`,
-  `router.peer_updated`) and the Web UI Peers table (Journal column with a
-  tooltip breakdown) are a separate change and are **not** part of this
-  library-side port. *Counters are exercised by the `test_recovery_journal.cpp`
-  and `test_rtppeer.cpp` assertions on `recovery_journal.stats`.*
+- **Phase 5 — observability + docs (done).** Counters live in
+  `recovery_journal_t::stats` and are included in each RTP-MIDI peer's status
+  JSON as `journal` (`src/utils.cpp::peer_status`), listed in
+  [docs/CONTROL.md](../CONTROL.md) and shown in `rtpmidid-cli`'s top view. *Counters
+  are exercised by the `test_recovery_journal.cpp`, `test_rtppeer.cpp` and
+  `test_midirouter.cpp` assertions.*
 - **Phase 6 — Chapters C/W/P + optional journaling (done).** Wire codec for P,
   C and W; sender and receiver state for Control Change (value/count/toggle),
   Pitch Wheel and Program Change with bank select; Note-state interaction for
