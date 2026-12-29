@@ -20,6 +20,11 @@ operands):
   through `rtppeer_t::data_ready(MIDI_PORT)`
 - `fuzz_rtppeer_control` — Apple session control packets
   (`IN`/`OK`/`NO`/`BY`/`CK`/`RS`) through `CONTROL_PORT`
+- `fuzz_session` — **stateful/protocol-aware** scripted session on one
+  `rtppeer_t`: connect with `IN` on both ports, then mix chosen-SSRC MIDI,
+  good/bad journals, `CK`/`BY`, duplicate `IN` with a new SSRC,
+  `reset_session()`/`reset()` and raw control packets. Seed scripts include
+  bad-SSRC and malformed-journal cases.
 - `fuzz_journal` — recovery journal codec and receiver state machine
 - `fuzz_packet` — packet helper API and string/buffer readers
 
@@ -76,6 +81,11 @@ make fuzz                                           # all CPU cores, until Ctrl-
 make fuzz FUZZ_ARGS="--seconds 3600 --jobs 8"
 ./build/tests/test_fuzz --long-fuzz --jobs 4 --seed 1234
 ```
+
+The stateless libFuzzer targets reset state per input; `fuzz_session` adds
+connection/protocol awareness for the cross-packet checks (stale SSRC, journal
+repair after sequence gaps, reconnect/reset), while the long fuzzer also keeps
+stateful peers and servers across random packets.
 
 It uses 18 mutation operators: bit flips, byte replacement, truncation,
 insert/delete/duplicate, block fill, byte swaps, slice shuffles, 16/32-bit

@@ -171,7 +171,7 @@ if (ENABLE_TESTS STREQUAL "ON")
 endif()
 
 if (ENABLE_LIBFUZZER)
-  set(LIBFUZZER_TARGETS fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_packet)
+  set(LIBFUZZER_TARGETS fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_session fuzz_packet)
   if (LIBRTPMIDID_ENABLE_JOURNALING)
     list(APPEND LIBFUZZER_TARGETS fuzz_journal)
   endif()

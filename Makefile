@@ -153,10 +153,11 @@ fuzz-libfuzzer: build-libfuzzer
 	rm -rf build-libfuzzer/corpus build-libfuzzer/artifacts
 	mkdir -p build-libfuzzer/corpus build-libfuzzer/artifacts
 	cp -r tests/fuzz_corpus/. build-libfuzzer/corpus/
-	cd build-libfuzzer && for target in fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_journal fuzz_packet; do \
+	cd build-libfuzzer && for target in fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_session fuzz_journal fuzz_packet; do \
 	  case $$target in \
 	    fuzz_rtppeer_midi) corpus_dir=rtppeer_midi ;; \
 	    fuzz_rtppeer_control) corpus_dir=rtppeer_control ;; \
+	    fuzz_session) corpus_dir=session ;; \
 	    fuzz_journal) corpus_dir=journal ;; \
 	    fuzz_packet) corpus_dir=packet ;; \
 	  esac; \
