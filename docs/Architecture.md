@@ -189,23 +189,12 @@ For coverage-guided fuzzing use the optional Clang/libFuzzer targets
 `tests/fuzz_corpus/`, dictionary in `tests/fuzz_rtpmidi.dict`); see
 [docs/FUZZING.md](FUZZING.md) for commands and the full technique checklist.
 
-For longer campaigns there is also a crash-isolated supervisor mode:
+For longer campaigns run `make fuzz` (an alias for `make fuzz-libfuzzer`) with a
+larger time budget:
 
 ```sh
-make fuzz                                       # until Ctrl-C, all CPU cores
-make fuzz FUZZ_ARGS="--seconds 3600 --jobs 8"
-./build/tests/test_fuzz --long-fuzz --iterations 1000000 --seed 1234 --jobs 4
+make fuzz LIBFUZZER_SECONDS=3600 LIBFUZZER_JOBS=8
 ```
 
-By default `--long-fuzz` forks one worker per CPU core (`--jobs N` / `-j N`
-to choose explicitly; total `--iterations` is divided across workers and each
-worker uses a distinct derived seed). Each worker runs randomized
-transformations continuously across all parsers. If
-it crashes (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE), or stops making progress for
-`--hang-timeout` seconds, the parent writes the failing input to
-`<crash-dir>/case.bin` and metadata to `case.txt`, generates a core dump with
-`gcore` when available (`core.<child-pid>` in the crash directory; otherwise it
-prints the kernel `core_pattern`/`coredumpctl` information), and prints every
-location. A crash directory defaults to `./rtpmidid-fuzz-crash-<timestamp>-<pid>`
-or can be set with `--crash-dir`. `--crash-after N` deliberately triggers
-SIGSEGV at iteration N to self-test the reporting path.
+libFuzzer handles parallel workers, crash/hang artifacts (`crash-*`,
+`timeout-*`) and RSS limits.

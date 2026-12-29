@@ -1,6 +1,7 @@
 # Fuzzing rtpmidid
 
-This project uses two complementary fuzzers plus sanitizer-instrumented
+This project uses coverage-guided Clang/libFuzzer targets, deterministic
+mutation tests in the regular ctest suite, and sanitizer-instrumented
 regression builds. The techniques follow the usual guidance from
 [Wikipedia's Fuzzing article](https://en.wikipedia.org/wiki/Fuzzing),
 [OSS-Fuzz's ideal integration guide](https://google.github.io/oss-fuzz/advanced-topics/ideal-integration/),
@@ -74,35 +75,25 @@ artifact directory, and writes the core dump according to the kernel
 `core_pattern`/`ulimit -c`. For local file core dumps: `ulimit -c unlimited`
 (or run under `gdb`/`coredumpctl`).
 
-## 2. Long-running randomized harness (`make fuzz` / `--long-fuzz`)
+## 2. Deterministic mutation tests and long campaigns
 
-The `tests/test_fuzz.cpp` long mode is a black-box, crash-isolated, parallel
-mutation fuzzer that works with the normal compiler too:
+The normal ctest run executes `tests/test_fuzz.cpp`: deterministic mutation
+tests over the RTP-MIDI, Apple control, packet helper and journal decoders,
+resource-limit regressions, and the seed-corpus/journal/SysEx/peer-table/playout
+checks in both journaling builds. It needs no Clang or sanitizer support.
+
+For long campaigns, use the coverage-guided targets through `make fuzz`
+(an alias for `make fuzz-libfuzzer`), with a longer time budget:
 
 ```sh
-make fuzz                                           # all CPU cores, until Ctrl-C
-make fuzz FUZZ_ARGS="--seconds 3600 --jobs 8"
-./build/tests/test_fuzz --long-fuzz --jobs 4 --seed 1234
+make fuzz LIBFUZZER_SECONDS=3600 LIBFUZZER_JOBS=8
 ```
 
-The stateless libFuzzer targets reset state per input; `fuzz_session` adds
+libFuzzer already forks parallel workers, detects crashes and hangs, writes
+crash artifacts (`crash-*`, `timeout-*`), and enforces `-rss_limit_mb`. The
+stateless targets reset state per input; `fuzz_session` adds
 connection/protocol awareness for the cross-packet checks (stale SSRC, journal
-repair after sequence gaps, reconnect/reset), while the long fuzzer also keeps
-stateful peers and servers across random packets.
-
-It uses 18 mutation operators: bit flips, byte replacement, truncation,
-insert/delete/duplicate, block fill, byte swaps, slice shuffles, 16/32-bit
-overwrites, dictionary-token injection/overwrite, interesting integer
-boundaries, increment/decrement, structured RTP/header mutations, seed splicing
-and malformed/random byte generation. It is stateful across batches, chooses
-randomly between all parsers, and monitors every worker for fatal signals,
-heartbeat hangs, and per-worker RSS limits (`--rss-limit-mb`, default 2048).
-On a found bug it saves `case.bin`/`case.txt`, generates a core dump with
-`gcore` when available, and prints all paths.
-
-The normal (non-long) ctest run executes the deterministic mutation tests,
-resource-limit regressions, and the seed-corpus/journal/SysEx/peer-table/playout
-checks in both journaling builds.
+repair after sequence gaps, reconnect/reset).
 
 ## Sanitizer regression testing
 

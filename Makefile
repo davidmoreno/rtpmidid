@@ -40,7 +40,7 @@ help:
 	@echo " packages-extras -- Build packages including libraries, dbgsyms and source RPMs"
 	@echo " test      -- Runs all test"
 	@echo " test-no-journaling -- Runs tests with journaling compiled out"
-	@echo " fuzz      -- Runs the long fuzzing harness (FUZZ_ARGS=...)"
+	@echo " fuzz      -- Alias for fuzz-libfuzzer"
 	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
 	@echo "                  (LIBFUZZER_SECONDS=30 LIBFUZZER_JOBS=$(JOBS) LIBFUZZER_ARGS=...)"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
@@ -188,11 +188,7 @@ fuzz-libfuzzer: build-libfuzzer
 	@echo "Logs: build-libfuzzer/logs/  Artifacts: build-libfuzzer/artifacts/  Corpus: build-libfuzzer/corpus/"
 
 .PHONY: fuzz
-fuzz:
-	mkdir -p build
-	cd build &&	cmake .. -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -G "Unix Makefiles" $(CMAKE_EXTRA_ARGS)
-	cd build/tests && make -j test_fuzz
-	./build/tests/test_fuzz --long-fuzz $(FUZZ_ARGS)
+fuzz: fuzz-libfuzzer
 
 .PHONY: test-no-journaling
 test-no-journaling:

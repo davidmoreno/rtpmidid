@@ -161,12 +161,10 @@ soak test still pending).
       seed corpora (`tests/fuzz_corpus/`) and a protocol dictionary
       (`tests/fuzz_rtpmidi.dict`), including the stateful `fuzz_session` target
       for connect/bad-SSRC/journal/reconnect sequences; `make fuzz-libfuzzer`
-      builds and runs them (CI smoke-runs all targets for 5 s each). Long campaigns can also run with
-      `test_fuzz --long-fuzz` / `make fuzz`, parallelized across CPU cores by
-      default (`--jobs N`) with dictionary/interesting-value mutations and
-      RSS/hang monitoring: fatal signals/hangs/memory blowups save the input,
-      generate a core dump and print where it was stored. See
-      `docs/FUZZING.md`.
+      builds and runs them (CI smoke-runs all targets for 5 s each). Long
+      campaigns run with `make fuzz` (alias for `fuzz-libfuzzer`,
+      `LIBFUZZER_SECONDS=... LIBFUZZER_JOBS=...`), which handles parallel
+      workers, crash/hang artifacts and RSS limits. See `docs/FUZZING.md`.
 - [ ] Run ASan/UBSan in CI; keep the existing ctest suite green. (Run locally
       with `-DCMAKE_CXX_FLAGS=-fsanitize=address`: 19/19 tests clean.)
 - [x] Bound every allocation driven by network data (packet buffer, SysEx
