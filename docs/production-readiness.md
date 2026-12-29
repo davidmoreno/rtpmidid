@@ -1,7 +1,7 @@
 # Roadmap to production ready
 
-Status: working document. Last reviewed against branch `bounded-latency`
-(`13bd415`, on top of `master`'s 26.12 release).
+Status: working document. Last reviewed against `master` (`baad0a0`, after the
+`keepalive-reconnect` merge and the 26.12 release).
 
 `rtpmidid` works for many people today, but the README still opens with
 "Alpha software. Use at your own risk." The code is past that: it ships
@@ -88,9 +88,11 @@ correct state, covered by tests.
 
 ### 3. Bounded-latency playout: finish and pick a safe default
 
-The `bounded-latency` branch implements playout scheduling and stats, but
-default strategy is `none` (timestamped and measured only), and the branch is
-not merged. `master`'s roadmap still lists RTP timestamp use as open.
+Playout scheduling and stats are already on `master` (`lib/playout.cpp`, exposed
+through the CLI and `docs/CONTROL.md`; the old `bounded-latency` branch was
+rebased onto `master` and its remaining ref is superseded). The default strategy
+is still `none` (timestamped and measured only), and the README roadmap still
+lists RTP timestamp use as open.
 
 - [ ] Validate playout strategies on real hardware/DAWs: `none`, `fixed`,
       `adaptive-resync`, `adaptive-slew`, `adaptive-both`.
@@ -100,7 +102,8 @@ not merged. `master`'s roadmap still lists RTP timestamp use as open.
 - [ ] Resolve/document accepted limitations: no cancellation of already
       handed-off future events, SysEx bypassing queueing, RTP forwarding of
       future timestamps.
-- [ ] Merge the branch and update README roadmap ("Use rtp midi timestamps").
+- [ ] Update README roadmap ("Use rtp midi timestamps") and delete the
+      superseded `bounded-latency` branch.
 - [ ] Keep the playout stats in `docs/CONTROL.md` and the CLI in sync.
 
 Acceptance: default configuration is tested with a real device and no
