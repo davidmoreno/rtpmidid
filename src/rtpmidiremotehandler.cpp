@@ -81,13 +81,31 @@ void rtpmidi_remote_handler_t::remove_peer(const std::string &name,
   std::vector<known_remote_peer_t>::iterator I = peers.begin(),
                                              endI = peers.end();
   for (; I != endI; ++I) {
-    if (I->name == name) {
-      INFO("Remove remote peer {} / midipeer {}", I->name,
-           I->alsawaiter->peer_id);
-      router->remove_peer(I->alsawaiter->peer_id);
-      peers.erase(I);
-      return;
+    if (I->name != name) {
+      continue;
     }
+    auto *alsawaiter =
+        dynamic_cast<local_alsa_listener_t *>(I->alsawaiter.get());
+    if (alsawaiter) {
+      // Only drop the endpoint. The ALSA port stays while something is
+      // connected to it, so a peer that disappears from mDNS and comes back
+      // does not tear down a working ALSA/DAW connection (and a resolver
+      // failure or a network blip is not a reason to destroy the port).
+      alsawaiter->remove_endpoint(hostname, port);
+      if (!alsawaiter->endpoints.empty()) {
+        return;
+      }
+      if (alsawaiter->connection_count > 0) {
+        INFO("Remote peer {} has no addresses left, keeping ALSA port (in use)",
+             name);
+        return;
+      }
+    }
+    INFO("Remove remote peer {} / midipeer {}", I->name,
+         I->alsawaiter->peer_id);
+    router->remove_peer(I->alsawaiter->peer_id);
+    peers.erase(I);
+    return;
   }
 }
 

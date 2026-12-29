@@ -46,6 +46,7 @@ struct AvahiWatch {
   void *userdata = nullptr;
   AvahiWatchCallback callback = nullptr;
   AvahiWatchEvent event = AVAHI_WATCH_IN;
+  rtpmidid::poller_t::listener_t listener;
 };
 
 ENUM_FORMATTER_BEGIN(AvahiEntryGroupState)
@@ -95,11 +96,6 @@ ENUM_FORMATTER_ELEMENT(AvahiBrowserEvent::AVAHI_BROWSER_FAILURE,
                        "AVAHI_BROWSER_FAILURE");
 ENUM_FORMATTER_END();
 
-// FIXME! Hack needed as at poller_adapter_watch_new I'm getting the wrong
-// userdata pointer :(
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-rtpmidid::mdns_rtpmidi_t *current = nullptr;
-
 static void entry_group_callback(AvahiEntryGroup *g, AvahiEntryGroupState state,
                                  AVAHI_GCC_UNUSED void *userdata) {
   // NOLINTNEXTLINE
@@ -117,6 +113,28 @@ static void entry_group_callback(AvahiEntryGroup *g, AvahiEntryGroupState state,
   mr->entry_group_callback(state);
 }
 
+/// (Re)arm the poller listener for this watch. Each AvahiWatch owns its own
+/// listener: freeing one watch must not stop the fd of another, and updating a
+/// watch must not leave the old registration behind.
+static void attach_watch(AvahiWatch *wd) {
+  wd->listener.stop();
+  if (wd->fd < 0) {
+    return;
+  }
+  auto callback = [wd](int _) {
+    wd->callback(wd, wd->fd, wd->event, wd->userdata);
+  };
+  if ((wd->event & AVAHI_WATCH_IN) && (wd->event & AVAHI_WATCH_OUT)) {
+    wd->listener = rtpmidid::poller.add_fd_inout(wd->fd, callback);
+  } else if (wd->event & AVAHI_WATCH_IN) {
+    wd->listener = rtpmidid::poller.add_fd_in(wd->fd, callback);
+  } else if (wd->event & AVAHI_WATCH_OUT) {
+    wd->listener = rtpmidid::poller.add_fd_out(wd->fd, callback);
+  } else {
+    DEBUG("Other event: {}", wd->event);
+  }
+}
+
 /// Create a new watch for the specified file descriptor and for the specified
 /// events. More...
 AvahiWatch *poller_adapter_watch_new(const AvahiPoll *api, int fd,
@@ -129,54 +147,15 @@ AvahiWatch *poller_adapter_watch_new(const AvahiPoll *api, int fd,
   wd->fd = fd;
   wd->userdata = userdata;
   wd->callback = callback;
-  rtpmidid::mdns_rtpmidi_t *mdns_rtpmidid = current;
-  // static_cast<rtpmidid::mdns_rtpmidi_t *>(userdata);
-  // DEBUG("mdns {}", (void *)userdata);
-  // DEBUG("mdns {}", (void *)mdns_rtpmidid);
-
   wd->event = event;
-  if (event == AVAHI_WATCH_IN) {
-    mdns_rtpmidid->watch_in_poller =
-        rtpmidid::poller.add_fd_in(fd, [wd](int _) {
-          wd->callback(wd, wd->fd, AVAHI_WATCH_IN, wd->userdata);
-        });
-  } else if (event == AVAHI_WATCH_OUT) {
-    mdns_rtpmidid->watch_out_poller =
-        rtpmidid::poller.add_fd_in(fd, [wd](int _) {
-          wd->callback(wd, wd->fd, AVAHI_WATCH_OUT, wd->userdata);
-        });
-  } else {
-    DEBUG("Other event: {}", event);
-  }
-
+  attach_watch(wd);
   return wd;
 }
 
 /// Update the events to wait for. More...
 void poller_adapter_watch_update(AvahiWatch *wd, AvahiWatchEvent event) {
-  if (!current) {
-    WARNING("Got a watch_update without a current mdns_rtpmidi_t");
-    return;
-  }
-  rtpmidid::mdns_rtpmidi_t *mdns_rtpmidid = current;
-  // rtpmidid::mdns_rtpmidi_t *mdns_rtpmidid =
-  //     static_cast<rtpmidid::mdns_rtpmidi_t *>(wd->userdata);
-  //
-
   wd->event = event;
-  if (event == AVAHI_WATCH_IN) {
-    mdns_rtpmidid->watch_in_poller =
-        rtpmidid::poller.add_fd_in(wd->fd, [wd](int _) {
-          wd->callback(wd, wd->fd, AVAHI_WATCH_IN, wd->userdata);
-        });
-  } else if (event == AVAHI_WATCH_OUT) {
-    mdns_rtpmidid->watch_out_poller =
-        rtpmidid::poller.add_fd_in(wd->fd, [wd](int _) {
-          wd->callback(wd, wd->fd, AVAHI_WATCH_OUT, wd->userdata);
-        });
-  } else {
-    DEBUG("Other event: {}", event);
-  }
+  attach_watch(wd);
 }
 
 /// Return the events that happened. More...
@@ -186,12 +165,7 @@ AvahiWatchEvent poller_adapter_watch_get_events(AvahiWatch *w) {
 
 /// Free a watch. More...
 void poller_adapter_watch_free(AvahiWatch *w) {
-  // rtpmidid::poller.remove_fd(w->fd);
-  // WARNING("TODO! If its only at program end, no problem.");
-  if (current) {
-    current->watch_in_poller.stop();
-    current->watch_out_poller.stop();
-  }
+  w->listener.stop();
   // NOLINTNEXTLINE
   delete w;
 }
@@ -332,8 +306,6 @@ static void browse_callback(AvahiServiceBrowser *b, AvahiIfIndex interface,
 }
 
 rtpmidid::mdns_rtpmidi_t::mdns_rtpmidi_t() {
-  current = this;
-
   service_browser = nullptr;
   group = nullptr;
 
@@ -412,10 +384,7 @@ void rtpmidid::mdns_rtpmidi_t::close_avahi() {
   }
 }
 
-rtpmidid::mdns_rtpmidi_t::~mdns_rtpmidi_t() {
-  close_avahi();
-  current = nullptr;
-}
+rtpmidid::mdns_rtpmidi_t::~mdns_rtpmidi_t() { close_avahi(); }
 
 void rtpmidid::mdns_rtpmidi_t::client_callback(avahi_client_state_e state_) {
   AvahiClientState state = (AvahiClientState)state_;
@@ -476,12 +445,10 @@ void rtpmidid::mdns_rtpmidi_t::resolve_callback(
           data.host_name == nullptr ? "null" : data.host_name, data.port,
           avahi_errno, errmsg);
 
-    // We remove if it existed before. A resolver failure may be a timeout.
-    // Same address the FOUND branch would have used, or it will not match.
-    remove_event(
-        data.name,
-        remote_address(data.host_name, data.address, address_from_mdns),
-        std::to_string(data.port));
+    // A resolver failure is normally a timeout or a transient mDNS problem,
+    // not proof that the service is gone. Do not remove the peer: the existing
+    // endpoint and ALSA port must survive so the connection can recover (the
+    // silence timeout handles a peer that really disappeared).
   } break;
   case AVAHI_RESOLVER_FOUND: {
     if (!!(data.flags & AVAHI_LOOKUP_RESULT_OUR_OWN)) {
@@ -502,12 +469,11 @@ void rtpmidid::mdns_rtpmidi_t::resolve_callback(
     // platform did until now. address_from_mdns uses the address avahi just
     // resolved instead, for hosts where "<host>.local" does not resolve
     // (no nss-mdns).
-    // FIXME: address is not correct for interface (!), so is not unique, how to
-    // make unique? or filter on interface?
     discovered_remote(rtpmidid::remote_announcement_t{
         data.name,
         connect_to,
         data.port,
+        data.interface,
     });
   }
   }
@@ -536,7 +502,7 @@ void rtpmidid::mdns_rtpmidi_t::browse_callback(const browse_callback_s &data) {
       DEBUG("Received own announcement removal. Ignore.");
       return;
     }
-    removed_remote(data.name);
+    removed_remote(data.name, data.interface);
     break;
   case AVAHI_BROWSER_ALL_FOR_NOW:
   case AVAHI_BROWSER_CACHE_EXHAUSTED:
@@ -668,18 +634,93 @@ void rtpmidid::mdns_rtpmidi_t::unannounce_rtpmidi(const std::string &name,
 
 void rtpmidid::mdns_rtpmidi_t::discovered_remote(
     const remote_announcement_t &remote) {
-  discover_event(remote.name, remote.address, std::to_string(remote.port));
+  // A service is identified by (name, interface): the same service can have
+  // a different address on each interface, but on one interface a new address
+  // or port means the old endpoint moved. Replace it instead of accumulating
+  // stale endpoints, and do not re-announce an unchanged resolution (avahi
+  // resolves again on cache refreshes).
+  for (const auto &existing : remote_announcements) {
+    if (existing.name == remote.name &&
+        existing.interface == remote.interface &&
+        existing.address == remote.address && existing.port == remote.port) {
+      return; // Same service, same interface, same endpoint: nothing changed.
+    }
+  }
+
+  std::vector<remote_announcement_t> replaced;
+  for (auto it = remote_announcements.begin();
+       it != remote_announcements.end();) {
+    if (it->name == remote.name && it->interface == remote.interface) {
+      replaced.push_back(*it);
+      it = remote_announcements.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  // Only remove an old endpoint when no other interface still announces it.
+  for (const auto &old : replaced) {
+    auto still_announced =
+        std::any_of(remote_announcements.begin(), remote_announcements.end(),
+                    [&](const remote_announcement_t &other) {
+                      return other.name == old.name &&
+                             other.address == old.address &&
+                             other.port == old.port;
+                    });
+    if (!still_announced) {
+      remove_event(old.name, old.address, std::to_string(old.port));
+    }
+  }
+
+  // The same endpoint may already be known through another interface (same
+  // host name); announce it only once.
+  auto endpoint_already_known =
+      std::any_of(remote_announcements.begin(), remote_announcements.end(),
+                  [&](const remote_announcement_t &other) {
+                    return other.name == remote.name &&
+                           other.address == remote.address &&
+                           other.port == remote.port;
+                  });
+  if (!endpoint_already_known) {
+    discover_event(remote.name, remote.address, std::to_string(remote.port));
+  }
   remote_announcements.push_back(remote);
 }
 
-void rtpmidid::mdns_rtpmidi_t::removed_remote(const std::string &name) {
-  // We copy as remove modifies the original
-  auto remote_annoucements_copy{this->remote_announcements};
-  for (auto remote : remote_annoucements_copy) {
-    if (remote.name == name) {
-      remove_event(name, remote.address, std::to_string(remote.port));
-      remove_announcement(name, remote.address, remote.port);
+void rtpmidid::mdns_rtpmidi_t::removed_remote(const std::string &name,
+                                              int interface) {
+  std::vector<remote_announcement_t> removed;
+  for (auto it = remote_announcements.begin();
+       it != remote_announcements.end();) {
+    if (it->name == name && (interface < 0 || it->interface == interface)) {
+      removed.push_back(*it);
+      it = remote_announcements.erase(it);
+    } else {
+      ++it;
     }
+  }
+  for (size_t i = 0; i < removed.size(); i++) {
+    const auto &old = removed[i];
+    auto still_announced =
+        std::any_of(remote_announcements.begin(), remote_announcements.end(),
+                    [&](const remote_announcement_t &other) {
+                      return other.name == old.name &&
+                             other.address == old.address &&
+                             other.port == old.port;
+                    });
+    if (still_announced) {
+      continue; // Still known through another interface.
+    }
+    // When removing all interfaces, do not emit the same endpoint twice.
+    auto duplicate = std::any_of(removed.begin(), removed.begin() + i,
+                                 [&](const remote_announcement_t &previous) {
+                                   return previous.name == old.name &&
+                                          previous.address == old.address &&
+                                          previous.port == old.port;
+                                 });
+    if (duplicate) {
+      continue;
+    }
+    remove_event(old.name, old.address, std::to_string(old.port));
   }
 }
 

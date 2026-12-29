@@ -67,8 +67,8 @@ void rtpserverpeer_t::setup_connections() {
         server->midi_event(data, play_at);
       });
 
-  ck_event_connection =
-      peer->ck_event.connect([this](float) { rearm_ck_timeout(); });
+  activity_event_connection =
+      peer->activity_event.connect([this]() { on_activity(); });
 }
 
 rtpserverpeer_t::rtpserverpeer_t(rtpserverpeer_t &&other) {
@@ -80,9 +80,11 @@ rtpserverpeer_t::rtpserverpeer_t(rtpserverpeer_t &&other) {
 rtpserverpeer_t::~rtpserverpeer_t() {
   send_event_connection.disconnect();
   status_change_event_connection.disconnect();
-  ck_event_connection.disconnect();
+  activity_event_connection.disconnect();
   midi_event_connection.disconnect();
   timer_connection.disable();
+  probe_connection.disable();
+  probe_armed = false;
   DEBUG("rtpserverpeer_t::~rtpserverpeer_t({})", id);
   id = -2;
 }
@@ -113,6 +115,61 @@ void rtpserverpeer_t::rearm_ck_timeout() {
   arm_timer(server->ck_timeout, true);
 }
 
+void rtpserverpeer_t::on_activity() {
+  if (!peer || !peer->is_connected()) {
+    return; // The handshake timeout is absolute until CONNECTED
+  }
+  // Any packet proves the peer is alive. Avoid resetting the timer for every
+  // MIDI packet of a busy stream: only push the deadline when most of it has
+  // already elapsed.
+  auto now = std::chrono::steady_clock::now();
+  if (timer_is_ck_timeout && timer_armed &&
+      timer_deadline - now > server->ck_timeout * 3 / 4) {
+    return;
+  }
+  rearm_ck_timeout();
+}
+
+void rtpserverpeer_t::force_ck_check() {
+  if (!peer || !peer->is_connected()) {
+    return;
+  }
+  DEBUG("Network interface changed, probing peer '{}'", peer->remote_name);
+  // Ask the peer now instead of waiting for the periodic probe. Any answer is
+  // activity and restores the normal ck_timeout; silence lets the shortened
+  // timeout reap the old session so the peer can reconnect cleanly.
+  peer->send_ck0();
+  if (server && server->interface_change_timeout.count() > 0 &&
+      server->interface_change_timeout < server->ck_timeout) {
+    arm_timer(server->interface_change_timeout, true);
+  }
+}
+
+void rtpserverpeer_t::arm_probe() {
+  if (!server || server->ck_probe_interval.count() <= 0) {
+    return;
+  }
+  arm_probe_in(server->ck_probe_interval);
+}
+
+void rtpserverpeer_t::arm_probe_in(std::chrono::milliseconds delay) {
+  probe_connection.disable();
+  probe_deadline = std::chrono::steady_clock::now() + delay;
+  probe_armed = true;
+  auto keepalive = peer;
+  probe_connection = poller.add_timer_event(delay, [this, keepalive]() {
+    probe_armed = false;
+    if (!keepalive->is_connected()) {
+      return;
+    }
+    // If the peer is really there, its answer is activity and re-arms the
+    // silence timeout. If it is gone, no answer arrives and the timeout reaps
+    // it.
+    keepalive->send_ck0();
+    arm_probe();
+  });
+}
+
 rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
   DEBUG("rtpserverpeer_t::operator=({} -> {})", id, other.id);
   // We may be an existing peer being overwritten when erase() shifts the
@@ -123,10 +180,12 @@ rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
   // very object, while the assignment is running.
   this->send_event_connection.disconnect();
   this->status_change_event_connection.disconnect();
-  this->ck_event_connection.disconnect();
+  this->activity_event_connection.disconnect();
   this->midi_event_connection.disconnect();
   this->timer_connection.disable();
   this->timer_armed = false;
+  this->probe_connection.disable();
+  this->probe_armed = false;
   this->journal_timer.reset();
   this->peer.reset();
 
@@ -138,9 +197,10 @@ rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
 
   other.send_event_connection.disconnect();
   other.status_change_event_connection.disconnect();
-  other.ck_event_connection.disconnect();
+  other.activity_event_connection.disconnect();
   other.midi_event_connection.disconnect();
   other.timer_connection.disable();
+  other.probe_connection.disable();
   // Keep the original deadline: this object was moved (vector growth) and it
   // must not get a fresh timeout, or peers would never be reaped while the
   // peers vector keeps changing.
@@ -153,6 +213,15 @@ rtpserverpeer_t &rtpserverpeer_t::operator=(rtpserverpeer_t &&other) {
     arm_timer(remaining, other.timer_is_ck_timeout);
     other.timer_armed = false;
   }
+  if (other.probe_armed) {
+    auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        other.probe_deadline - std::chrono::steady_clock::now());
+    if (remaining < std::chrono::milliseconds(1)) {
+      remaining = std::chrono::milliseconds(1);
+    }
+    arm_probe_in(remaining);
+  }
+  other.probe_armed = false;
   other.id = -1;
 
   setup_connections();
@@ -171,7 +240,10 @@ void rtpserverpeer_t::status_change(rtppeer_t::status_e st) {
   server->status_change_event(peer, st);
   if (st == rtppeer_t::CONNECTED) {
     rearm_ck_timeout();
+    arm_probe();
   } else if (rtppeer_t::is_disconnected(st)) {
+    probe_connection.disable();
+    probe_armed = false;
     DEBUG("Remove from server the peer {}, status: {}", id, st);
     server->remove_peer(id);
   }

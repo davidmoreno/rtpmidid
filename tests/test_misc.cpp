@@ -19,8 +19,10 @@
 #include "./test_case.hpp"
 #include <avahi-common/address.h>
 #include <avahi-common/defs.h>
+#include <linux/rtnetlink.h>
 #include <rtpmidid/logger.hpp>
 #include <rtpmidid/mdns_rtpmidi.hpp>
+#include <rtpmidid/network_monitor.hpp>
 #include <unistd.h>
 
 void test_warning_once(void) {
@@ -88,10 +90,109 @@ void test_remote_address(void) {
   ASSERT_EQUAL(rtpmidid::remote_address(nullptr, nullptr, true), "");
 }
 
+void test_mdns_remote_announcement_changes() {
+  rtpmidid::mdns_rtpmidi_t mdns;
+  int discovered = 0;
+  int removed = 0;
+  std::string last_address;
+  std::string last_removed;
+  auto discover_connection = mdns.discover_event.connect(
+      [&](const std::string &, const std::string &address,
+          const std::string &) {
+        discovered++;
+        last_address = address;
+      });
+  auto remove_connection = mdns.remove_event.connect(
+      [&](const std::string &, const std::string &address,
+          const std::string &) {
+        removed++;
+        last_removed = address;
+      });
+
+  // An unchanged resolution (avahi refreshes) is not a new peer nor an event.
+  mdns.discovered_remote({"peer", "10.0.0.1", 5004, 1});
+  mdns.discovered_remote({"peer", "10.0.0.1", 5004, 1});
+  ASSERT_EQUAL(discovered, 1);
+  ASSERT_EQUAL(removed, 0);
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
+
+  // Same service on the same interface at a new address: the old endpoint is
+  // replaced, not accumulated.
+  mdns.discovered_remote({"peer", "10.0.0.2", 5004, 1});
+  ASSERT_EQUAL(discovered, 2);
+  ASSERT_EQUAL(removed, 1);
+  ASSERT_EQUAL(last_removed, "10.0.0.1");
+  ASSERT_EQUAL(last_address, "10.0.0.2");
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
+
+  // Another interface is another legitimate address for the same service.
+  mdns.discovered_remote({"peer", "10.0.0.9", 5004, 2});
+  ASSERT_EQUAL(discovered, 3);
+  ASSERT_EQUAL(removed, 1);
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 2);
+
+  // Removing the interface at 10.0.0.2 removes that endpoint, keeping the one
+  // still announced on the other interface.
+  mdns.removed_remote("peer", 1);
+  ASSERT_EQUAL(removed, 2);
+  ASSERT_EQUAL(last_removed, "10.0.0.2");
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
+  ASSERT_EQUAL(mdns.remote_announcements.front().address, "10.0.0.9");
+
+  // The same endpoint on two interfaces is announced once and survives the
+  // removal of one interface (disable wifi, keep wired).
+  mdns.discovered_remote({"other", "same.local", 5004, 1});
+  mdns.discovered_remote({"other", "same.local", 5004, 2});
+  ASSERT_EQUAL(discovered, 4);
+  ASSERT_EQUAL(removed, 2);
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 3);
+  mdns.removed_remote("other", 1);
+  ASSERT_EQUAL(removed, 2);
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 2);
+  mdns.removed_remote("other", 2);
+  ASSERT_EQUAL(removed, 3);
+  ASSERT_EQUAL(last_removed, "same.local");
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
+}
+
+void test_network_monitor_detects_link_and_address_changes() {
+  auto &monitor = rtpmidid::network_monitor();
+  int events = 0;
+  auto connection = monitor.interface_change_event.connect([&]() { events++; });
+
+  std::array<char, 128> buffer{};
+  auto fill = [&](uint16_t type) {
+    buffer.fill(0);
+    auto *header = reinterpret_cast<nlmsghdr *>(buffer.data());
+    header->nlmsg_len = NLMSG_HDRLEN;
+    header->nlmsg_type = type;
+  };
+
+  fill(RTM_NEWADDR);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 1);
+  fill(RTM_DELADDR);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 2);
+  fill(RTM_NEWLINK);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 3);
+  fill(RTM_DELLINK);
+  ASSERT_TRUE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 4);
+
+  // Other route-table messages are not interface changes.
+  fill(RTM_NEWROUTE);
+  ASSERT_FALSE(monitor.process_netlink_data(buffer.data(), NLMSG_HDRLEN));
+  ASSERT_EQUAL(events, 4);
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_warning_once),
       TEST(test_remote_address),
+      TEST(test_mdns_remote_announcement_changes),
+      TEST(test_network_monitor_detects_link_and_address_changes),
   };
 
   testcase.run(argc, argv);

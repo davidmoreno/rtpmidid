@@ -35,7 +35,7 @@ NoteOff): [architecture/recovery-journal.md](architecture/recovery-journal.md).
 | PT              | 9-15  | Payload type. Always 0x61. MIDI.                                                                                         |
 | Sequence number | 16-31 | Starts random, increase one on each packet. (%2^16). There is an extended one with 32 bits and rollovers.                |
 | Timestamp       | 32-63 | Time this packet was generated. On Apple midi the unit is 0.1 ms. (1^-4 seconds). Real RTPMIDI is at session connection. |
-| SSRC            | 64-96 | Random unique SSRC for this sender. Same for all the session.                                                            |
+| SSRC            | 64-96 | Random unique SSRC for this sender. Same for all the session; a new session (reconnect) uses a new SSRC.                 |
 
 Timestamp can be buffered to reduce jitter on the receive end, creating a
 continuous lag of a specific length.

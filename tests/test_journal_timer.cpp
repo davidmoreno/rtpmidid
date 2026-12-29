@@ -226,8 +226,8 @@ void test_guards_stop_when_the_peer_report_lags_behind() {
     if (seen_guard) {
       const uint16_t report = uint16_t(highest_received - 1);
       char packet[64];
-      snprintf(packet, sizeof packet, "FF FF 'RS' 0000 0000 00 00 %02X %02X",
-               report >> 8, report & 0xFF);
+      snprintf(packet, sizeof packet, "FF FF 'RS' %08X 00 00 %02X %02X",
+               peer.remote_ssrc, report >> 8, report & 0xFF);
       peer.data_ready(hex_to_bin(packet), rtpmidid::rtppeer_t::CONTROL_PORT);
     }
     rs_timer = poller.add_timer_event(2ms, rs_tick);

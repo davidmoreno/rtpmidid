@@ -34,6 +34,7 @@ enum event_e{
     WaitSendCK,
     LatencyMeasured,
     Timeout,
+    InterfaceChange,
     Connect,
 };
 

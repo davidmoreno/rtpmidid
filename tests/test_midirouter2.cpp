@@ -25,12 +25,14 @@
 #include "../src/settings.hpp"
 #include "../tests/test_case.hpp"
 #include "local_alsa_listener.hpp"
+#include "network_rtpmidi_client.hpp"
 #include "rtpmidid/rtppeer.hpp"
 #include "rtpmidid/udppeer.hpp"
 #include "test_utils.hpp"
 #include <memory>
 #include <rtpmidid/mdns_rtpmidi.hpp>
 #include <rtpmidid/rtpclient.hpp>
+#include <rtpmidid/rtpserver.hpp>
 
 using namespace std::chrono_literals;
 
@@ -384,11 +386,165 @@ void test_midirouter_alsa_listener_lifecycle() {
   INFO("Ok, disconnected 2, peer not exists");
 }
 
+/// A resolved endpoint added or removed while the ALSA port is in use must
+/// reach the live rtpclient, not sit in the listener's endpoint list forever.
+void test_alsa_listener_updates_live_client_endpoints() {
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+
+  std::shared_ptr<rtpmididns::aseq_t> aseq;
+  std::shared_ptr<rtpmididns::aseq_t> aseq_external;
+  try {
+    aseq = std::make_shared<rtpmididns::aseq_t>("Internal");
+    aseq_external = std::make_shared<rtpmididns::aseq_t>("External");
+  } catch (rtpmididns::alsa_connect_exception &exc) {
+    ERROR("ALSA CONNECT EXCEPTION: {}", exc.what());
+    INFO("Skipping test as ALSA is not available.");
+    return;
+  }
+
+  rtpmidid::udppeer_t test_control("localhost", 0);
+  auto initial_port = std::to_string(test_control.get_address().port());
+  auto alsanetwork = std::make_shared<rtpmididns::local_alsa_listener_t>(
+      "test", "localhost", initial_port, aseq);
+  router->add_peer(alsanetwork);
+  rtpmididns::aseq_t::port_t internal_device_port = {aseq->client_id,
+                                                     alsanetwork->alsaport};
+
+  auto external_port = aseq_external->create_port("ext");
+  rtpmididns::aseq_t::port_t external_device_port = {aseq_external->client_id,
+                                                     external_port};
+  disconnect_all_from_ports(aseq_external, {external_device_port});
+  disconnect_all_from_ports(aseq, {internal_device_port});
+
+  aseq_external->connect(internal_device_port, external_device_port);
+  poller_wait_until([&]() { return router->peers.size() == 2; });
+  ASSERT_EQUAL(router->peers.size(), 2);
+
+  auto worker_peer =
+      router->get_peer_by_id(alsanetwork->rtpmidiclientworker_peer_id);
+  auto *client =
+      dynamic_cast<rtpmididns::network_rtpmidi_client_t *>(worker_peer.get());
+  ASSERT_TRUE(client != nullptr);
+  ASSERT_EQUAL(client->peer->address_port_known.size(), 1);
+
+  alsanetwork->add_endpoint("127.0.0.1", "54321");
+  ASSERT_EQUAL(alsanetwork->endpoints.size(), 2);
+  ASSERT_EQUAL(client->peer->address_port_known.size(), 2);
+
+  alsanetwork->remove_endpoint("127.0.0.1", "54321");
+  ASSERT_EQUAL(alsanetwork->endpoints.size(), 1);
+  ASSERT_EQUAL(client->peer->address_port_known.size(), 1);
+  ASSERT_EQUAL(client->peer->address_port_known.front().port, initial_port);
+
+  aseq_external->disconnect(internal_device_port, external_device_port);
+  poller_wait_until([&]() { return router->peers.size() == 1; });
+  ASSERT_EQUAL(router->peers.size(), 1);
+}
+
+/// The ALSA port and its router connections must survive a network reconnect
+/// when the endpoint changes address (the wifi -> wired / peer moved case).
+/// The rtpclient session is re-established to the new endpoint through the
+/// same local_alsa_listener_t, without recreating the ALSA port or the
+/// network_rtpmidi_client peer.
+void test_alsa_port_survives_network_reconnect() {
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+
+  std::shared_ptr<rtpmididns::aseq_t> aseq;
+  std::shared_ptr<rtpmididns::aseq_t> aseq_external;
+  try {
+    aseq = std::make_shared<rtpmididns::aseq_t>("Internal");
+    aseq_external = std::make_shared<rtpmididns::aseq_t>("External");
+  } catch (rtpmididns::alsa_connect_exception &exc) {
+    ERROR("ALSA CONNECT EXCEPTION: {}", exc.what());
+    INFO("Skipping test as ALSA is not available.");
+    return;
+  }
+
+  auto server1 = std::make_unique<rtpmidid::rtpserver_t>("server1", "0");
+  server1->ck_probe_interval = 0ms;
+  auto port1 = std::to_string(server1->port());
+
+  auto alsanetwork = std::make_shared<rtpmididns::local_alsa_listener_t>(
+      "test", "127.0.0.1", port1, aseq);
+  router->add_peer(alsanetwork);
+  auto alsaport = alsanetwork->alsaport;
+  rtpmididns::aseq_t::port_t internal_device_port = {aseq->client_id, alsaport};
+
+  auto external_port = aseq_external->create_port("ext");
+  rtpmididns::aseq_t::port_t external_device_port = {aseq_external->client_id,
+                                                     external_port};
+  disconnect_all_from_ports(aseq_external, {external_device_port});
+  disconnect_all_from_ports(aseq, {internal_device_port});
+
+  aseq_external->connect(internal_device_port, external_device_port);
+  poller_wait_until([&]() { return router->peers.size() == 2; });
+  ASSERT_EQUAL(router->peers.size(), 2);
+  ASSERT_EQUAL(alsanetwork->connection_count, 1);
+
+  poller_wait_until(
+      [&]() {
+        return server1->peers.size() == 1 &&
+               server1->peers[0].peer->is_connected();
+      },
+      3000ms);
+  ASSERT_EQUAL(server1->peers.size(), 1);
+  ASSERT_EQUAL(server1->peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  auto worker_id = alsanetwork->rtpmidiclientworker_peer_id;
+  auto worker_peer = router->get_peer_by_id(worker_id);
+  ASSERT_TRUE(worker_peer != nullptr);
+  auto *client =
+      dynamic_cast<rtpmididns::network_rtpmidi_client_t *>(worker_peer.get());
+  ASSERT_TRUE(client != nullptr);
+  poller_wait_until([&]() { return client->peer->peer.is_connected(); },
+                    1000ms);
+  ASSERT_TRUE(client->peer->peer.is_connected());
+
+  // The remote reappears at another address/port: the new endpoint is added to
+  // the live client and the old one is removed, as mDNS would do.
+  auto server2 = std::make_unique<rtpmidid::rtpserver_t>("server2", "0");
+  server2->ck_probe_interval = 0ms;
+  auto port2 = std::to_string(server2->port());
+  alsanetwork->add_endpoint("127.0.0.1", port2);
+  ASSERT_EQUAL(alsanetwork->endpoints.size(), 2);
+  ASSERT_EQUAL(client->peer->address_port_known.size(), 2);
+
+  alsanetwork->remove_endpoint("127.0.0.1", port1);
+  ASSERT_EQUAL(alsanetwork->endpoints.size(), 1);
+
+  poller_wait_until(
+      [&]() {
+        return server2->peers.size() == 1 &&
+               server2->peers[0].peer->is_connected() &&
+               client->peer->peer.is_connected();
+      },
+      3000ms);
+  ASSERT_EQUAL(server2->peers.size(), 1);
+  ASSERT_EQUAL(server2->peers[0].peer->status,
+               rtpmidid::rtppeer_t::status_e::CONNECTED);
+
+  // No ALSA port, ALSA connection, router connection or client peer was
+  // recreated by the reconnect.
+  ASSERT_EQUAL(alsanetwork->alsaport, alsaport);
+  ASSERT_EQUAL(alsanetwork->connection_count, 1);
+  ASSERT_EQUAL(alsanetwork->rtpmidiclientworker_peer_id, worker_id);
+  ASSERT_EQUAL(router->peers.size(), 2);
+  ASSERT_TRUE(client->peer->peer.is_connected());
+  ASSERT_EQUAL(client->peer->control_address.port(), server2->port());
+
+  aseq_external->disconnect(internal_device_port, external_device_port);
+  poller_wait_until([&]() { return router->peers.size() == 1; });
+  ASSERT_EQUAL(router->peers.size(), 1);
+}
+
 // NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_send_receive_messages),
       TEST(test_midirouter_alsa_listener_lifecycle),
+      TEST(test_alsa_listener_updates_live_client_endpoints),
+      TEST(test_alsa_port_survives_network_reconnect),
   };
 
   testcase.run(argc, argv);

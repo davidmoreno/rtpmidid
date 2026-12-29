@@ -25,6 +25,7 @@
 #include <rtpmidid/iobytes.hpp>
 #include <rtpmidid/logger.hpp>
 #include <rtpmidid/network.hpp>
+#include <rtpmidid/network_monitor.hpp>
 #include <rtpmidid/poller.hpp>
 #include <rtpmidid/rtppeer.hpp>
 #include <rtpmidid/rtpserver.hpp>
@@ -49,6 +50,10 @@ rtpserver_t::rtpserver_t(std::string _name, const std::string &port)
         data_ready(iobytes, from, rtppeer_t::MIDI_PORT);
       });
 
+  interface_change_connection =
+      network_monitor().interface_change_event.connect(
+          [this]() { force_ck_checks(); });
+
   INFO("Listening RTP MIDI connections at {} / {}, with name: '{}'",
        control.get_address().to_string(), midi.get_address().to_string(), name);
 }
@@ -56,6 +61,7 @@ rtpserver_t::rtpserver_t(std::string _name, const std::string &port)
 // NOLINTNEXTLINE(bugprone-exception-escape)
 rtpserver_t::~rtpserver_t() {
   DEBUG("~rtpserver_t({})", name);
+  interface_change_connection.disconnect();
 
   // Must clear here, to be able to use the control and midi
   // sockets
@@ -106,7 +112,16 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
     auto initiator_id = buffer.read_uint32();
     buffer.position = buffer.start;
 
-    return find_peer_by_initiator_id(initiator_id, addr, port);
+    auto *peer = find_peer_by_initiator_id(initiator_id, addr, port);
+    if (!peer && command == rtppeer_t::IN) {
+      // A client reconnecting from the same source transport (same local
+      // port) with a fresh initiator token is restarting the same session, not
+      // adding a peer. Reuse it: parse_command_in() resets the stream when the
+      // token or SSRC changed, and the old peer is not left behind sending
+      // stale-SSRC packets while its CK timeout expires.
+      peer = find_peer_by_transport(addr, port);
+    }
+    return peer;
   }
   case rtppeer_t::BY: {
     buffer.position = buffer.start + 12;
@@ -134,6 +149,19 @@ rtpserverpeer_t *rtpserver_t::find_peer_by_packet(io_bytes_reader &buffer,
     DEBUG("Unknown COMMAND id {:X} / {:X}", int(command), buffer.start[1]);
     return nullptr;
   }
+}
+
+rtpserverpeer_t *
+rtpserver_t::find_peer_by_transport(const network_address_t &addr,
+                                    rtppeer_t::port_e port) {
+  auto control_port = peer_control_port(addr, port);
+  for (auto &peerdata : peers) {
+    if (peerdata.address.port() == control_port &&
+        peerdata.address.same_ip(addr)) {
+      return &peerdata;
+    }
+  }
+  return nullptr;
 }
 
 rtpserverpeer_t *rtpserver_t::find_peer_by_ssrc(uint32_t ssrc) {
@@ -243,6 +271,12 @@ void rtpserver_t::send_midi_to_all_peers(const io_bytes_reader &buffer,
                                          local_time_t play_at) {
   for (auto &speers : peers) {
     speers.peer->send_midi(buffer, play_at);
+  }
+}
+
+void rtpserver_t::force_ck_checks() {
+  for (auto &peer : peers) {
+    peer.force_ck_check();
   }
 }
 

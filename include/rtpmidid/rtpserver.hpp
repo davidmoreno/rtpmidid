@@ -49,8 +49,15 @@ public:
   /// Time a peer has to complete the two-port handshake before it is dropped.
   /// Public so tests can shorten it.
   std::chrono::milliseconds handshake_timeout{5000};
-  /// Silence (no CK and no status change) before a connected peer is dropped.
+  /// Silence (no valid packet at all) before a connected peer is dropped.
   std::chrono::milliseconds ck_timeout{60000};
+  /// How often to send a 'CK0' probe to each connected peer. 0 disables
+  /// active probes (the peer must still send something within ck_timeout).
+  std::chrono::milliseconds ck_probe_interval{10000};
+  /// Timeout for the immediate CK probe sent to connected peers when the
+  /// local network interfaces change. 0 keeps the normal ck_timeout.
+  std::chrono::milliseconds interface_change_timeout{5000};
+  rtpmidid::connection_t<> interface_change_connection;
   udppeer_t control;
   udppeer_t midi;
   udppeer_t::on_read_t::connection_t on_read_control;
@@ -65,6 +72,7 @@ public:
   void create_peer_from(io_bytes_reader &&buffer, const network_address_t &addr,
                         rtppeer_t::port_e port);
   void remove_peer(int peer_id);
+  void force_ck_checks();
 
   void send_midi_to_all_peers(const io_bytes_reader &bufer,
                               local_time_t play_at);
@@ -81,6 +89,8 @@ public:
   rtpserverpeer_t *find_peer_by_initiator_id(uint32_t initiator_id,
                                              const network_address_t &addr,
                                              rtppeer_t::port_e port);
+  rtpserverpeer_t *find_peer_by_transport(const network_address_t &addr,
+                                          rtppeer_t::port_e port);
   rtpserverpeer_t *find_peer_by_ssrc(uint32_t ssrc);
 };
 

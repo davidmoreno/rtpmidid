@@ -65,10 +65,18 @@ public:
   uint16_t local_base_port = 0;
   std::string local_base_port_str =
       "0"; // This can be changed before connec tto force a port
+  /// True when we picked the local port ourselves (configured "0"), so it can
+  /// be kept across reconnects and released back to ephemeral if it fails.
+  bool local_base_port_auto = false;
 
   uint8_t ck_count = 0;
   rtppeer_t::send_event_t::connection_t send_connection;
   rtppeer_t::ck_event_t::connection_t ck_connection;
+  /// React to a peer disconnect (BY/NO) while connected so we start the
+  /// reconnect immediately instead of waiting for the next CK timeout.
+  rtppeer_t::status_change_event_t::connection_t peer_status_connection;
+  /// Restart the CK phase when the local network interfaces change.
+  signal_t<>::connection_t interface_change_connection;
 
   rtppeer_t::status_change_event_t::connection_t
       control_connected_event_connection;
@@ -106,6 +114,8 @@ public:
   void add_server_address(const std::string &address, const std::string &port);
   void add_server_addresses(
       const std::vector<rtpmidid::rtpclient_t::endpoint_t> &endpoints);
+  void remove_server_address(const std::string &address,
+                             const std::string &port);
   void connect();
 };
 } // namespace rtpmidid

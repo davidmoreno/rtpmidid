@@ -50,12 +50,23 @@ stateDiagram
     SendCkShort --> DisconnectBecauseCKTimeout: Timeout
 
     WaitSendCkShort --> SendCkShort: SendCK
+    WaitSendCkShort --> DisconnectBecauseCKTimeout: Timeout
+
+    # A network interface change restarts the short CK phase immediately, so a
+    # broken path is detected without waiting for the long period.
+    SendCkShort --> SendCkShort: InterfaceChange
+    WaitSendCkShort --> SendCkShort: InterfaceChange
+    WaitSendCkLong --> SendCkShort: InterfaceChange
+    SendCkLong --> SendCkShort: InterfaceChange
 
     SendCkLong --> WaitSendCkLong: WaitSendCK
     SendCkLong --> DisconnectBecauseCKTimeout: Timeout
     WaitSendCkLong --> SendCkLong: SendCK
+    WaitSendCkLong --> DisconnectBecauseCKTimeout: Timeout
 
-    DisconnectBecauseCKTimeout --> ConnectControl: ConnectFailed
+    # On timeout or peer disconnect, retry all known endpoints now (which
+    # re-resolves DNS); if they all fail, Error backs off reconnect_timeout.
+    DisconnectBecauseCKTimeout --> TryConnectToAllKnownDNS: ConnectFailed
 
     Error --> TryConnectToAllKnownDNS: Connect
     TryConnectToAllKnownDNS --> PrepareNextDNS: Connect

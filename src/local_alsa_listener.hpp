@@ -60,7 +60,9 @@ public:
   mididata_to_alsaevents_t mididata_encoder;
 
   midipeer_id_t rtpmidiclientworker_peer_id = MIDIPEER_ID_INVALID;
-  // std::shared_ptr<rtpmidid::rtpclient_t> rtpclient;
+  /// Active client for this listener, if ALSA is currently subscribed. Weak:
+  /// the router (via network_rtpmidi_client_t) owns it.
+  std::weak_ptr<rtpmidid::rtpclient_t> worker;
   rtpmidid::rtppeer_t::status_change_event_t status_change_event_connection;
 
   local_alsa_listener_t(const std::string &name, const std::string &hostname,
@@ -73,6 +75,7 @@ public:
   json_t status() override;
 
   void add_endpoint(const std::string &hostname, const std::string &port);
+  void remove_endpoint(const std::string &hostname, const std::string &port);
   void connect_to_remote_server(const std::string &portname);
   void disconnect_from_remote_server();
 

@@ -146,6 +146,7 @@ void rtppeer_t::data_ready(io_bytes_reader &&buffer, port_e port) {
       parse_feedback(buffer);
     } else {
       buffer.print_hex(true);
+      return;
     }
   } else {
     if (is_command(buffer)) {
@@ -154,6 +155,7 @@ void rtppeer_t::data_ready(io_bytes_reader &&buffer, port_e port) {
       parse_midi(buffer);
     }
   }
+  activity_event();
 }
 
 bool rtppeer_t::is_command(io_bytes_reader &pb) {
@@ -280,7 +282,7 @@ void rtppeer_t::parse_command_in(io_bytes_reader &buffer, port_e port) {
     // A new remote SSRC is a new stream. A rename alone is not: the notes of
     // the same stream are still sounding and must not be silenced by a cosmetic
     // change.
-    if (new_remote_ssrc != remote_ssrc) {
+    if (new_remote_ssrc != remote_ssrc || new_initiator_id != initiator_id) {
       reset_session();
     }
   }
@@ -391,8 +393,16 @@ void rtppeer_t::parse_command_no(io_bytes_reader &buffer, port_e port) {
 }
 
 void rtppeer_t::parse_command_ck(io_bytes_reader &buffer, port_e port) {
-  // auto ssrc =
-  buffer.read_uint32();
+  auto ssrc = buffer.read_uint32();
+  if (ssrc != remote_ssrc) {
+    // Typically a stale peer from the previous session, still alive on the
+    // remote side until its timeout, sending to our reused local port.
+    WARNING_RATE_LIMIT(30,
+                       "Ignoring CK from unknown remote SSRC {:04X} (expected "
+                       "{:04X})",
+                       ssrc, remote_ssrc);
+    return;
+  }
   auto count = buffer.read_uint8();
   // padding / unused 24 bits
   buffer.read_uint8();
@@ -429,7 +439,13 @@ void rtppeer_t::parse_command_ck(io_bytes_reader &buffer, port_e port) {
          latency / 10.0);
     // No need to send message
     stats.add_stat(std::chrono::nanoseconds((int)latency * 100));
-    ck_event(float(latency) / 10.0f);
+    // This is the answer to a CK0 the *other* side initiated. Only report it
+    // to listeners when we are not waiting for the answer to our own CK0: the
+    // connection state machine must not mistake a server-initiated probe for
+    // the response to its own check.
+    if (!waiting_ck) {
+      ck_event(float(latency) / 10.0f);
+    }
     return;
   }
   default:
@@ -491,7 +507,15 @@ void rtppeer_t::parse_feedback(io_bytes_reader &buffer) {
   // Apple's journal feedback packet: 0xFFFF, 'RS', SSRC (4 octets), and the
   // extended sequence number of the most recently received packet as a 32 bit
   // value. Reading only 16 bits here (as this used to) always yields 0.
-  buffer.position = buffer.start + 8;
+  buffer.position = buffer.start + 4;
+  auto ssrc = buffer.read_uint32();
+  if (ssrc != remote_ssrc) {
+    WARNING_RATE_LIMIT(30,
+                       "Ignoring RS from unknown remote SSRC {:04X} (expected "
+                       "{:04X})",
+                       ssrc, remote_ssrc);
+    return;
+  }
   auto remote_seq_nr_ack = buffer.read_uint32();
   seq_nr_ack = uint16_t(remote_seq_nr_ack & 0xFFFF);
   recovery_journal.feedback_in(remote_seq_nr_ack);
@@ -607,9 +631,10 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
   const auto remote_timestamp = buffer.read_uint32();
   auto remote_ssrc = buffer.read_uint32(); // SSRC
   if (remote_ssrc != this->remote_ssrc) {
-    WARNING("Got message for unknown remote SSRC on this port. (from {:04X}, "
-            "I'm {:04X})",
-            remote_ssrc, this->remote_ssrc);
+    WARNING_RATE_LIMIT(30,
+                       "Got message for unknown remote SSRC on this port. "
+                       "(from {:04X}, expected {:04X})",
+                       remote_ssrc, this->remote_ssrc);
     return;
   }
 

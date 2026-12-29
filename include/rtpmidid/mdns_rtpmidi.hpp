@@ -56,6 +56,10 @@ struct remote_announcement_t {
   std::string name;
   std::string address;
   int port;
+  /// Avahi interface index the service was resolved on (-1 when unknown).
+  /// With several interfaces a service can have a different address on each,
+  /// so an address change is only an address change on the same interface.
+  int interface = -1;
 };
 
 class mdns_rtpmidi_t {
@@ -75,8 +79,6 @@ public:
       discover_event;
   signal_t<const std::string &, const std::string &, const std::string &>
       remove_event;
-  poller_t::listener_t watch_in_poller;
-  poller_t::listener_t watch_out_poller;
   poller_t::timer_t reconnect_timer;
   int announce_suffix = 0;
 
@@ -99,7 +101,9 @@ public:
   void unannounce_rtpmidi(const std::string &name, const int32_t port);
 
   void discovered_remote(const remote_announcement_t &remote);
-  void removed_remote(const std::string &name);
+  /// Remove the announcements of a service. With `interface >= 0` only the
+  /// announcements resolved on that interface are removed; -1 removes all.
+  void removed_remote(const std::string &name, int interface = -1);
 
   // Can be a local or remote (address="" for local)
   void remove_announcement(const std::string &name, const std::string &address,

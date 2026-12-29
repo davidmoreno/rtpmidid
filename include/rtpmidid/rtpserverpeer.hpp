@@ -40,7 +40,7 @@ public:
 
   rtppeer_t::send_event_t::connection_t send_event_connection;
   rtppeer_t::status_change_event_t::connection_t status_change_event_connection;
-  rtppeer_t::ck_event_t::connection_t ck_event_connection;
+  rtppeer_t::activity_event_t::connection_t activity_event_connection;
 
   rtppeer_t::midi_event_t::connection_t midi_event_connection;
 
@@ -50,6 +50,13 @@ public:
   std::chrono::steady_clock::time_point timer_deadline;
   bool timer_armed = false;
   bool timer_is_ck_timeout = false;
+
+  /// Periodic server-initiated 'CK0' probe while connected. Same move rules
+  /// as `timer_connection`: `probe_deadline` keeps the schedule across a
+  /// vector reallocation.
+  poller_t::timer_t probe_connection;
+  std::chrono::steady_clock::time_point probe_deadline;
+  bool probe_armed = false;
 
 public:
   rtpserverpeer_t(io_bytes_reader &&buffer, const network_address_t &addr,
@@ -64,5 +71,9 @@ public:
   void status_change(rtppeer_t::status_e st);
   void arm_timer(std::chrono::milliseconds delay, bool is_ck_timeout);
   void rearm_ck_timeout();
+  void on_activity();
+  void force_ck_check();
+  void arm_probe();
+  void arm_probe_in(std::chrono::milliseconds delay);
 };
 } // namespace rtpmidid
