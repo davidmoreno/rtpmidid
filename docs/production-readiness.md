@@ -153,14 +153,29 @@ soak test still pending).
 
 ### 5. Hardening and CI
 
-- [ ] Fuzz the RTP-MIDI parser (packet header, MIDI list, journal chapters) and
+- [x] Fuzz the RTP-MIDI parser (packet header, MIDI list, journal chapters) and
       the Apple control packet parser; add corpus tests for malformed input.
-- [ ] Run ASan/UBSan in CI; keep the existing ctest suite green.
-- [ ] Bound every allocation driven by network data (packet buffer, SysEx
-      reassembly, journal lists, peer tables).
+      `tests/test_fuzz.cpp` does deterministic mutation fuzzing over all of
+      them (and packet helpers), plus random inputs and stateful peer batches.
+      Coverage-guided Clang/libFuzzer targets live in `tests/fuzz_*.cpp` with
+      seed corpora (`tests/fuzz_corpus/`) and a protocol dictionary
+      (`tests/fuzz_rtpmidi.dict`), including the stateful `fuzz_session` target
+      for connect/bad-SSRC/journal/reconnect sequences; `make fuzz-libfuzzer`
+      builds and runs them (CI smoke-runs all targets for 5 s each). Long
+      campaigns run with `make fuzz` (alias for `fuzz-libfuzzer`,
+      `LIBFUZZER_SECONDS=... LIBFUZZER_JOBS=...`), which handles parallel
+      workers, crash/hang artifacts and RSS limits. See `docs/FUZZING.md`.
+- [ ] Run ASan/UBSan in CI; keep the existing ctest suite green. (Run locally
+      with `-DCMAKE_CXX_FLAGS=-fsanitize=address`: 19/19 tests clean.)
+- [x] Bound every allocation driven by network data (packet buffer, SysEx
+      reassembly, journal lists, peer tables): SysEx cap 4 MiB and server peer
+      cap 64 (both configurable in `default.ini`), control-socket client cap
+      32, mDNS remote/peer/endpoint caps, playout sample/deadline caps 4096,
+      and `handshake_timeout` reaps half-open `IN` handshakes.
 - [ ] Review control socket permissions and JSON-RPC input handling
       (`src/control_socket.cpp`); document that it must not be exposed
-      untrusted.
+      untrusted. (Concurrent clients are now capped; permissions/trust docs
+      still pending.)
 - [ ] Add a CI check for `clang-format --dry-run -Werror` and build docs/tests.
 - [ ] Document security posture: no auth/encryption in RTP-MIDI, firewall port
       5004, trusted LAN only.

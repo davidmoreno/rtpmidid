@@ -40,6 +40,9 @@ help:
 	@echo " packages-extras -- Build packages including libraries, dbgsyms and source RPMs"
 	@echo " test      -- Runs all test"
 	@echo " test-no-journaling -- Runs tests with journaling compiled out"
+	@echo " fuzz      -- Alias for fuzz-libfuzzer"
+	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
+	@echo "                  (LIBFUZZER_SECONDS=30 LIBFUZZER_JOBS=$(JOBS) LIBFUZZER_ARGS=...)"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
 	@echo " man       -- Generate man pages"
 	@echo
@@ -134,6 +137,58 @@ test: build-test
 	cd build &&	cmake .. -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -G "Unix Makefiles" $(CMAKE_EXTRA_ARGS)
 	cd build/tests && make -j
 	cd build/tests && CTEST_OUTPUT_ON_FAILURE=1 make test
+
+.PHONY: build-libfuzzer
+build-libfuzzer:
+	@mkdir -p build-libfuzzer
+	@echo "Configuring Clang/libFuzzer build (log: build-libfuzzer/configure.log)..."
+	@cd build-libfuzzer && cmake .. $(CMAKE_EXTRA_ARGS) -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_FLAGS="-O1 -g" -DENABLE_TESTS=OFF -DLIBS_ONLY=ON -DENABLE_LIBFUZZER=ON -DENABLE_PCH=OFF > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
+	@echo "Building Clang/libFuzzer targets (log: build-libfuzzer/build.log)..."
+	@cmake --build build-libfuzzer -j$(JOBS) > build-libfuzzer/build.log 2>&1 || { tail -60 build-libfuzzer/build.log; exit 1; }
+	@echo "Build OK."
+
+LIBFUZZER_SECONDS ?= 30
+LIBFUZZER_JOBS ?= $(JOBS)
+LIBFUZZER_ARGS ?=
+
+.PHONY: fuzz-libfuzzer
+fuzz-libfuzzer: build-libfuzzer
+	@rm -rf build-libfuzzer/corpus build-libfuzzer/artifacts build-libfuzzer/logs
+	@mkdir -p build-libfuzzer/corpus build-libfuzzer/artifacts build-libfuzzer/logs
+	@cp -r tests/fuzz_corpus/. build-libfuzzer/corpus/
+	@cd build-libfuzzer && \
+	for target in fuzz_rtppeer_midi fuzz_rtppeer_control fuzz_session fuzz_journal fuzz_packet; do \
+	  case $$target in \
+	    fuzz_rtppeer_midi) corpus_dir=rtppeer_midi ;; \
+	    fuzz_rtppeer_control) corpus_dir=rtppeer_control ;; \
+	    fuzz_session) corpus_dir=session ;; \
+	    fuzz_journal) corpus_dir=journal ;; \
+	    fuzz_packet) corpus_dir=packet ;; \
+	  esac; \
+	  if [ -x ./$$target ]; then \
+	    printf "%-22s ... " "$$target"; \
+	    if LD_LIBRARY_PATH=$$PWD/lib ./$$target -dict=../tests/fuzz_rtpmidi.dict \
+	      -use_value_profile=1 -max_len=4096 \
+	      -max_total_time=$(LIBFUZZER_SECONDS) \
+	      -jobs=$(LIBFUZZER_JOBS) -workers=$(LIBFUZZER_JOBS) \
+	      -artifact_prefix=artifacts/$$target- \
+	      $(LIBFUZZER_ARGS) corpus/$$corpus_dir > logs/$$target.log 2>&1; then \
+	      echo "OK"; \
+	    else \
+	      status=$$?; echo "FAILED (exit $$status)"; \
+	      echo "  Log: build-libfuzzer/logs/$$target.log"; \
+	      echo "  Artifacts: build-libfuzzer/artifacts/"; \
+	      ls -1 artifacts/$$target-* 2>/dev/null | sed "s|^|    |" || true; \
+	      tail -30 logs/$$target.log | sed "s|^|  |"; \
+	      exit $$status; \
+	    fi; \
+	  fi; \
+	done
+	@echo "All coverage-guided targets OK."
+	@echo "Logs: build-libfuzzer/logs/  Artifacts: build-libfuzzer/artifacts/  Corpus: build-libfuzzer/corpus/"
+
+.PHONY: fuzz
+fuzz: fuzz-libfuzzer
 
 .PHONY: test-no-journaling
 test-no-journaling:

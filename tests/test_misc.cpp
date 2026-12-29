@@ -153,6 +153,16 @@ void test_mdns_remote_announcement_changes() {
   ASSERT_EQUAL(removed, 3);
   ASSERT_EQUAL(last_removed, "same.local");
   ASSERT_EQUAL(mdns.remote_announcements.size(), 1);
+
+  // mDNS is unauthenticated: the remote announcement table is capped.
+  mdns.remote_announcements.clear();
+  mdns.max_remote_announcements = 2;
+  const int discovered_before_cap = discovered;
+  mdns.discovered_remote({"cap1", "10.0.0.1", 5004, 1});
+  mdns.discovered_remote({"cap2", "10.0.0.2", 5004, 1});
+  mdns.discovered_remote({"cap3", "10.0.0.3", 5004, 1});
+  ASSERT_EQUAL(mdns.remote_announcements.size(), 2);
+  ASSERT_EQUAL(discovered, discovered_before_cap + 2);
 }
 
 void test_network_monitor_detects_link_and_address_changes() {

@@ -3,6 +3,11 @@ target_link_libraries(test_rtppeer rtpmidid-shared)
 target_link_libraries(test_rtppeer ${FMT_LIBRARIES})
 add_test(NAME test_rtppeer COMMAND test_rtppeer)
 
+add_executable(test_fuzz test_fuzz.cpp test_utils.cpp)
+target_link_libraries(test_fuzz rtpmidid-shared -pthread)
+target_link_libraries(test_fuzz ${FMT_LIBRARIES})
+add_test(NAME test_fuzz COMMAND test_fuzz)
+
 if (LIBRTPMIDID_ENABLE_JOURNALING)
   add_executable(test_journal test_journal.cpp test_utils.cpp)
   target_link_libraries(test_journal rtpmidid-shared)

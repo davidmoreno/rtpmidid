@@ -25,3 +25,14 @@ jobs:
         run: cmake --build build -j$(nproc)
       - name: Test
         run: cd build && ctest --output-on-failure
+
+  libfuzzer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v2
+        with:
+          fetch-depth: 0  # git describe needs the tags
+      - name: Install dependencies
+        run: sudo apt update && sudo apt install -f -y clang pkg-config libavahi-client-dev cmake git make
+      - name: Build and smoke-run libFuzzer targets
+        run: make fuzz-libfuzzer LIBFUZZER_SECONDS=5

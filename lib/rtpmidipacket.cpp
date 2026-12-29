@@ -54,6 +54,9 @@ midi_event_list_t packet_midi_t::get_midi_events() {
 }
 
 size_t midi_event_t::get_event_size() {
+  if (size == 0 || data == nullptr) {
+    return 0;
+  }
   // guess event size
   auto event_no_channel = data[0] & 0xF0;
   size_t ev_size = 1;

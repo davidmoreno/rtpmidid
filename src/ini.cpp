@@ -19,7 +19,9 @@
 #include "ini.hpp"
 #include "settings.hpp"
 #include "stringpp.hpp"
+#include <cctype>
 #include <fstream>
+#include <limits>
 #include <rtpmidid/exceptions.hpp>
 #include <rtpmidid/logger.hpp>
 #include <unistd.h>
@@ -38,6 +40,54 @@ static double parse_ini_double(const std::string &filename, int lineno,
   } catch (const std::exception &) {
     throw rtpmidid::ini_exception(filename, lineno, "Invalid number: {}",
                                   value);
+  }
+}
+
+static size_t parse_ini_size(const std::string &filename, int lineno,
+                             const std::string &value) {
+  try {
+    size_t used = 0;
+    auto number = std::stoull(value, &used);
+    std::string suffix = trim_copy(value.substr(used));
+    for (auto &c : suffix) {
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    }
+    size_t multiplier = 1;
+    if (suffix.empty() || suffix == "b") {
+      multiplier = 1;
+    } else if (suffix == "k" || suffix == "kb" || suffix == "kib") {
+      multiplier = 1024;
+    } else if (suffix == "m" || suffix == "mb" || suffix == "mib") {
+      multiplier = 1024 * 1024;
+    } else if (suffix == "g" || suffix == "gb" || suffix == "gib") {
+      multiplier = 1024 * 1024 * 1024;
+    } else {
+      throw std::invalid_argument("invalid suffix");
+    }
+    if (number == 0 ||
+        number > std::numeric_limits<size_t>::max() / multiplier) {
+      throw std::invalid_argument("out of range");
+    }
+    return size_t(number) * multiplier;
+  } catch (const std::exception &) {
+    throw rtpmidid::ini_exception(filename, lineno, "Invalid size: {}", value);
+  }
+}
+
+static size_t parse_ini_count(const std::string &filename, int lineno,
+                              const std::string &value) {
+  try {
+    size_t used = 0;
+    auto number = std::stoull(value, &used);
+    if (used != value.size()) {
+      throw std::invalid_argument("trailing characters");
+    }
+    if (number == 0 || number > std::numeric_limits<size_t>::max()) {
+      throw std::invalid_argument("out of range");
+    }
+    return size_t(number);
+  } catch (const std::exception &) {
+    throw rtpmidid::ini_exception(filename, lineno, "Invalid count: {}", value);
   }
 }
 
@@ -149,6 +199,10 @@ void IniReader::parse_line(const std::string &origline) {
       settings->control_filename = value;
     } else if (key == "log_level") {
       settings->log_level = rtpmidid::str_to_log_level(value);
+    } else if (key == "max_sysex_bytes") {
+      settings->max_sysex_bytes = parse_ini_size(filename, lineno, value);
+    } else if (key == "max_peers") {
+      settings->max_peers = parse_ini_count(filename, lineno, value);
     } else {
       throw rtpmidid::ini_exception(filename, lineno, "Invalid key: {}", key);
     }

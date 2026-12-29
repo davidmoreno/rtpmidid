@@ -46,6 +46,8 @@ public:
 
   std::shared_ptr<midirouter_t> router;
   std::shared_ptr<aseq_t> aseq;
+  /// Maximum number of remote mDNS peers that can create local ALSA ports.
+  size_t max_peers = 64;
   std::vector<known_remote_peer_t> peers;
 
   rtpmidi_remote_handler_t(std::shared_ptr<midirouter_t>,

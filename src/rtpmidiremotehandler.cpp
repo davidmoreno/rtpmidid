@@ -40,6 +40,7 @@ rtpmidi_remote_handler_t::rtpmidi_remote_handler_t(
   remove_connection = rtpmididns::mdns->remove_event.connect(
       [this](const std::string &name, const std::string &hostname,
              const std::string &port) { remove_peer(name, hostname, port); });
+  max_peers = settings.max_peers;
 }
 
 void rtpmidi_remote_handler_t::discover_peer(const std::string &name,
@@ -64,6 +65,12 @@ void rtpmidi_remote_handler_t::discover_peer(const std::string &name,
       DEBUG("Reuse peer=\"{}\"", fullname);
       return;
     }
+  }
+
+  if (peers.size() >= max_peers) {
+    WARNING_RATE_LIMIT(30, "Too many remote mDNS peers ({}), ignoring {}",
+                       peers.size(), fullname);
+    return;
   }
 
   DEBUG("New peer=\"{}\"", fullname);

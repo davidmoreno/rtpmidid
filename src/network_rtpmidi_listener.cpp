@@ -36,6 +36,8 @@ network_rtpmidi_listener_t::network_rtpmidi_listener_t(
     const std::string &name, const std::string &udp_port)
     : name_(name), server(name, udp_port) {
   server.playout_config = settings.playout;
+  server.max_peers = settings.max_peers;
+  server.max_sysex_bytes = settings.max_sysex_bytes;
   if (mdns)
     mdns->announce_rtpmidi(name, server.port());
 

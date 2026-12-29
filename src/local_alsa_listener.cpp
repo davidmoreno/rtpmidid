@@ -106,6 +106,13 @@ void local_alsa_listener_t::add_endpoint(const std::string &hostname,
   }
 
   if (!exists) {
+    if (endpoints.size() >= max_endpoints) {
+      WARNING_RATE_LIMIT(30,
+                         "Too many endpoints for peer {} ({}), ignoring "
+                         "{}:{}",
+                         remote_name, endpoints.size(), hostname, port);
+      return;
+    }
     endpoints.push_back(rtpmidid::rtpclient_t::endpoint_t{hostname, port});
     // A live connection must learn about a new resolved address (for example
     // an mDNS peer that moved) or it would retry the old address forever.
@@ -148,6 +155,7 @@ void local_alsa_listener_t::connect_to_remote_server(
   auto rtpclient = std::make_shared<rtpmidid::rtpclient_t>(portname);
   worker = rtpclient;
   rtpclient->peer.configure_playout(settings.playout);
+  rtpclient->peer.max_sysex_bytes = settings.max_sysex_bytes;
 
   rtpmidiclientworker_peer_id =
       router->add_peer(make_network_rtpmidi_client(rtpclient));

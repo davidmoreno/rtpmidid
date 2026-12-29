@@ -114,6 +114,8 @@ void rtppeer_t::reset() {
   remote_name = "";
   remote_ssrc = 0;
   initiator_id = 0;
+  running_status = 0;
+  sysex.clear();
   // A session must not end with notes sounding: if we believe a note is on, its
   // NoteOff either never arrived or never will. This covers disconnects,
   // network deaths and the peer going away, as every teardown path ends here.
@@ -536,8 +538,11 @@ int rtppeer_t::next_midi_packet_length(io_bytes_reader &buffer) {
   } else if (0x80 <= status && status < 0xF0) { // Voice Category messages
     running_status = status;  // update the runnning status state.
   } else if (status < 0x80) { // Abbreviated commands
-    status = running_status;  // use the running status state
-    length = -1;              // and are 1 byte shorter.
+    if (running_status == 0) {
+      throw bad_midi_packet("Data byte without running status");
+    }
+    status = running_status; // use the running status state
+    length = -1;             // and are 1 byte shorter.
   }
 
   auto first_byte_f0 = status & 0xF0;
@@ -579,6 +584,9 @@ int rtppeer_t::next_midi_packet_length(io_bytes_reader &buffer) {
     case 0xF4: // SysEX continue
       length = 2;
       auto byte = buffer.position + 1;
+      if (byte >= buffer.end) {
+        throw bad_midi_packet("Unexpected SysEx packet end");
+      }
       while ((*byte & 0x80) == 0x00) {
         byte++;
         if (byte >= buffer.end) {
@@ -606,6 +614,9 @@ int rtppeer_t::read_delta_time(io_bytes_reader &buffer, uint32_t &delta_time) {
   delta_time = delta_byte & 0x7F;
   // Just look for first bit that will mark if more bytes
   while ((delta_byte & 0x80) != 0x00) {
+    if (nb_read >= 4) {
+      throw bad_midi_packet("Delta time longer than 4 octets");
+    }
     delta_byte = buffer.read_uint8();
     delta_time <<= 7;
     delta_time |= delta_byte & 0x7F;
@@ -615,6 +626,9 @@ int rtppeer_t::read_delta_time(io_bytes_reader &buffer, uint32_t &delta_time) {
 }
 
 void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
+  if (buffer.size() < 12) {
+    throw bad_midi_packet("RTP MIDI packet too short");
+  }
   // Capture arrival before parsing anything: this is the ingress time used by
   // the playout timing decisions and stats.
   const auto arrival = now_local();
@@ -676,8 +690,15 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
 
   uint32_t cumulative_delta = 0;
   if ((header & 0x20) != 0) {
+    if (remaining <= 0) {
+      throw bad_midi_packet("Delta time with empty MIDI list");
+    }
     uint32_t delta_time = 0;
-    remaining -= read_delta_time(buffer, delta_time);
+    auto delta_len = read_delta_time(buffer, delta_time);
+    if (delta_len > remaining) {
+      throw bad_midi_packet("Delta time exceeds MIDI list");
+    }
+    remaining -= delta_len;
     cumulative_delta += delta_time;
   }
   if ((header & 0x10) != 0) {
@@ -706,11 +727,17 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
     }
   };
 
-  while (remaining) {
+  while (remaining > 0) {
     length = next_midi_packet_length(buffer);
-    if (length == 0) {
+    if (length <= 0) {
       throw bad_midi_packet(
           FMT::format("Unexpected MIDI data: {}", *buffer.position).c_str());
+    }
+    if (length > remaining) {
+      throw bad_midi_packet(
+          FMT::format("MIDI event length {} exceeds the {} octets left", length,
+                      remaining)
+              .c_str());
     }
     buffer.check_enough(length);
     // DEBUG("Remaining {}, length for this packet: {}", remaining, length);
@@ -735,11 +762,15 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
     // DEBUG("Remaining: {}, size: {}, left: {}", remaining, buffer.size(),
     //       buffer.size() - buffer.pos());
 
-    if (remaining) {
+    if (remaining > 0) {
       // DEBUG("Packet with several midi events. {} bytes remaining",
       // remaining); Skip delta
       uint32_t delta_time = 0;
-      remaining -= read_delta_time(buffer, delta_time);
+      auto delta_len = read_delta_time(buffer, delta_time);
+      if (delta_len > remaining) {
+        throw bad_midi_packet("Delta time exceeds MIDI list");
+      }
+      remaining -= delta_len;
       cumulative_delta += delta_time;
       // DEBUG("Skip delta_time: {}", delta_time);
     }
@@ -749,8 +780,26 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
 void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
                             local_time_t arrival,
                             uint32_t cumulative_delta_ticks) {
+  if (length < 1) {
+    throw bad_sysex_exception("SysEx with empty payload");
+  }
   // buffer.print_hex();
   auto last_byte = *(buffer.position + length - 1);
+
+  auto append_sysex = [&](const uint8_t *first, const uint8_t *last) {
+    if (first > last || first < buffer.start || last > buffer.end) {
+      throw bad_sysex_exception("Invalid SysEx slice");
+    }
+    const size_t add = size_t(last - first);
+    if (add > max_sysex_bytes || sysex.size() + add > max_sysex_bytes) {
+      WARNING_RATE_LIMIT(30, "Reassembled SysEx exceeds {} octets, dropping it",
+                         max_sysex_bytes);
+      sysex.clear();
+      return false;
+    }
+    sysex.insert(sysex.end(), first, last);
+    return true;
+  };
 
   if (!sysex.empty()) {
     // DEBUG("Read SysEx cont. {:x} ... {:x} ({:p})", *buffer.position,
@@ -758,14 +807,25 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
     if (*buffer.position != 0xF7) {
       throw rtpmidid::bad_sysex_exception("Next packet does not start with F7");
     }
-    std::copy(buffer.position + 1, buffer.position + length - 1,
-              std::back_inserter(sysex));
+    if (length < 2) {
+      throw bad_sysex_exception("Truncated SysEx continuation");
+    }
+    if (!append_sysex(buffer.position + 1, buffer.position + length - 1)) {
+      return;
+    }
     // DEBUG("Sysex size: {}", sysex.size());
     // io_bytes(&sysex[0], sysex.size()).print_hex();
 
     // Final packet
     switch (last_byte) {
     case 0xF7: {
+      if (sysex.size() + 1 > max_sysex_bytes) {
+        WARNING_RATE_LIMIT(30,
+                           "Reassembled SysEx exceeds {} octets, dropping it",
+                           max_sysex_bytes);
+        sysex.clear();
+        return;
+      }
       sysex.push_back(0xF7);
       if (sysex.size() == 3) {
         WARNING("NOT Sending empty SysEx packet");
@@ -796,7 +856,7 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
     }
   } else if (*buffer.position == 0xF0) {
     // DEBUG("Read SysEx. {:x} ... {:x} ({:p})", *buffer.position, last_byte,
-    //       buffer.position);
+    // buffer.position);
     if (last_byte == 0xF7) { // Normal packet
       // DEBUG("Read normal sysex packet");
       io_bytes midi(buffer.position, length);
@@ -808,8 +868,9 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
     } else {
       // DEBUG("First part");
       sysex.clear();
-      std::copy(buffer.position - 1, buffer.position + length - 1,
-                std::back_inserter(sysex));
+      auto first = buffer.position > buffer.start ? buffer.position - 1
+                                                  : buffer.position;
+      append_sysex(first, buffer.position + length - 1);
     }
   }
 }
