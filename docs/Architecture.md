@@ -154,14 +154,17 @@ per-connection state bounded:
   poller, and never abort the daemon. `read_str0()` handles unterminated names,
   MIDI delta times are limited to 4 octets, and MIDI-list lengths/deltas cannot
   overrun the packet section.
-- **SysEx reassembly** is capped at `rtppeer_t::max_sysex_bytes` (256 KiB). A
-  peer that keeps sending continuation segments past the cap has the partial
-  SysEx dropped with a rate-limited warning; `reset()` / `reset_session()` also
-  discard partial SysEx.
-- **Server peer table** is capped at `rtpserver_t::max_peers` (64). New `IN`
-  requests beyond the cap are ignored with a rate-limited warning. Incomplete
-  two-port `IN` handshakes are reaped by `handshake_timeout` (5 s), so they can
-  never wait forever; connected peers are reaped by `ck_timeout` (60 s).
+- **SysEx reassembly** is capped by `rtppeer_t::max_sysex_bytes` (default 4 MiB,
+  configurable in `[general] max_sysex_bytes` in `default.ini`; accepts a byte
+  count or K/M/G suffixes). A peer that keeps sending continuation segments
+  past the cap has the partial SysEx dropped with a rate-limited warning;
+  `reset()` / `reset_session()` also discard partial SysEx.
+- **Server peer table** is capped by `rtpserver_t::max_peers` (default 64,
+  configurable in `[general] max_peers` in `default.ini`; also applied to the
+  mDNS discovery peer table). New `IN` requests beyond the cap are ignored with
+  a rate-limited warning. Incomplete two-port `IN` handshakes are reaped by
+  `handshake_timeout` (5 s), so they can never wait forever; connected peers
+  are reaped by `ck_timeout` (60 s).
 - **Control socket** accepts at most `control_socket_t::max_clients` (32)
   concurrent clients; excess connections are closed.
 - **mDNS** is unauthenticated: `mdns_rtpmidi_t::max_remote_announcements`

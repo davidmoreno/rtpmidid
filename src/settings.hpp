@@ -30,6 +30,11 @@ struct settings_t {
   bool alsa_network = true;
   std::string control_filename = "/var/run/rtpmidid/control.sock";
   rtpmidid::logger_level_t log_level = rtpmidid::logger_level_t::INFO;
+  /// Maximum reassembled multi-packet SysEx size (default 4 MiB).
+  size_t max_sysex_bytes = 4 * 1024 * 1024;
+  /// Maximum number of RTP-MIDI peers accepted by a server / discovered peer
+  /// table (default 64).
+  size_t max_peers = 64;
   /// Bounded-latency playout configuration (see [playout]).
   rtpmidid::playout_config_t playout;
 

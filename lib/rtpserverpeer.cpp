@@ -31,6 +31,7 @@ rtpserverpeer_t::rtpserverpeer_t(io_bytes_reader &&buffer,
 
   peer = std::make_shared<rtppeer_t>(name);
   peer->configure_playout(server->playout_config);
+  peer->max_sysex_bytes = server->max_sysex_bytes;
 
   DEBUG("Connected from {}", addr.to_string());
   peer->remote_address = addr.dup();

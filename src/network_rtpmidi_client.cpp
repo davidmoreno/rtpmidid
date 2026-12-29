@@ -33,6 +33,7 @@ network_rtpmidi_client_t::network_rtpmidi_client_t(
     std::shared_ptr<rtpmidid::rtpclient_t> peer_)
     : peer(peer_) {
   peer->peer.configure_playout(settings.playout);
+  peer->peer.max_sysex_bytes = settings.max_sysex_bytes;
 
   midi_connection = peer->peer.midi_event.connect(
       [this](const rtpmidid::io_bytes_reader &data, local_time_t play_at) {

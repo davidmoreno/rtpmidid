@@ -48,11 +48,13 @@ public:
 class rtppeer_t {
   NON_COPYABLE_NOR_MOVABLE(rtppeer_t)
 public:
-  /// Maximum size of a reassembled multi-packet SysEx. A malicious peer
-  /// cannot make this buffer grow without bound; a SysEx that exceeds it is
-  /// dropped with a rate-limited warning and reassembly restarts on the next
-  /// 0xF0.
-  static constexpr size_t max_sysex_bytes = 256 * 1024;
+  /// Default maximum size of a reassembled multi-packet SysEx (4 MiB). A
+  /// malicious peer cannot make this buffer grow without bound; a SysEx that
+  /// exceeds the per-peer @c max_sysex_bytes is dropped with a rate-limited
+  /// warning and reassembly restarts on the next 0xF0. The daemon configures
+  /// the per-peer value from [general] max_sysex_bytes.
+  static constexpr size_t default_max_sysex_bytes = 4 * 1024 * 1024;
+  size_t max_sysex_bytes = default_max_sysex_bytes;
 
   // Commands, the id is the same chars as the name
   enum commands_e {

@@ -40,6 +40,7 @@ rtpmidi_remote_handler_t::rtpmidi_remote_handler_t(
   remove_connection = rtpmididns::mdns->remove_event.connect(
       [this](const std::string &name, const std::string &hostname,
              const std::string &port) { remove_peer(name, hostname, port); });
+  max_peers = settings.max_peers;
 }
 
 void rtpmidi_remote_handler_t::discover_peer(const std::string &name,

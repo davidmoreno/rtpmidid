@@ -34,6 +34,16 @@ void test_parse_ini(void) {
 
   ASSERT_EQUAL(settings.alsa_name, "testrtpmidid");
   ASSERT_EQUAL(settings.control_filename, "/tmp/control.sock");
+  ASSERT_EQUAL(settings.max_sysex_bytes, 4u * 1024 * 1024);
+  ASSERT_EQUAL(settings.max_peers, 64u);
+  reader.parse_line("max_sysex_bytes=4MB");
+  ASSERT_EQUAL(settings.max_sysex_bytes, 4u * 1024 * 1024);
+  reader.parse_line("max_sysex_bytes=256KB");
+  ASSERT_EQUAL(settings.max_sysex_bytes, 256u * 1024);
+  reader.parse_line("max_sysex_bytes=1048576");
+  ASSERT_EQUAL(settings.max_sysex_bytes, 1024u * 1024);
+  reader.parse_line("max_peers=128");
+  ASSERT_EQUAL(settings.max_peers, 128u);
 
   ASSERT_EQUAL(settings.connect_to.size(), 0);
   reader.parse_line("[connect_to]");

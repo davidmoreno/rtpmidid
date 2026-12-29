@@ -160,10 +160,10 @@ soak test still pending).
 - [ ] Run ASan/UBSan in CI; keep the existing ctest suite green. (Run locally
       with `-DCMAKE_CXX_FLAGS=-fsanitize=address`: 19/19 tests clean.)
 - [x] Bound every allocation driven by network data (packet buffer, SysEx
-      reassembly, journal lists, peer tables): SysEx cap 256 KiB, server peer
-      cap 64, control-socket client cap 32, mDNS remote/peer/endpoint caps,
-      playout sample/deadline caps 4096, and `handshake_timeout` reaps
-      half-open `IN` handshakes.
+      reassembly, journal lists, peer tables): SysEx cap 4 MiB and server peer
+      cap 64 (both configurable in `default.ini`), control-socket client cap
+      32, mDNS remote/peer/endpoint caps, playout sample/deadline caps 4096,
+      and `handshake_timeout` reaps half-open `IN` handshakes.
 - [ ] Review control socket permissions and JSON-RPC input handling
       (`src/control_socket.cpp`); document that it must not be exposed
       untrusted. (Concurrent clients are now capped; permissions/trust docs

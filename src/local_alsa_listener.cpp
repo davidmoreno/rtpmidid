@@ -155,6 +155,7 @@ void local_alsa_listener_t::connect_to_remote_server(
   auto rtpclient = std::make_shared<rtpmidid::rtpclient_t>(portname);
   worker = rtpclient;
   rtpclient->peer.configure_playout(settings.playout);
+  rtpclient->peer.max_sysex_bytes = settings.max_sysex_bytes;
 
   rtpmidiclientworker_peer_id =
       router->add_peer(make_network_rtpmidi_client(rtpclient));

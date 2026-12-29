@@ -33,6 +33,8 @@ network_rtpmidi_multi_listener_t::network_rtpmidi_multi_listener_t(
     std::shared_ptr<aseq_t> aseq_)
     : aseq(aseq_), server(name, port) {
   server.playout_config = settings.playout;
+  server.max_peers = settings.max_peers;
+  server.max_sysex_bytes = settings.max_sysex_bytes;
   if (mdns)
     mdns->announce_rtpmidi(name, server.port());
 

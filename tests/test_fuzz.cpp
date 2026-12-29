@@ -179,7 +179,7 @@ void test_fuzz_rtppeer_parsers() {
       } catch (...) {
         // Nothing in the parser may abort the process on arbitrary bytes.
       }
-      ASSERT_LTE(peer.sysex.size(), rtppeer_t::max_sysex_bytes);
+      ASSERT_LTE(peer.sysex.size(), peer.max_sysex_bytes);
     }
   }
   logger2.set_log_level(logger_level_t::INFO);
@@ -320,7 +320,10 @@ static bytes_t make_rtp_midi(uint16_t seq, const bytes_t &midi,
 }
 
 void test_sysex_reassembly_is_bounded() {
+  ASSERT_EQUAL(rtppeer_t::default_max_sysex_bytes, 4u * 1024 * 1024);
+  ASSERT_EQUAL(rtpserver_t::default_max_peers, 64u);
   rtppeer_t peer("sysex-fuzz");
+  peer.max_sysex_bytes = 8 * 1024;
   peer.remote_ssrc = 0x42454546;
   auto midi_connection =
       peer.midi_event.connect([](const io_bytes_reader &, local_time_t) {});
@@ -337,7 +340,7 @@ void test_sysex_reassembly_is_bounded() {
     peer.data_ready(std::move(reader), rtppeer_t::MIDI_PORT);
   }
   ASSERT_GT(peer.sysex.size(), 0u);
-  ASSERT_LTE(peer.sysex.size(), rtppeer_t::max_sysex_bytes);
+  ASSERT_LTE(peer.sysex.size(), peer.max_sysex_bytes);
 
   bytes_t cont(1000, 0x02);
   cont.insert(cont.begin(), 0xF7);
@@ -346,7 +349,7 @@ void test_sysex_reassembly_is_bounded() {
     auto packet = make_rtp_midi(seq++, cont);
     io_bytes_reader reader(packet.data(), packet.size());
     peer.data_ready(std::move(reader), rtppeer_t::MIDI_PORT);
-    ASSERT_LTE(peer.sysex.size(), rtppeer_t::max_sysex_bytes);
+    ASSERT_LTE(peer.sysex.size(), peer.max_sysex_bytes);
   }
   // Once the cap is exceeded the partial SysEx is dropped, not kept growing.
   ASSERT_EQUAL(peer.sysex.size(), 0u);
