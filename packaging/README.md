@@ -56,13 +56,18 @@ make mpc ARCH=aarch64
 # Build both MPC generations
 make mpc-all
 
+# Build standalone CLAP plugin for amd64, armhf (arm32) and arm64
+make clap
+make clap-all
+make clap ARCH=amd64
+
 # Build the main DEB, RPM and MPC packages for all distros/arches and collect
 # them in packaging/publish/
 make all
 
 # Build everything: main packages plus librtpmidid0, librtpmidid0-dev, dbgsyms
 # and source RPMs. packaging/publish/ still receives only the main rtpmidid
-# packages.
+# packages, MPC zips and the standalone CLAP plugins.
 make all-extras
 
 # Build side products for one distro/arch only
@@ -202,6 +207,32 @@ payload that needs `LD_LIBRARY_PATH`, a missing library, `@PREFIX@` left in a
 unit, the wrong architecture being accepted, an upgrade losing the user's ini,
 and uninstall leaving units behind.
 
+
+## Standalone CLAP plugin
+
+`make clap` builds the experimental `rtpmidid sink` CLAP plugin as one
+self-contained `.clap` file per architecture (`amd64`, `armhf`, `arm64`). These
+are not distro packages: they are meant to be downloaded directly and copied to
+`~/.clap/` (or loaded from a path in `CLAP_PATH`).
+
+- `docker/Dockerfile.clap` - Debian bookworm build image with X11/Cairo/Avahi
+  headers, static libstdc++, and pinned upstream CLAP 1.2.11 headers installed
+  into the image's system include/pkg-config paths.
+- `build-clap.sh` - builds `-DENABLE_CLAP_MIDI_SINK=ON` with `LIBS_ONLY=ON`,
+  `CPP_VERSION=17`, header-only fmt, static libstdc++/libgcc, and writes
+  `rtpmidid-<version>-clap-<arch>.clap` to `/output`.
+- Outputs land in `packaging/dist/clap-<arch>/` and are collected into
+  `packaging/publish/`.
+
+The `.clap` still dynamically links the system X11, Cairo, Avahi and libc
+libraries (all present in Bitwig's Flatpak runtime and normal Linux desktops),
+but has no dependency on the distro's libstdc++ or libfmt version. The build
+verifies the exported `clap_entry` symbol and the ELF machine architecture
+against each requested arch before collecting it.
+
+`make all` and `make all-extras` include `clap-all`; `make clap` with no
+`ARCH` builds all three architectures, or use `make clap ARCH=armhf` for one.
+
 ## Output
 
 Built packages are extracted to `packaging/dist/<distro>/<arch>/` directory.
@@ -219,6 +250,8 @@ underscores:
 - `rtpmidid-<distro>-<arch>-<version>.deb`
 - `rtpmidid-<distro>-<arch>-<version>-<release>.rpm`
 - `rtpmidid-<version>-mpc-<arch>.zip` (built by `make all` and `make mpc-all`)
+- `rtpmidid-<version>-clap-<arch>.clap` for `amd64`, `armhf` (arm32) and `arm64`
+  (built by `make all` and `make clap-all`)
 
 Only the main `rtpmidid` package is collected: `librtpmidid0`,
 `librtpmidid0-dev`, `-dbgsym` packages and source RPMs are never copied to the

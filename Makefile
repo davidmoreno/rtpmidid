@@ -54,6 +54,8 @@ help:
 	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
 	@echo "                  (LIBFUZZER_SECONDS=30 LIBFUZZER_JOBS=$(JOBS) LIBFUZZER_ARGS=...)"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
+	@echo " clap      -- Builds the experimental CLAP MIDI sink plugin"
+	@echo " clap-install -- Builds and installs it to ~/.clap/ (override with CLAP_DIR=...)"
 	@echo " man       -- Generate man pages"
 	@echo
 	@echo " run-gdb  -- Run inside gdb, to capture backtrace of failures (bt). Useful for bug reports."
@@ -259,6 +261,22 @@ docker-mpc:
 
 docker-push:
 	docker push ghcr.io/davidmoreno/rtpmidid:latest
+
+.PHONY: clap clap-install
+CLAP_DIR ?= $(HOME)/.clap
+CLAP_PLUGIN := build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap
+
+clap:
+	mkdir -p build
+	cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_CLAP_MIDI_SINK=ON -DENABLE_PCH=OFF $(if $(CXX),-DCMAKE_CXX_COMPILER=$(CXX))
+	cmake --build build --target rtpmidid-clap-midi-sink -j$(JOBS)
+
+clap-install: clap
+	mkdir -p "$(CLAP_DIR)"
+	install -m 755 "$(CLAP_PLUGIN)" "$(CLAP_DIR)/.rtpmidid-clap-midi-sink.clap.tmp"
+	mv -f "$(CLAP_DIR)/.rtpmidid-clap-midi-sink.clap.tmp" \
+		"$(CLAP_DIR)/rtpmidid-clap-midi-sink.clap"
+	@echo "Installed $(CLAP_PLUGIN) -> $(CLAP_DIR)/"
 
 .PHONY: install
 

@@ -8,6 +8,8 @@ option(ENABLE_TESTS "Enable tests" ON)
 option(LIBRTPMIDID_ENABLE_JOURNALING "Enable RFC 6295 recovery journaling" ON)
 # Build coverage-guided libFuzzer targets (requires Clang with libFuzzer).
 option(ENABLE_LIBFUZZER "Build Clang libFuzzer coverage-guided targets" OFF)
+# Experimental headless CLAP MIDI sink plugin and CLI harness.
+option(ENABLE_CLAP_MIDI_SINK "Build experimental CLAP MIDI sink plugin" OFF)
 if (LIBRTPMIDID_ENABLE_JOURNALING)
   set(LIBRTPMIDID_ENABLE_JOURNALING_VALUE 1)
 else()
@@ -197,6 +199,9 @@ message(STATUS "Version ${RTPMIDID_VERSION}")
 message(STATUS "Log level ${LOG_LEVEL} (1=debug, 2=info, 3=warning, 4=error)")
 
 add_subdirectory(lib)
+if (ENABLE_CLAP_MIDI_SINK)
+  add_subdirectory(experimental/clap-midi-sink)
+endif()
 if(NOT LIBS_ONLY)
   add_subdirectory(src)
 endif(NOT LIBS_ONLY)
