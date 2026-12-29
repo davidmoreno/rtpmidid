@@ -414,14 +414,23 @@ they make earlier note commands not N-active (RFC 6295 Appendix A.1).
 
 A remote may also restart its stream on the **same** connection: same initiator
 token, same source IP and control port, but a new remote SSRC (and possibly a new
-name). The server matches sessions on `(token, source IP, control port)`, so this
-is the same peer; `rtppeer_t::reset_session()` ends the old stream the same way
-(`session_end()` + `recovery_journal.reset()`, plus the sequence tracking and the
-running status) but keeps the connection status, so the listeners above see no
-new peer and allocate nothing. The old stream's sounding notes are silenced, and
-the new stream's first packet starts a fresh journal: otherwise `observe()` would
-read the restarted sequence numbers as duplicates and the loss accounting (and
-the guard/repair decisions that depend on it) would be wrong until wrap-around.
+name), or a reconnect from the same transport with a new initiator token.
+`rtpserver_t` matches `(token, source IP, control port)` and, for `IN`, falls
+back to the same source transport, so this is the same peer;
+`rtppeer_t::reset_session()` ends the old stream the same way (`session_end()`
++ `recovery_journal.reset()`, plus the sequence tracking and the running
+status) but keeps the connection status, so the listeners above see no new peer
+and allocate nothing. The old stream's sounding notes are silenced, and the new
+stream's first packet starts a fresh journal: otherwise `observe()` would read
+the restarted sequence numbers as duplicates and the loss accounting (and the
+guard/repair decisions that depend on it) would be wrong until wrap-around.
+
+For the same reason a client generates a fresh local SSRC for every connection
+attempt, and incoming RTP MIDI, `CK` and `RS` packets whose SSRC does not match
+the negotiated remote SSRC are ignored. Otherwise a stale peer still lingering
+on the remote (for example because goodbyes could not be sent during a network
+switch) could keep answering `CK`/`RS` and the old stream's MIDI could look
+valid to the new session.
 
 ## 5. Library API
 
@@ -707,9 +716,12 @@ Still to come:
       `test_connect_disconnect_send` (`tests/test_rtpserver.cpp`, the socket to
       `midi_event` path) assert the NoteOff and that nothing else is emitted.
 - [x] A re-`IN` on the same connection (same token, source IP and control port)
-      is not a new connection, and only a new SSRC restarts the stream
+      is not a new connection, a new SSRC restarts the stream, and an `IN` from
+      the same transport with a new token reuses the peer with a stream reset
       (`test_duplicate_in_is_not_a_new_connection`,
-      `test_restart_same_connection_resets_stream`, `tests/test_rtpserver.cpp`).
+      `test_restart_same_connection_resets_stream`,
+      `test_reconnect_same_port_new_token_reuses_peer`,
+      `tests/test_rtpserver.cpp`).
 - [x] Server peer timers: a half-handshake peer is reaped when the handshake
       timeout expires (`test_half_handshake_is_reaped`), a connected peer when
       the silence timeout expires unless any valid packet restarts it (not
@@ -732,6 +744,10 @@ Still to come:
       port and using a fresh initiator token
       (`test_client_reconnects_after_ck_timeout`,
       `test_client_reconnects_after_peer_restart`, `tests/test_rtpclient.cpp`).
+      Each attempt uses a fresh initiator token and local SSRC, and stale-SSRC
+      MIDI, `CK` and `RS` packets are ignored
+      (`test_wrong_ssrc_ck_and_feedback_are_ignored`,
+      `tests/test_rtppeer.cpp`).
       Resolved endpoints added/removed while a connection is alive are
       propagated to the live client
       (`test_alsa_listener_updates_live_client_endpoints`), and the ALSA port,

@@ -65,3 +65,81 @@ connect. All connected peers send/receive data from this peer.
 ## `network:rtpmidi:server`
 
 A connection from a rtppeer_t that send/receives MIDI.
+
+## Connection liveness, reconnection and session identity
+
+### Peer identity
+
+Sessions are identified by the Apple protocol tuple `(initiator token, source
+IP, control port)`:
+
+- A re-`IN` with the same token and transport is a retransmission or restart of
+the same peer. It is answered with `OK` without announcing a new connection;
+the stream is reset when the remote SSRC (or token) changed, silencing the old
+stream's notes and starting a fresh recovery journal.
+- An `IN` from a new source port or IP is a new peer, and the old one is left
+to the silence timeout unless it reconnects on the same transport.
+- An `IN` from the same transport with a new initiator token reuses the peer
+  (it is the same client socket reconnecting). The stream is reset and the
+  existing ALSA port/router connections are kept.
+- `OK`/`NO` are matched by token and transport.
+
+Clients keep their local UDP port across reconnects, so the remote sees the
+same transport, and generate a fresh initiator token **and a fresh local
+SSRC** for every connection attempt. The new SSRC lets the remote map the new
+session to the new peer without confusing it with a stale peer of the previous
+session (which may survive until its own CK timeout if goodbyes could not be
+delivered during a network switch).
+
+Incoming packets are validated against the expected remote SSRC:
+
+- RTP MIDI data, `CK` and `RS` packets from another SSRC are ignored. The
+  warning for stale MIDI is rate-limited (30 s) so an old peer cannot flood the
+  log while it expires.
+- `CK` replies from a stale peer must not reset the client's latency state
+  machine, and `RS` from a stale peer must not advance journal feedback.
+
+### Liveness
+
+- **Server**: the two-port handshake has a 5 s timeout (`handshake_timeout`).
+  A connected peer is reaped after 60 s without any valid packet
+  (`ck_timeout`); commands, `RS` and MIDI all count as activity, not only `CK`.
+  The server also sends a `CK0` probe every 10 s (`ck_probe_interval`), and
+  re-arms the silence timeout when the answer arrives.
+- **Client**: sends `CK0` every 2 s for the first six samples, then every 25 s
+  (`ck_short_period` / `ck_long_period`), waiting up to `connect_timeout`
+  (10 s) for each answer. A timeout or a peer goodbye goes through
+  `TryConnectToAllKnownDNS`, which re-resolves every known endpoint and retries
+  immediately; only an exhausted address list waits `reconnect_timeout`
+  (30 s) before the next cycle.
+
+On reconnect, `rtpclient_t` closes and reopens its UDP sockets (keeping the
+local port), re-resolves DNS, and reuses the same `rtppeer_t`. The local ALSA
+port owned by `local_alsa_listener_t`, its router connections and the
+`network_rtpmidi_client_t` peer stay alive, so an attached DAW connection
+survives the network drop. Inbound peers in per-peer mode
+(`network_rtpmidi_multi_listener_t`) still recreate their ALSA port if the
+peer session is dropped, but a same-transport `IN` reconnect reuses the peer
+and preserves it.
+
+### Local interface changes
+
+`network_monitor_t` (`lib/network_monitor.cpp`) listens to rtnetlink
+(`RTM_NEWLINK`/`RTM_DELLINK`/`RTM_NEWADDR`/`RTM_DELADDR`) on a poller fd and
+emits one `interface_change_event` per burst. It is a lazily created
+process-wide singleton; if the netlink socket cannot be opened it is inert.
+
+- Clients restart the short CK phase immediately on the event. The first
+  `CK0` goes out right away; if the peer does not answer in
+  `connect_timeout`, the normal timeout path reconnects through fresh DNS and
+  a new token/SSRC. If it answers, the connection and latency sampling
+  continue.
+- Servers send an immediate `CK0` to every connected peer and use a shortened
+  `interface_change_timeout` (5 s). An answer restores the normal
+  `ck_timeout`; silence reaps the stale peer so the remote can reconnect
+  cleanly.
+- mDNS bookkeeping is interface-aware: an endpoint is only removed when no
+  other interface still announces it, resolver failures do not tear down a
+  live peer, and endpoint additions/removals reach the live `rtpclient`. A
+  service removed from mDNS drops its endpoint but keeps the ALSA port while
+  an ALSA client is still connected.

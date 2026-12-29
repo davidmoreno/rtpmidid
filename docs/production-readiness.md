@@ -122,11 +122,16 @@ regression in latency/ordering tests.
       known endpoint; only an exhausted list backs off `reconnect_timeout`.
 - [x] Reconnect behaviour after network loss without restarting the daemon:
       the client reconnects with the same local port and a fresh initiator
-      token; SSRC change and reconnect from a new source port are covered in
-      `tests/test_rtpserver.cpp`, `tests/test_rtpclient.cpp`, and
+      token **and local SSRC**; the server reuses the peer when an `IN` arrives
+      from the same source transport with a new token (resetting the stream),
+      and ignores stale-SSRC MIDI/`CK`/`RS` packets (rate-limited warning).
+      SSRC change, reconnect from a new source port, same-transport peer reuse,
+      and ALSA port survival are covered by `tests/test_rtpserver.cpp`
+      (`test_reconnect_same_port_new_token_reuses_peer`),
+      `tests/test_rtpclient.cpp`, `tests/test_rtppeer.cpp`
+      (`test_wrong_ssrc_ck_and_feedback_are_ignored`), and
       `test_alsa_port_survives_network_reconnect`
-      (`tests/test_midirouter2.cpp`), which checks the ALSA port and router
-      connections survive a reconnect to a changed endpoint.
+      (`tests/test_midirouter2.cpp`).
 - [x] Clean up the remaining mDNS FIXMEs in `lib/mdns_rtpmidi.cpp`: interface
       index tracked per announcement (address change replaces the old endpoint
       on that interface), resolver refresh duplicates ignored, resolver failure
