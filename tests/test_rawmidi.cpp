@@ -253,6 +253,7 @@ void test_no_cancellation_queued_future_event_still_plays() {
                              "03 90 48 40"),
                   rtpmidid::rtppeer_t::MIDI_PORT);
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   // Session ends before the future NoteOn is due: session_end() emits NoteOff
   // at now_local(), which goes out immediately.
   peer.reset();
@@ -274,6 +275,22 @@ void test_no_cancellation_queued_future_event_still_plays() {
   ASSERT_EQUAL(received[3], 0x90);
   ASSERT_EQUAL(received[4], 0x48);
   ASSERT_EQUAL(received[5], 0x40);
+#else
+  // Without journaling there is no session_end() clean-up; the queued event
+  // still plays.
+  peer.reset();
+  bytes_t received;
+  poller_wait_until(
+      [&]() {
+        drain(pipe.read_fd, received);
+        return received.size() >= 3;
+      },
+      std::chrono::milliseconds(500));
+  ASSERT_EQUAL(received.size(), 3u);
+  ASSERT_EQUAL(received[0], 0x90);
+  ASSERT_EQUAL(received[1], 0x48);
+  ASSERT_EQUAL(received[2], 0x40);
+#endif
 
   sink.close();
   pipe.write_fd = -1;

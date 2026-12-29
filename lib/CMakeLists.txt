@@ -16,6 +16,7 @@ add_library(
 
 
 target_link_libraries(rtpmidid-static ${AVAHI_LIBRARIES})
+target_compile_definitions(rtpmidid-static PUBLIC LIBRTPMIDID_ENABLE_JOURNALING=${LIBRTPMIDID_ENABLE_JOURNALING_VALUE})
 target_include_directories(rtpmidid-static PUBLIC ${AVAHI_INCLUDE_DIRS})
 target_compile_options(rtpmidid-static PUBLIC ${AVAHI_CFLAGS_OTHER})
 set_target_properties(rtpmidid-static PROPERTIES OUTPUT_NAME rtpmididstatic)
@@ -39,6 +40,7 @@ add_library(
 )
 
 target_link_libraries(rtpmidid-shared ${AVAHI_LIBRARIES})
+target_compile_definitions(rtpmidid-shared PUBLIC LIBRTPMIDID_ENABLE_JOURNALING=${LIBRTPMIDID_ENABLE_JOURNALING_VALUE})
 target_include_directories(rtpmidid-shared PUBLIC ${AVAHI_INCLUDE_DIRS})
 target_compile_options(rtpmidid-shared PUBLIC ${AVAHI_CFLAGS_OTHER})
 

@@ -204,6 +204,203 @@ void test_channel_header_reads_rfc_figure() {
   ASSERT_EQUAL(header.toc, 0xF8);
 }
 
+// ── Chapter P ───────────────────────────────────────────────────────────
+
+void test_chapter_p_encode() {
+  {
+    journal_chapter_p_t chapter;
+    chapter.program = 10;
+    io_bytes_writer_static<8> writer;
+    journal_codec_t::write_chapter_p(writer, chapter);
+    assert_written(writer, "8A 00 00");
+  }
+  {
+    journal_chapter_p_t chapter;
+    chapter.s = false;
+    chapter.program = 0x2A;
+    chapter.b = true;
+    chapter.bank_msb = 0x01;
+    chapter.x = true;
+    chapter.bank_lsb = 0x20;
+    io_bytes_writer_static<8> writer;
+    journal_codec_t::write_chapter_p(writer, chapter);
+    assert_written(writer, "2A 81 A0");
+  }
+}
+
+void test_chapter_p_roundtrip() {
+  for (bool s : {false, true}) {
+    for (bool b : {false, true}) {
+      journal_chapter_p_t chapter;
+      chapter.s = s;
+      chapter.program = 0x5A;
+      chapter.b = b;
+      chapter.bank_msb = b ? 0x12 : 0;
+      chapter.x = b;
+      chapter.bank_lsb = b ? 0x34 : 0;
+      io_bytes_writer_static<8> writer;
+      journal_codec_t::write_chapter_p(writer, chapter);
+      ASSERT_EQUAL(writer.pos(), journal_codec_t::chapter_p_size);
+      io_bytes_reader reader(writer);
+      auto decoded = journal_codec_t::read_chapter_p(reader);
+      ASSERT_EQUAL(decoded.s, chapter.s);
+      ASSERT_EQUAL(decoded.program, chapter.program);
+      ASSERT_EQUAL(decoded.b, chapter.b);
+      ASSERT_EQUAL(decoded.bank_msb, chapter.bank_msb);
+      ASSERT_EQUAL(decoded.x, chapter.x);
+      ASSERT_EQUAL(decoded.bank_lsb, chapter.bank_lsb);
+    }
+  }
+}
+
+void test_chapter_p_rejects_noncanonical() {
+  journal_chapter_p_t chapter;
+  chapter.b = false;
+  chapter.bank_msb = 1;
+  io_bytes_writer_static<8> writer;
+  bool thrown = false;
+  try {
+    journal_codec_t::write_chapter_p(writer, chapter);
+  } catch (const bad_journal &) {
+    thrown = true;
+  }
+  ASSERT_TRUE(thrown);
+}
+
+// ── Chapter C ───────────────────────────────────────────────────────────
+
+void test_chapter_c_value_tool() {
+  journal_chapter_c_t chapter;
+  journal_controller_log_t log;
+  log.controller = 7;
+  log.value = 0x40;
+  chapter.logs.push_back(log);
+  io_bytes_writer_static<16> writer;
+  journal_codec_t::write_chapter_c(writer, chapter);
+  // S=1 LEN=0, log S=1 controller 7, A=0 value 0x40.
+  assert_written(writer, "80 87 40");
+  ASSERT_EQUAL(journal_codec_t::chapter_c_size(chapter), 3u);
+
+  io_bytes_reader reader(writer);
+  auto decoded = journal_codec_t::read_chapter_c(reader);
+  ASSERT_EQUAL(decoded.s, true);
+  ASSERT_EQUAL(decoded.logs.size(), 1u);
+  ASSERT_EQUAL(decoded.logs[0].s, true);
+  ASSERT_EQUAL(decoded.logs[0].controller, 7);
+  ASSERT_EQUAL(decoded.logs[0].value, 0x40);
+  ASSERT_FALSE(decoded.logs[0].a);
+  ASSERT_TRUE(decoded.logs[0].is_value_tool());
+}
+
+void test_chapter_c_alt_tools() {
+  journal_chapter_c_t chapter;
+  journal_controller_log_t first;
+  first.controller = 1;
+  first.value = 100;
+  chapter.logs.push_back(first);
+  journal_controller_log_t second;
+  second.s = false;
+  second.controller = 123; // All Notes Off, count tool
+  second.a = true;
+  second.t = true;
+  second.value = 5;
+  chapter.logs.push_back(second);
+
+  io_bytes_writer_static<16> writer;
+  journal_codec_t::write_chapter_c(writer, chapter);
+  // Header S derived to 0 (the second log has S=0), LEN=1, then both logs.
+  assert_written(writer, "01 81 64 7B C5");
+
+  io_bytes_reader reader(writer);
+  auto decoded = journal_codec_t::read_chapter_c(reader);
+  ASSERT_EQUAL(decoded.s, false);
+  ASSERT_EQUAL(decoded.logs.size(), 2u);
+  ASSERT_TRUE(decoded.logs[0].is_value_tool());
+  ASSERT_TRUE(decoded.logs[1].is_count_tool());
+  ASSERT_EQUAL(decoded.logs[1].controller, 123);
+  ASSERT_EQUAL(decoded.logs[1].value, 5);
+
+  // Toggle tool is A=1 T=0.
+  journal_controller_log_t toggle;
+  toggle.controller = 64;
+  toggle.a = true;
+  toggle.t = false;
+  toggle.value = 3;
+  journal_chapter_c_t toggle_chapter;
+  toggle_chapter.logs.push_back(toggle);
+  io_bytes_writer_static<8> toggle_writer;
+  journal_codec_t::write_chapter_c(toggle_writer, toggle_chapter);
+  assert_written(toggle_writer, "80 C0 83");
+  io_bytes_reader toggle_reader(toggle_writer);
+  auto decoded_toggle = journal_codec_t::read_chapter_c(toggle_reader);
+  ASSERT_TRUE(decoded_toggle.logs[0].is_toggle_tool());
+  ASSERT_EQUAL(decoded_toggle.logs[0].value, 3);
+}
+
+void test_chapter_c_rejects_invalid() {
+  {
+    journal_chapter_c_t empty;
+    io_bytes_writer_static<8> writer;
+    bool thrown = false;
+    try {
+      journal_codec_t::write_chapter_c(writer, empty);
+    } catch (const bad_journal &) {
+      thrown = true;
+    }
+    ASSERT_TRUE(thrown);
+  }
+  {
+    journal_chapter_c_t chapter;
+    journal_controller_log_t log;
+    log.a = true;
+    log.t = true;
+    log.value = 0x40; // ALT is 6 bits
+    chapter.logs.push_back(log);
+    io_bytes_writer_static<8> writer;
+    bool thrown = false;
+    try {
+      journal_codec_t::write_chapter_c(writer, chapter);
+    } catch (const bad_journal &) {
+      thrown = true;
+    }
+    ASSERT_TRUE(thrown);
+  }
+}
+
+// ── Chapter W ───────────────────────────────────────────────────────────
+
+void test_chapter_w_encode() {
+  journal_chapter_w_t chapter;
+  chapter.set_value(0x2000);
+  io_bytes_writer_static<8> writer;
+  journal_codec_t::write_chapter_w(writer, chapter);
+  ASSERT_EQUAL(writer.pos(), journal_codec_t::chapter_w_size);
+  assert_written(writer, "80 40");
+
+  io_bytes_reader reader(writer);
+  auto decoded = journal_codec_t::read_chapter_w(reader);
+  ASSERT_EQUAL(decoded.s, true);
+  ASSERT_EQUAL(decoded.first, 0);
+  ASSERT_EQUAL(decoded.second, 0x40);
+  ASSERT_EQUAL(decoded.value(), 0x2000);
+}
+
+void test_chapter_w_roundtrip_s() {
+  for (bool s : {false, true}) {
+    journal_chapter_w_t chapter;
+    chapter.s = s;
+    chapter.first = 0x7F;
+    chapter.second = 0x3F;
+    io_bytes_writer_static<8> writer;
+    journal_codec_t::write_chapter_w(writer, chapter);
+    io_bytes_reader reader(writer);
+    auto decoded = journal_codec_t::read_chapter_w(reader);
+    ASSERT_EQUAL(decoded.s, s);
+    ASSERT_EQUAL(decoded.first, 0x7F);
+    ASSERT_EQUAL(decoded.second, 0x3F);
+  }
+}
+
 // ── Chapter N ───────────────────────────────────────────────────────────
 
 void test_chapter_n_empty() {
@@ -580,6 +777,92 @@ void test_write_journal_n_derives_top_level_s() {
   }
 }
 
+void test_write_journal_pcw_chapters() {
+  journal_channel_t channel;
+  channel.channel = 2;
+  channel.has_chapter_p = true;
+  channel.chapter_p.program = 0x12;
+  channel.has_chapter_c = true;
+  journal_controller_log_t log;
+  log.controller = 7;
+  log.value = 0x64;
+  channel.chapter_c.logs.push_back(log);
+  channel.has_chapter_w = true;
+  channel.chapter_w.set_value(0x2345);
+
+  ASSERT_EQUAL(journal_codec_t::channel_journal_size(channel),
+               3u + 3u + 3u + 2u);
+
+  io_bytes_writer_static<64> writer;
+  journal_codec_t::write_journal(writer, 0x0042, true, {channel});
+  // header S=1 A=1 TOTCHAN=0 (0xA0), checkpoint 0x0042
+  // channel 2: S=1 chan 2 LENGTH=11 (0x03? S=1 | 2<<3 = 0x90, length 0x0B)
+  // TOC=P|C|W = 0x80|0x40|0x10 = 0xD0
+  // P: 92 00 00; C: 80 87 64; W: C5 46 (value 0x2345)
+  assert_written(writer, "A0 00 42 | 90 0B D0 | 92 00 00 | 80 87 64 | C5 46");
+
+  io_bytes_reader reader(writer);
+  auto message = journal_codec_t::read_journal(reader);
+  ASSERT_EQUAL(message.channels.size(), 1u);
+  const auto &decoded = message.channels[0];
+  ASSERT_EQUAL(decoded.channel, 2);
+  ASSERT_TRUE(decoded.has_chapter_p);
+  ASSERT_EQUAL(decoded.chapter_p.program, 0x12);
+  ASSERT_TRUE(decoded.has_chapter_c);
+  ASSERT_EQUAL(decoded.chapter_c.logs.size(), 1u);
+  ASSERT_EQUAL(decoded.chapter_c.logs[0].controller, 7);
+  ASSERT_EQUAL(decoded.chapter_c.logs[0].value, 0x64);
+  ASSERT_TRUE(decoded.has_chapter_w);
+  ASSERT_EQUAL(decoded.chapter_w.value(), 0x2345);
+  ASSERT_FALSE(decoded.has_chapter_n);
+  ASSERT_FALSE(message.has_other_chapters);
+  ASSERT_FALSE(message.malformed);
+  ASSERT_EQUAL(reader.pos(), writer.pos());
+}
+
+void test_write_journal_pcw_derives_s() {
+  journal_channel_t channel;
+  channel.channel = 0;
+  channel.has_chapter_p = true;
+  channel.chapter_p.program = 1;
+  channel.has_chapter_w = true;
+  channel.chapter_w.set_value(0x2000);
+
+  // P S=0 clears channel and top-level S.
+  channel.chapter_p.s = false;
+  {
+    io_bytes_writer_static<32> writer;
+    journal_codec_t::write_journal(writer, 0, true, {channel});
+    ASSERT_EQUAL(writer.start[0] & 0x80, 0x00);
+    ASSERT_EQUAL(writer.start[3] & 0x80, 0x00); // channel header
+  }
+  channel.chapter_p.s = true;
+  // W S=0 clears channel and top-level S.
+  channel.chapter_w.s = false;
+  {
+    io_bytes_writer_static<32> writer;
+    journal_codec_t::write_journal(writer, 0, true, {channel});
+    ASSERT_EQUAL(writer.start[0] & 0x80, 0x00);
+    ASSERT_EQUAL(writer.start[3] & 0x80, 0x00);
+  }
+  channel.chapter_w.s = true;
+  // C log S=0 clears chapter header, channel and top-level S.
+  channel.has_chapter_c = true;
+  journal_controller_log_t log;
+  log.s = false;
+  log.controller = 1;
+  log.value = 2;
+  channel.chapter_c.logs.push_back(log);
+  {
+    io_bytes_writer_static<32> writer;
+    journal_codec_t::write_journal(writer, 0, true, {channel});
+    ASSERT_EQUAL(writer.start[0] & 0x80, 0x00);
+    ASSERT_EQUAL(writer.start[3] & 0x80, 0x00);
+    // Chapter C header is at channel start + 3 + Chapter P size (3).
+    ASSERT_EQUAL(writer.start[3 + 3 + 3] & 0x80, 0x00);
+  }
+}
+
 void test_write_journal_n_skips_empty_channels() {
   journal_channel_t empty;
   empty.channel = 0;
@@ -656,6 +939,17 @@ void test_read_journal_skips_chapters_before_n() {
   ASSERT_EQUAL(message.channels[0].chapter_n.note_logs[0].note, 0x48);
   ASSERT_EQUAL(message.channels[0].chapter_n.note_logs[0].velocity, 0x7F);
   ASSERT_FALSE(message.channels[0].chapter_n.has_note_off());
+  // P/C/W are now decoded too; only M is left as an unknown chapter.
+  ASSERT_TRUE(message.has_other_chapters);
+  ASSERT_TRUE(message.channels[0].has_chapter_p);
+  ASSERT_EQUAL(message.channels[0].chapter_p.program, 0x0A);
+  ASSERT_TRUE(message.channels[0].has_chapter_c);
+  ASSERT_EQUAL(message.channels[0].chapter_c.logs.size(), 1u);
+  ASSERT_EQUAL(message.channels[0].chapter_c.logs[0].controller, 7);
+  ASSERT_EQUAL(message.channels[0].chapter_c.logs[0].value, 0x40);
+  ASSERT_TRUE(message.channels[0].has_chapter_w);
+  ASSERT_EQUAL(message.channels[0].chapter_w.first, 0);
+  ASSERT_EQUAL(message.channels[0].chapter_w.second, 0x20);
   // 3 header + 17 channel journal
   ASSERT_EQUAL(reader.pos(), 20);
 }
@@ -732,6 +1026,14 @@ int main(int argc, char **argv) {
       TEST(test_channel_header_roundtrip),
       TEST(test_channel_header_rejects_short_length),
       TEST(test_channel_header_reads_rfc_figure),
+      TEST(test_chapter_p_encode),
+      TEST(test_chapter_p_roundtrip),
+      TEST(test_chapter_p_rejects_noncanonical),
+      TEST(test_chapter_c_value_tool),
+      TEST(test_chapter_c_alt_tools),
+      TEST(test_chapter_c_rejects_invalid),
+      TEST(test_chapter_w_encode),
+      TEST(test_chapter_w_roundtrip_s),
       TEST(test_chapter_n_empty),
       TEST(test_chapter_n_note_log),
       TEST(test_chapter_n_s_and_y_bits),
@@ -752,6 +1054,8 @@ int main(int argc, char **argv) {
       TEST(test_write_journal_n_one_channel),
       TEST(test_write_journal_n_rejects_descending_channels),
       TEST(test_write_journal_n_derives_top_level_s),
+      TEST(test_write_journal_pcw_chapters),
+      TEST(test_write_journal_pcw_derives_s),
       TEST(test_write_journal_n_skips_empty_channels),
       TEST(test_read_journal_empty),
       TEST(test_read_journal_totchan_plus_one),

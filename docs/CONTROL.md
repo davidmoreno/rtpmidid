@@ -133,3 +133,28 @@ events; missed sink deadlines are logged as rate-limited WARNINGs.
 ```sh
 rtpmidid-cli /tmp/rtpmidid.sock status | jq '.result.router[] | select(.peer.playout) | {id, name, playout: .peer.playout, rtp_output: .peer.rtp_output}'
 ```
+
+## Recovery journal statistics
+
+`status` returns per-peer recovery journal counters under `peer.journal`
+(for listener peers each item of `peers[]` has its own `journal`):
+
+- `enabled` — false when built with `LIBRTPMIDID_ENABLE_JOURNALING=OFF`
+- `journals_received`, `journals_sent`, `guard_packets`
+- `losses`, `out_of_order`, `malformed`
+- `feedback_sent`, `feedback_received`
+- `notes_repaired_on`, `notes_repaired_off`, `notes_skipped`, `notes_unknown`,
+  `notes_silenced` (Chapter N)
+- `controllers_repaired` (Chapter C; also counts Bank Select CCs emitted while
+  repairing a Program Change)
+- `pitch_bends_repaired` (Chapter W)
+- `program_changes_repaired` (Chapter P)
+
+The CLI top view has a `Journal` column showing the repair counters per chapter
+as `N<on>/<off> C<cc> W<pitch> P<program>` (or `off` when journaling is
+compiled out). The full counters are also in the JSON detail panel at the bottom
+of the top view:
+
+```sh
+rtpmidid-cli /tmp/rtpmidid.sock status | jq '.result.router[] | select(.peer.journal) | {id, name, journal: .peer.journal}'
+```

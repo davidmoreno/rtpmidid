@@ -272,6 +272,45 @@ void test_peer_status_includes_playout_stats() {
   ASSERT_TRUE(status["rtp_output"].contains("forwarded_events"));
   ASSERT_TRUE(status["rtp_output"].contains("monotonic_clamps"));
   ASSERT_TRUE(status["rtp_output"].contains("max_forwarded_delay_ms"));
+
+  auto &journal = peer.recovery_journal.stats;
+  journal.journals_received = 3;
+  journal.journals_sent = 4;
+  journal.losses = 2;
+  journal.out_of_order = 1;
+  journal.malformed = 1;
+  journal.notes_repaired_on = 5;
+  journal.notes_repaired_off = 6;
+  journal.notes_skipped = 7;
+  journal.notes_unknown = 8;
+  journal.notes_silenced = 2;
+  journal.controllers_repaired = 9;
+  journal.pitch_bends_repaired = 10;
+  journal.program_changes_repaired = 11;
+  journal.guard_packets = 12;
+  journal.feedback_sent = 13;
+  journal.feedback_received = 14;
+  status = rtpmididns::peer_status(peer);
+  ASSERT_TRUE(status.contains("journal"));
+  const auto &jstatus = status["journal"];
+  ASSERT_EQUAL(jstatus["enabled"].get<bool>(),
+               rtpmidid::recovery_journal_t::journaling_compiled_in);
+  ASSERT_EQUAL(jstatus["journals_received"].get<uint32_t>(), 3u);
+  ASSERT_EQUAL(jstatus["journals_sent"].get<uint32_t>(), 4u);
+  ASSERT_EQUAL(jstatus["losses"].get<uint32_t>(), 2u);
+  ASSERT_EQUAL(jstatus["out_of_order"].get<uint32_t>(), 1u);
+  ASSERT_EQUAL(jstatus["malformed"].get<uint32_t>(), 1u);
+  ASSERT_EQUAL(jstatus["notes_repaired_on"].get<uint32_t>(), 5u);
+  ASSERT_EQUAL(jstatus["notes_repaired_off"].get<uint32_t>(), 6u);
+  ASSERT_EQUAL(jstatus["notes_skipped"].get<uint32_t>(), 7u);
+  ASSERT_EQUAL(jstatus["notes_unknown"].get<uint32_t>(), 8u);
+  ASSERT_EQUAL(jstatus["notes_silenced"].get<uint32_t>(), 2u);
+  ASSERT_EQUAL(jstatus["controllers_repaired"].get<uint32_t>(), 9u);
+  ASSERT_EQUAL(jstatus["pitch_bends_repaired"].get<uint32_t>(), 10u);
+  ASSERT_EQUAL(jstatus["program_changes_repaired"].get<uint32_t>(), 11u);
+  ASSERT_EQUAL(jstatus["guard_packets"].get<uint32_t>(), 12u);
+  ASSERT_EQUAL(jstatus["feedback_sent"].get<uint32_t>(), 13u);
+  ASSERT_EQUAL(jstatus["feedback_received"].get<uint32_t>(), 14u);
 }
 
 int main(int argc, char **argv) {

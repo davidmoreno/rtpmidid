@@ -560,11 +560,16 @@ void test_clock_from_alsa_arrives_at_peer() {
   }
   ASSERT_EQUAL(packets.size(), segments.size());
 
-  // 12 octets of RTP header, then the MIDI list header (J=1, LEN=1) and the
-  // 0xF8, then the 3 octet journal header.
+  // 12 octets of RTP header, then the MIDI list header (LEN=1) and the 0xF8.
+  // With journaling on, J=1 and the 3 octet journal header follow.
   for (auto &packet : packets) {
+#if LIBRTPMIDID_ENABLE_JOURNALING
     ASSERT_EQUAL(packet.size(), 12u + 1u + 1u + 3u);
     ASSERT_EQUAL(int(packet[12]), 0x41);
+#else
+    ASSERT_EQUAL(packet.size(), 12u + 1u + 1u);
+    ASSERT_EQUAL(int(packet[12]), 0x01);
+#endif
     ASSERT_EQUAL(int(packet[13]), 0xF8);
   }
 

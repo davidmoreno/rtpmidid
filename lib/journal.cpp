@@ -23,6 +23,8 @@
 
 using namespace rtpmidid;
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
+
 // Bits of the top-level header (RFC 6295 Figure 8)
 static constexpr uint8_t JOURNAL_H_S = 0x80;
 static constexpr uint8_t JOURNAL_H_Y = 0x40;
@@ -39,8 +41,33 @@ static constexpr uint8_t CHANNEL_H_LENGTH_HIGH = 0x03;
 static constexpr uint8_t CHAPTER_N_B = 0x80;
 static constexpr uint8_t CHAPTER_N_LEN = 0x7F;
 
-// Every chapter bit except N: chapters we do not decode.
-static constexpr uint8_t JOURNAL_CHAPTER_OTHER = uint8_t(~JOURNAL_CHAPTER_N);
+// Bits of Chapter P (RFC 6295 Figure A.2.1)
+static constexpr uint8_t CHAPTER_P_S = 0x80;
+static constexpr uint8_t CHAPTER_P_B = 0x80;
+static constexpr uint8_t CHAPTER_P_X = 0x80;
+static constexpr uint8_t CHAPTER_P_VALUE = 0x7F;
+
+// Bits of Chapter C (RFC 6295 Figure A.3.1 / A.3.2 / A.3.3)
+static constexpr uint8_t CHAPTER_C_S = 0x80;
+static constexpr uint8_t CHAPTER_C_LEN = 0x7F;
+static constexpr uint8_t CONTROLLER_LOG_S = 0x80;
+static constexpr uint8_t CONTROLLER_LOG_NUMBER = 0x7F;
+static constexpr uint8_t CONTROLLER_LOG_A = 0x80;
+static constexpr uint8_t CONTROLLER_LOG_T = 0x40;
+static constexpr uint8_t CONTROLLER_LOG_VALUE = 0x7F;
+static constexpr uint8_t CONTROLLER_LOG_ALT = 0x3F;
+
+// Bits of Chapter W (RFC 6295 Figure A.5.1): R is reserved, write 0, ignore.
+static constexpr uint8_t CHAPTER_W_S = 0x80;
+static constexpr uint8_t CHAPTER_W_DATA = 0x7F;
+
+// Chapters decoded by this implementation. Anything else (M/E/T/A and system
+// chapters) is skipped using its own LENGTH or the channel journal LENGTH.
+static constexpr uint8_t JOURNAL_CHAPTER_SUPPORTED =
+    uint8_t(JOURNAL_CHAPTER_P | JOURNAL_CHAPTER_C | JOURNAL_CHAPTER_W |
+            JOURNAL_CHAPTER_N);
+static constexpr uint8_t JOURNAL_CHAPTER_OTHER =
+    uint8_t(~JOURNAL_CHAPTER_SUPPORTED);
 
 // Bits of a Chapter N note log (RFC 6295 Figure A.6.3)
 static constexpr uint8_t NOTE_LOG_S = 0x80;
@@ -56,6 +83,106 @@ static bool all_note_logs_have_s(const journal_chapter_n_t &chapter) {
       return false;
   }
   return true;
+}
+
+static bool all_controller_logs_have_s(const journal_chapter_c_t &chapter) {
+  for (const auto &log : chapter.logs) {
+    if (!log.s)
+      return false;
+  }
+  return true;
+}
+
+static bool channel_has_n(const journal_channel_t &channel) {
+  return !channel.chapter_n.empty();
+}
+static bool channel_has_p(const journal_channel_t &channel) {
+  return channel.has_chapter_p;
+}
+static bool channel_has_c(const journal_channel_t &channel) {
+  return !channel.chapter_c.empty();
+}
+static bool channel_has_w(const journal_channel_t &channel) {
+  return channel.has_chapter_w;
+}
+static bool channel_has_any_chapter(const journal_channel_t &channel) {
+  return channel_has_p(channel) || channel_has_c(channel) ||
+         channel_has_w(channel) || channel_has_n(channel);
+}
+
+/// Effective S bit of a chapter: the header S AND all element S bits.
+static bool chapter_p_effective_s(const journal_chapter_p_t &chapter) {
+  return chapter.s;
+}
+static bool chapter_c_effective_s(const journal_chapter_c_t &chapter) {
+  return chapter.s && all_controller_logs_have_s(chapter);
+}
+static bool chapter_w_effective_s(const journal_chapter_w_t &chapter) {
+  return chapter.s;
+}
+static bool chapter_n_effective_s(const journal_chapter_n_t &chapter) {
+  return (!chapter.has_note_off() || chapter.b) &&
+         all_note_logs_have_s(chapter);
+}
+
+static bool channel_effective_s(const journal_channel_t &channel) {
+  bool s = channel.s;
+  if (channel_has_p(channel) && !chapter_p_effective_s(channel.chapter_p)) {
+    s = false;
+  }
+  if (channel_has_c(channel) && !chapter_c_effective_s(channel.chapter_c)) {
+    s = false;
+  }
+  if (channel_has_w(channel) && !chapter_w_effective_s(channel.chapter_w)) {
+    s = false;
+  }
+  if (channel_has_n(channel) && !chapter_n_effective_s(channel.chapter_n)) {
+    s = false;
+  }
+  return s;
+}
+
+static void validate_chapter_p(const journal_chapter_p_t &chapter) {
+  if (chapter.program > 127) {
+    throw bad_journal("Chapter P with program {}", chapter.program);
+  }
+  if (chapter.bank_msb > 127 || chapter.bank_lsb > 127) {
+    throw bad_journal("Chapter P with bank MSB {} LSB {}", chapter.bank_msb,
+                      chapter.bank_lsb);
+  }
+  if (!chapter.b && (chapter.bank_msb || chapter.bank_lsb || chapter.x)) {
+    throw bad_journal("Chapter P with B=0 and non-zero bank data");
+  }
+}
+
+static void validate_chapter_c(const journal_chapter_c_t &chapter) {
+  if (chapter.logs.empty()) {
+    throw bad_journal("Chapter C with no controller logs");
+  }
+  if (chapter.logs.size() > 128) {
+    throw bad_journal("Chapter C with {} controller logs, maximum is 128",
+                      chapter.logs.size());
+  }
+  for (const auto &log : chapter.logs) {
+    if (log.controller > 127) {
+      throw bad_journal("Chapter C controller {}", log.controller);
+    }
+    if (log.a && log.value > 63) {
+      throw bad_journal("Chapter C ALT value {} for controller {}", log.value,
+                        log.controller);
+    }
+    if (!log.a && log.value > 127) {
+      throw bad_journal("Chapter C value {} for controller {}", log.value,
+                        log.controller);
+    }
+  }
+}
+
+static void validate_chapter_w(const journal_chapter_w_t &chapter) {
+  if (chapter.first > 127 || chapter.second > 127) {
+    throw bad_journal("Chapter W with first {} second {}", chapter.first,
+                      chapter.second);
+  }
 }
 
 /**
@@ -131,12 +258,33 @@ size_t journal_codec_t::chapter_n_size(const journal_chapter_n_t &chapter) {
   return size;
 }
 
+size_t journal_codec_t::chapter_c_size(const journal_chapter_c_t &chapter) {
+  return 1 + chapter.logs.size() * 2;
+}
+
 size_t
 journal_codec_t::channel_journal_size(const journal_chapter_n_t &chapter) {
   if (chapter.empty()) {
     return channel_header_size;
   }
   return channel_header_size + chapter_n_size(chapter);
+}
+
+size_t journal_codec_t::channel_journal_size(const journal_channel_t &channel) {
+  size_t size = channel_header_size;
+  if (channel_has_p(channel)) {
+    size += chapter_p_size;
+  }
+  if (channel_has_c(channel)) {
+    size += chapter_c_size(channel.chapter_c);
+  }
+  if (channel_has_w(channel)) {
+    size += chapter_w_size;
+  }
+  if (channel_has_n(channel)) {
+    size += chapter_n_size(channel.chapter_n);
+  }
+  return size;
 }
 
 void journal_codec_t::write_header(io_bytes_writer &writer,
@@ -201,6 +349,93 @@ journal_codec_t::read_channel_header(io_bytes_reader &reader) {
   header.length = uint16_t(((b0 & CHANNEL_H_LENGTH_HIGH) << 8) | (b1 & 0xFF));
   header.toc = reader.read_uint8();
   return header;
+}
+
+void journal_codec_t::write_chapter_p(io_bytes_writer &writer,
+                                      const journal_chapter_p_t &chapter) {
+  validate_chapter_p(chapter);
+  writer.write_uint8((chapter.s ? CHAPTER_P_S : 0x00) |
+                     (chapter.program & CHAPTER_P_VALUE));
+  writer.write_uint8((chapter.b ? CHAPTER_P_B : 0x00) |
+                     (chapter.bank_msb & CHAPTER_P_VALUE));
+  writer.write_uint8((chapter.x ? CHAPTER_P_X : 0x00) |
+                     (chapter.bank_lsb & CHAPTER_P_VALUE));
+}
+
+journal_chapter_p_t journal_codec_t::read_chapter_p(io_bytes_reader &reader) {
+  journal_chapter_p_t chapter;
+  auto b0 = reader.read_uint8();
+  auto b1 = reader.read_uint8();
+  auto b2 = reader.read_uint8();
+  chapter.s = b0 & CHAPTER_P_S;
+  chapter.program = b0 & CHAPTER_P_VALUE;
+  chapter.b = b1 & CHAPTER_P_B;
+  chapter.bank_msb = b1 & CHAPTER_P_VALUE;
+  chapter.x = b2 & CHAPTER_P_X;
+  chapter.bank_lsb = b2 & CHAPTER_P_VALUE;
+  return chapter;
+}
+
+void journal_codec_t::write_chapter_c(io_bytes_writer &writer,
+                                      const journal_chapter_c_t &chapter) {
+  validate_chapter_c(chapter);
+  // LEN codes the number of logs minus one (RFC 6295 Figure A.3.1).
+  uint8_t len = uint8_t(chapter.logs.size() - 1);
+  const bool s = chapter_c_effective_s(chapter);
+  writer.write_uint8((s ? CHAPTER_C_S : 0x00) | (len & CHAPTER_C_LEN));
+  for (const auto &log : chapter.logs) {
+    writer.write_uint8((log.s ? CONTROLLER_LOG_S : 0x00) |
+                       (log.controller & CONTROLLER_LOG_NUMBER));
+    if (log.a) {
+      writer.write_uint8(CONTROLLER_LOG_A | (log.t ? CONTROLLER_LOG_T : 0x00) |
+                         (log.value & CONTROLLER_LOG_ALT));
+    } else {
+      writer.write_uint8(log.value & CONTROLLER_LOG_VALUE);
+    }
+  }
+}
+
+journal_chapter_c_t journal_codec_t::read_chapter_c(io_bytes_reader &reader) {
+  journal_chapter_c_t chapter;
+  auto b0 = reader.read_uint8();
+  chapter.s = b0 & CHAPTER_C_S;
+  uint16_t count = uint16_t((b0 & CHAPTER_C_LEN) + 1);
+  chapter.logs.reserve(count);
+  for (uint16_t i = 0; i < count; i++) {
+    journal_controller_log_t log;
+    auto l0 = reader.read_uint8();
+    auto l1 = reader.read_uint8();
+    log.s = l0 & CONTROLLER_LOG_S;
+    log.controller = l0 & CONTROLLER_LOG_NUMBER;
+    log.a = l1 & CONTROLLER_LOG_A;
+    if (log.a) {
+      log.t = l1 & CONTROLLER_LOG_T;
+      log.value = l1 & CONTROLLER_LOG_ALT;
+    } else {
+      log.t = false;
+      log.value = l1 & CONTROLLER_LOG_VALUE;
+    }
+    chapter.logs.push_back(log);
+  }
+  return chapter;
+}
+
+void journal_codec_t::write_chapter_w(io_bytes_writer &writer,
+                                      const journal_chapter_w_t &chapter) {
+  validate_chapter_w(chapter);
+  writer.write_uint8((chapter.s ? CHAPTER_W_S : 0x00) |
+                     (chapter.first & CHAPTER_W_DATA));
+  writer.write_uint8(chapter.second & CHAPTER_W_DATA);
+}
+
+journal_chapter_w_t journal_codec_t::read_chapter_w(io_bytes_reader &reader) {
+  journal_chapter_w_t chapter;
+  auto b0 = reader.read_uint8();
+  auto b1 = reader.read_uint8();
+  chapter.s = b0 & CHAPTER_W_S;
+  chapter.first = b0 & CHAPTER_W_DATA;
+  chapter.second = b1 & CHAPTER_W_DATA;
+  return chapter;
 }
 
 void journal_codec_t::write_chapter_n(io_bytes_writer &writer,
@@ -282,15 +517,15 @@ journal_chapter_n_t journal_codec_t::read_chapter_n(io_bytes_reader &reader) {
   return chapter;
 }
 
-void journal_codec_t::write_journal_n(io_bytes_writer &writer,
-                                      uint16_t checkpoint, bool s,
-                                      const journal_channel_t *channels,
-                                      size_t count) {
+void journal_codec_t::write_journal(io_bytes_writer &writer,
+                                    uint16_t checkpoint, bool s,
+                                    const journal_channel_t *channels,
+                                    size_t count) {
   // A channel journal with no chapters at all is not coded.
   std::array<const journal_channel_t *, 16> coded{};
   size_t coded_count = 0;
   for (size_t i = 0; i < count; i++) {
-    if (channels[i].chapter_n.empty()) {
+    if (!channel_has_any_chapter(channels[i])) {
       continue;
     }
     if (coded_count >= coded.size()) {
@@ -313,10 +548,7 @@ void journal_codec_t::write_journal_n(io_bytes_writer &writer,
   // trusting the caller.
   header.s = s;
   for (size_t i = 0; i < coded_count; i++) {
-    const auto *channel = coded[i];
-    if (!channel->s ||
-        (channel->chapter_n.has_note_off() && !channel->chapter_n.b) ||
-        !all_note_logs_have_s(channel->chapter_n)) {
+    if (!channel_effective_s(*coded[i])) {
       header.s = false;
     }
   }
@@ -326,22 +558,37 @@ void journal_codec_t::write_journal_n(io_bytes_writer &writer,
   write_header(writer, header);
 
   for (size_t i = 0; i < coded_count; i++) {
-    const auto *channel = coded[i];
+    const auto &channel = *coded[i];
     journal_channel_header_t channel_header;
-    // An element with S=0 (or a NoteOff bitfield with B=0, which is its S bit)
-    // means the channel journal codes a command from packet I-1, so the channel
-    // journal S bit MUST be 0 too (RFC 6295 Appendix A.1). Derive it, like the
-    // top level one, instead of trusting the caller.
-    channel_header.s = channel->s;
-    if ((channel->chapter_n.has_note_off() && !channel->chapter_n.b) ||
-        !all_note_logs_have_s(channel->chapter_n)) {
-      channel_header.s = false;
+    channel_header.s = channel_effective_s(channel);
+    channel_header.channel = channel.channel;
+    channel_header.length = uint16_t(channel_journal_size(channel));
+    channel_header.toc = 0;
+    if (channel_has_p(channel)) {
+      channel_header.toc |= JOURNAL_CHAPTER_P;
     }
-    channel_header.channel = channel->channel;
-    channel_header.length = uint16_t(channel_journal_size(channel->chapter_n));
-    channel_header.toc = JOURNAL_CHAPTER_N;
+    if (channel_has_c(channel)) {
+      channel_header.toc |= JOURNAL_CHAPTER_C;
+    }
+    if (channel_has_w(channel)) {
+      channel_header.toc |= JOURNAL_CHAPTER_W;
+    }
+    if (channel_has_n(channel)) {
+      channel_header.toc |= JOURNAL_CHAPTER_N;
+    }
     write_channel_header(writer, channel_header);
-    write_chapter_n(writer, channel->chapter_n);
+    if (channel_has_p(channel)) {
+      write_chapter_p(writer, channel.chapter_p);
+    }
+    if (channel_has_c(channel)) {
+      write_chapter_c(writer, channel.chapter_c);
+    }
+    if (channel_has_w(channel)) {
+      write_chapter_w(writer, channel.chapter_w);
+    }
+    if (channel_has_n(channel)) {
+      write_chapter_n(writer, channel.chapter_n);
+    }
   }
 }
 
@@ -405,23 +652,22 @@ journal_message_t journal_codec_t::read_journal(io_bytes_reader &reader) {
       message.has_other_chapters = true;
     }
 
-    if (channel_header.toc & JOURNAL_CHAPTER_N) {
+    if (channel_header.toc & JOURNAL_CHAPTER_SUPPORTED) {
       journal_channel_t channel;
       channel.channel = channel_header.channel;
       channel.s = channel_header.s;
       // Bounded reader: never read past this channel journal, so a malformed
-      // Chapter N cannot eat the next channel journal.
+      // chapter cannot eat the next channel journal.
       io_bytes_reader chapter_reader(reader.position, end_pos - reader.pos());
       try {
-        // Chapters before N, in TOC order. We do not decode them, but we must
-        // step over them to reach Chapter N.
+        // Chapters in TOC order: P, C, M, W, N, then E/T/A.
         if (channel_header.toc & JOURNAL_CHAPTER_P) {
-          chapter_reader.skip(3); // fixed size, RFC 6295 Appendix A.2
+          channel.chapter_p = read_chapter_p(chapter_reader);
+          channel.has_chapter_p = true;
         }
         if (channel_header.toc & JOURNAL_CHAPTER_C) {
-          // 1 octet header, LEN codes the number of logs minus one.
-          auto len = chapter_reader.read_uint8() & 0x7F;
-          chapter_reader.skip(2 * (int(len) + 1));
+          channel.chapter_c = read_chapter_c(chapter_reader);
+          channel.has_chapter_c = true;
         }
         if (channel_header.toc & JOURNAL_CHAPTER_M) {
           // 2 octet header, LENGTH includes itself.
@@ -433,13 +679,16 @@ journal_message_t journal_codec_t::read_journal(io_bytes_reader &reader) {
           chapter_reader.skip(len - 2);
         }
         if (channel_header.toc & JOURNAL_CHAPTER_W) {
-          chapter_reader.skip(2); // fixed size, RFC 6295 Appendix A.5
+          channel.chapter_w = read_chapter_w(chapter_reader);
+          channel.has_chapter_w = true;
         }
-        channel.chapter_n = read_chapter_n(chapter_reader);
-        channel.has_chapter_n = true;
+        if (channel_header.toc & JOURNAL_CHAPTER_N) {
+          channel.chapter_n = read_chapter_n(chapter_reader);
+          channel.has_chapter_n = true;
+        }
       } catch (const std::exception &e) {
         message.malformed = true;
-        WARNING("Malformed Chapter N on channel {}, skipping its channel "
+        WARNING("Malformed chapter on channel {}, skipping its channel "
                 "journal: {}",
                 channel_header.channel, e.what());
       }
@@ -631,11 +880,20 @@ journal_loss_e recovery_journal_t::observe(uint16_t seq_nr) {
   return delta == 2 ? journal_loss_e::single : journal_loss_e::multi;
 }
 
-void recovery_journal_t::reset_channel(uint8_t channel) {
+void recovery_journal_t::reset_channel_notes(uint8_t channel) {
   if (channel > 15) {
     return;
   }
-  channels_[channel] = channel_state_t{};
+  for (auto &note : channels_[channel].notes) {
+    note = note_state_t{};
+  }
+}
+
+void recovery_journal_t::reset_channel_pitch(uint8_t channel) {
+  if (channel > 15) {
+    return;
+  }
+  channels_[channel].pitch = pitch_state_t{};
 }
 
 void recovery_journal_t::reset_all_channels() {
@@ -658,6 +916,31 @@ void recovery_journal_t::note_off(uint8_t channel, uint8_t note,
   state.velocity = 0;
   state.extended_seq = packet_extended_seq_;
   state.time = timestamp;
+}
+
+void recovery_journal_t::apply_controller(uint8_t channel, uint8_t controller,
+                                          uint8_t value) {
+  channel &= 0x0F;
+  controller &= 0x7F;
+  auto &state = channels_[channel];
+  auto &cc = state.controllers[controller];
+  bool was_on = cc.has_command && cc.value >= 64;
+  bool is_on = (value & 0x7F) >= 64;
+  if (was_on != is_on) {
+    cc.toggle = uint8_t((cc.toggle + 1) & 0x3F);
+  }
+  cc.has_command = true;
+  cc.value = value & 0x7F;
+  cc.count = uint8_t((cc.count + 1) & 0x3F);
+  if (controller == 120 || controller >= 123) {
+    // All Notes Off family and All Sound Off: earlier note commands are not
+    // N-active any more, and the notes are not sounding.
+    reset_channel_notes(channel);
+  } else if (controller == 121) {
+    // Reset All Controllers resets Pitch Wheel to center, so older Pitch Wheel
+    // commands are no longer C-active (RFC 6295 Appendix A.5).
+    reset_channel_pitch(channel);
+  }
 }
 
 void recovery_journal_t::midi_played(const io_bytes_reader &events,
@@ -684,11 +967,23 @@ void recovery_journal_t::midi_played(const io_bytes_reader &events,
     }
     case 0xB0: { // Control change: controller, value
       auto controller = size ? (data[0] & 0x7F) : 0;
-      if (controller >= 123 || controller == 120) {
-        // All Notes Off family and All Sound Off: earlier note commands are
-        // not N-active any more, and the notes are not sounding.
-        reset_channel(channel);
-      }
+      auto value = size > 1 ? (data[1] & 0x7F) : 0;
+      apply_controller(channel, controller, value);
+      break;
+    }
+    case 0xC0: { // Program change: program
+      auto &program = channels_[channel].program;
+      program.program = size ? (data[0] & 0x7F) : 0;
+      program.bank_msb = channels_[channel].controllers[0].value;
+      program.bank_lsb = channels_[channel].controllers[32].value;
+      program.valid = true;
+      break;
+    }
+    case 0xE0: { // Pitch wheel: LSB, MSB
+      auto first = size ? (data[0] & 0x7F) : 0;
+      auto second = size > 1 ? (data[1] & 0x7F) : 0;
+      channels_[channel].pitch.value =
+          uint16_t((uint16_t(second) << 7) | first);
       break;
     }
     case 0xF0: // System reset and Reset State SysEx are Reset State commands
@@ -698,9 +993,17 @@ void recovery_journal_t::midi_played(const io_bytes_reader &events,
       }
       break;
     default:
-      break; // No note state in A0/C0/D0/E0 messages
+      break; // No state in A0/D0 messages
     }
   });
+}
+
+void recovery_journal_t::emit_bytes(
+    uint8_t *data, size_t size,
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
+  io_bytes bytes(data, size);
+  // Repaired events have no original timestamp in the journal: play now.
+  midi_out(bytes, now_local());
 }
 
 void recovery_journal_t::emit_note(
@@ -708,9 +1011,114 @@ void recovery_journal_t::emit_note(
     signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
   std::array<uint8_t, 3> event{status, uint8_t(note & 0x7F),
                                uint8_t(velocity & 0x7F)};
-  io_bytes bytes(event.data(), event.size());
-  // Repaired events have no original timestamp in the journal: play now.
-  midi_out(bytes, now_local());
+  emit_bytes(event.data(), event.size(), midi_out);
+}
+
+void recovery_journal_t::handle_chapter_p(
+    uint8_t channel, const journal_chapter_p_t &chapter, journal_loss_e loss,
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
+  if (loss == journal_loss_e::single && chapter.s) {
+    return; // Not from the lost packet
+  }
+  channel &= 0x0F;
+  auto &state = channels_[channel];
+  auto &program = state.program;
+  const bool program_lost =
+      !program.valid || program.program != chapter.program ||
+      (chapter.b && (program.bank_msb != chapter.bank_msb ||
+                     program.bank_lsb != chapter.bank_lsb));
+  if (!program_lost) {
+    return;
+  }
+
+  // RFC 4696 Section 7.4: if Chapter P carries bank data, align the Bank Select
+  // controllers first, then issue the Program Change.
+  if (chapter.b) {
+    if (!state.controllers[0].has_command ||
+        state.controllers[0].value != chapter.bank_msb) {
+      std::array<uint8_t, 3> cc{uint8_t(0xB0 | channel), 0x00,
+                                chapter.bank_msb};
+      emit_bytes(cc.data(), cc.size(), midi_out);
+      apply_controller(channel, 0, chapter.bank_msb);
+      stats.controllers_repaired++;
+    }
+    if (!state.controllers[32].has_command ||
+        state.controllers[32].value != chapter.bank_lsb) {
+      std::array<uint8_t, 3> cc{uint8_t(0xB0 | channel), 0x20,
+                                chapter.bank_lsb};
+      emit_bytes(cc.data(), cc.size(), midi_out);
+      apply_controller(channel, 32, chapter.bank_lsb);
+      stats.controllers_repaired++;
+    }
+  }
+  std::array<uint8_t, 2> pc{uint8_t(0xC0 | channel), chapter.program};
+  emit_bytes(pc.data(), pc.size(), midi_out);
+  program.program = chapter.program;
+  program.bank_msb = chapter.b ? chapter.bank_msb : 0;
+  program.bank_lsb = chapter.b ? chapter.bank_lsb : 0;
+  program.valid = true;
+  stats.program_changes_repaired++;
+}
+
+void recovery_journal_t::handle_chapter_c(
+    uint8_t channel, const journal_chapter_c_t &chapter, journal_loss_e loss,
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
+  channel &= 0x0F;
+  for (const auto &log : chapter.logs) {
+    if (loss == journal_loss_e::single && log.s) {
+      continue; // Not from the lost packet
+    }
+    const uint8_t controller = log.controller & 0x7F;
+    auto &cc = channels_[channel].controllers[controller];
+    bool lost = false;
+    uint8_t recovery_value = 0;
+    if (log.is_value_tool()) {
+      lost = !cc.has_command || cc.value != (log.value & 0x7F);
+      recovery_value = log.value & 0x7F;
+    } else if (log.is_count_tool()) {
+      const uint8_t alt = log.value & 0x3F;
+      lost = cc.count != alt;
+      recovery_value = 0; // default value for count-tool controllers
+    } else {
+      // Toggle tool: the ALT field counts state transitions modulo 64. The
+      // default state (0-63) is off, so odd parity means on.
+      const uint8_t alt = log.value & 0x3F;
+      lost = cc.toggle != alt;
+      recovery_value = (alt & 1) ? 127 : 0;
+    }
+    if (!lost) {
+      continue;
+    }
+    std::array<uint8_t, 3> event{uint8_t(0xB0 | channel), controller,
+                                 recovery_value};
+    emit_bytes(event.data(), event.size(), midi_out);
+    apply_controller(channel, controller, recovery_value);
+    if (log.is_count_tool()) {
+      cc.count = log.value & 0x3F;
+    } else if (log.is_toggle_tool()) {
+      cc.toggle = log.value & 0x3F;
+    }
+    stats.controllers_repaired++;
+  }
+}
+
+void recovery_journal_t::handle_chapter_w(
+    uint8_t channel, const journal_chapter_w_t &chapter, journal_loss_e loss,
+    signal_t<const io_bytes_reader &, local_time_t> &midi_out) {
+  if (loss == journal_loss_e::single && chapter.s) {
+    return; // Not from the lost packet
+  }
+  channel &= 0x0F;
+  auto &pitch = channels_[channel].pitch;
+  const auto value = chapter.value();
+  if (pitch.value == value) {
+    return; // Already at the journaled value
+  }
+  std::array<uint8_t, 3> event{uint8_t(0xE0 | channel), chapter.first,
+                               chapter.second};
+  emit_bytes(event.data(), event.size(), midi_out);
+  pitch.value = value;
+  stats.pitch_bends_repaired++;
 }
 
 void recovery_journal_t::handle_chapter_n(
@@ -860,6 +1268,17 @@ void recovery_journal_t::parse_journal(
       // Nothing in this channel journal comes from the lost packet.
       continue;
     }
+    // RFC 4696 Sections 7.1-7.4: P (bank/program), then C, W and N. Chapter P
+    // must precede Chapter C so lost bank select commands are aligned first.
+    if (channel.has_chapter_p) {
+      handle_chapter_p(channel.channel, channel.chapter_p, loss, midi_out);
+    }
+    if (channel.has_chapter_c) {
+      handle_chapter_c(channel.channel, channel.chapter_c, loss, midi_out);
+    }
+    if (channel.has_chapter_w) {
+      handle_chapter_w(channel.channel, channel.chapter_w, loss, midi_out);
+    }
     if (channel.has_chapter_n) {
       handle_chapter_n(channel.channel, channel.chapter_n,
                        message.header.checkpoint, loss, timestamp, midi_out);
@@ -901,8 +1320,14 @@ uint32_t recovery_journal_t::next_sent_extended_seq(uint16_t seq_nr) {
   return current_extended_seq_;
 }
 
+/// Controllers whose data value is ignored or whose loss is best detected by
+/// command count rather than value (RFC 6295 Appendix A.3.2).
+static bool controller_uses_count_tool(uint8_t controller) {
+  return controller == 120 || controller == 121 || controller >= 123;
+}
+
 bool recovery_journal_t::sender_has_pending_state() const {
-  return sender_pending_notes() > 0;
+  return sender_pending_commands() > 0;
 }
 
 size_t recovery_journal_t::sender_pending_notes() const {
@@ -917,6 +1342,32 @@ size_t recovery_journal_t::sender_pending_notes() const {
       if (note.has_command) {
         count++;
       }
+    }
+  }
+  return count;
+}
+
+size_t recovery_journal_t::sender_pending_commands() const {
+  if (!has_sent_packet_ || sender_is_caught_up()) {
+    return 0;
+  }
+  size_t count = 0;
+  for (const auto &channel : send_channels_) {
+    for (const auto &note : channel.notes) {
+      if (note.has_command) {
+        count++;
+      }
+    }
+    for (const auto &cc : channel.controllers) {
+      if (cc.has_command) {
+        count++;
+      }
+    }
+    if (channel.program.has_command) {
+      count++;
+    }
+    if (channel.pitch.has_command) {
+      count++;
     }
   }
   return count;
@@ -941,11 +1392,20 @@ void recovery_journal_t::send_note_off(uint8_t channel, uint8_t note,
   last_packet_had_note_off_[channel & 0x0F] = true;
 }
 
-void recovery_journal_t::send_reset_channel(uint8_t channel) {
+void recovery_journal_t::send_reset_channel_notes(uint8_t channel) {
   if (channel > 15) {
     return;
   }
-  send_channels_[channel] = sender_channel_state_t{};
+  for (auto &note : send_channels_[channel].notes) {
+    note = sender_note_t{};
+  }
+}
+
+void recovery_journal_t::send_reset_channel_pitch(uint8_t channel) {
+  if (channel > 15) {
+    return;
+  }
+  send_channels_[channel].pitch = sender_pitch_t{};
 }
 
 void recovery_journal_t::send_reset_all_channels() {
@@ -979,9 +1439,56 @@ void recovery_journal_t::midi_out(uint16_t seq_nr,
         }
         case 0xB0: { // Control change: controller, value
           auto controller = size ? (data[0] & 0x7F) : 0;
-          if (controller >= 123 || controller == 120) {
-            send_reset_channel(channel); // Not N-active any more
+          auto value = size > 1 ? (data[1] & 0x7F) : 0;
+          auto &state = send_channels_[channel].controllers[controller];
+          state.has_command = true;
+          state.value = value;
+          state.count = uint8_t((state.count + 1) & 0x3F);
+          state.extended_seq = extended_seq;
+          state.order = ++order_counter_;
+          if (controller == 120 || controller >= 123) {
+            send_reset_channel_notes(channel); // Not N-active any more
+          } else if (controller == 121) {
+            send_reset_channel_pitch(channel); // Not C-active any more
           }
+          break;
+        }
+        case 0xC0: { // Program change: program
+          auto program = size ? (data[0] & 0x7F) : 0;
+          auto &state = send_channels_[channel];
+          const auto &bank_msb = state.controllers[0];
+          const auto &bank_lsb = state.controllers[32];
+          const auto &reset_all = state.controllers[121];
+          auto &prog = state.program;
+          prog.has_command = true;
+          prog.program = program;
+          prog.extended_seq = extended_seq;
+          prog.order = ++order_counter_;
+          if (bank_msb.has_command) {
+            prog.b = true;
+            prog.bank_msb = bank_msb.value;
+            prog.bank_lsb =
+                (bank_lsb.has_command && bank_lsb.order > bank_msb.order)
+                    ? bank_lsb.value
+                    : 0;
+            prog.x = reset_all.has_command && reset_all.order > bank_msb.order;
+          } else {
+            prog.b = false;
+            prog.bank_msb = 0;
+            prog.bank_lsb = 0;
+            prog.x = false;
+          }
+          break;
+        }
+        case 0xE0: { // Pitch wheel: LSB, MSB
+          auto first = size ? (data[0] & 0x7F) : 0;
+          auto second = size > 1 ? (data[1] & 0x7F) : 0;
+          auto &pitch = send_channels_[channel].pitch;
+          pitch.has_command = true;
+          pitch.first = first;
+          pitch.second = second;
+          pitch.extended_seq = extended_seq;
+          pitch.order = ++order_counter_;
           break;
         }
         case 0xF0: // System reset and Reset State SysEx
@@ -1030,24 +1537,91 @@ uint32_t recovery_journal_t::sender_checkpoint() const {
 void recovery_journal_t::collect_sender_channels(uint32_t checkpoint) {
   coded_channel_count_ = 0;
 
-  // Note logs are coded oldest first (RFC 6295 Appendix A.1), which `order`
-  // gives us: commands in the same packet share a sequence number.
+  // Logs are coded oldest first (RFC 6295 Appendix A.1), which `order` gives
+  // us: commands in the same packet share a sequence number.
   std::array<std::pair<uint32_t, uint8_t>, 128> ordered{};
+  std::array<std::pair<uint32_t, uint8_t>, 128> cc_ordered{};
 
   for (uint8_t channel = 0; channel < 16; channel++) {
     const auto &state = send_channels_[channel];
     // Entries are reused between packets, so each one is cleared as it is
     // taken, not only the ones the previous packet happened to use. Clearing
-    // the note logs keeps their capacity, so after the first packet that codes
-    // something this path does not allocate.
+    // the log vectors keeps their capacity, so after the first packet that
+    // codes something this path does not allocate.
     auto &coded = coded_channels_[coded_channel_count_];
-    auto &chapter = coded.chapter_n;
-    chapter.note_logs.clear();
-    chapter.note_off.fill(false);
-    chapter.b = true;
-    size_t log_count = 0;
+    coded.channel = channel;
+    coded.s = true;
+    coded.has_chapter_p = false;
+    coded.has_chapter_c = false;
+    coded.has_chapter_w = false;
+    coded.has_chapter_n = false;
+    coded.chapter_p = journal_chapter_p_t{};
+    coded.chapter_c.s = true;
+    coded.chapter_c.logs.clear();
+    coded.chapter_w = journal_chapter_w_t{};
+    auto &chapter_n = coded.chapter_n;
+    chapter_n.note_logs.clear();
+    chapter_n.note_off.fill(false);
+    chapter_n.b = true;
     bool has_content = false;
 
+    // Chapter P: Program Change, with bank data snapshotted at the PC.
+    if (state.program.has_command && state.program.extended_seq >= checkpoint) {
+      auto &chapter_p = coded.chapter_p;
+      chapter_p.s = !(state.program.extended_seq == last_packet_seq_);
+      chapter_p.program = state.program.program;
+      chapter_p.b = state.program.b;
+      chapter_p.bank_msb = state.program.bank_msb;
+      chapter_p.x = state.program.x;
+      chapter_p.bank_lsb = state.program.bank_lsb;
+      coded.has_chapter_p = true;
+      has_content = true;
+    }
+
+    // Chapter C: one log for the most recent active command per controller.
+    size_t cc_count = 0;
+    for (uint8_t controller = 0; controller < 128; controller++) {
+      const auto &cc = state.controllers[controller];
+      if (!cc.has_command || cc.extended_seq < checkpoint) {
+        continue;
+      }
+      cc_ordered[cc_count++] = {cc.order, controller};
+    }
+    if (cc_count) {
+      std::sort(cc_ordered.begin(), cc_ordered.begin() + cc_count);
+      for (size_t i = 0; i < cc_count; i++) {
+        const auto controller = cc_ordered[i].second;
+        const auto &cc = state.controllers[controller];
+        journal_controller_log_t log;
+        log.s = !(cc.extended_seq == last_packet_seq_);
+        log.controller = controller;
+        if (controller_uses_count_tool(controller)) {
+          log.a = true;
+          log.t = true;
+          log.value = cc.count & 0x3F;
+        } else {
+          log.a = false;
+          log.t = false;
+          log.value = cc.value & 0x7F;
+        }
+        coded.chapter_c.logs.push_back(log);
+      }
+      coded.has_chapter_c = true;
+      has_content = true;
+    }
+
+    // Chapter W: most recent C-active Pitch Wheel command.
+    if (state.pitch.has_command && state.pitch.extended_seq >= checkpoint) {
+      auto &chapter_w = coded.chapter_w;
+      chapter_w.s = !(state.pitch.extended_seq == last_packet_seq_);
+      chapter_w.first = state.pitch.first;
+      chapter_w.second = state.pitch.second;
+      coded.has_chapter_w = true;
+      has_content = true;
+    }
+
+    // Chapter N.
+    size_t log_count = 0;
     for (uint8_t note = 0; note < 128; note++) {
       const auto &note_state = state.notes[note];
       if (!note_state.has_command || note_state.extended_seq < checkpoint) {
@@ -1056,7 +1630,7 @@ void recovery_journal_t::collect_sender_channels(uint32_t checkpoint) {
       if (note_state.velocity != 0) {
         ordered[log_count++] = {note_state.order, note};
       } else {
-        chapter.set_note_off(note); // Its most recent command was a NoteOff
+        chapter_n.set_note_off(note); // Its most recent command was a NoteOff
         has_content = true;
       }
     }
@@ -1077,7 +1651,7 @@ void recovery_journal_t::collect_sender_channels(uint32_t checkpoint) {
             note_state.extended_seq == last_packet_seq_;
         log.s = !from_previous_packet;
         log.y = from_previous_packet;
-        chapter.note_logs.push_back(log);
+        chapter_n.note_logs.push_back(log);
         has_content = true;
       }
     }
@@ -1086,12 +1660,11 @@ void recovery_journal_t::collect_sender_channels(uint32_t checkpoint) {
       // A channel journal with no chapters is not coded at all.
       continue;
     }
-    // B bit: 0 when packet I-1 had a NoteOff on this channel.
-    chapter.b = !last_packet_had_note_off_[channel];
-
-    coded.channel = channel;
-    coded.s = true;
-    coded.has_chapter_n = true;
+    if (!chapter_n.empty()) {
+      // B bit: 0 when packet I-1 had a NoteOff on this channel.
+      chapter_n.b = !last_packet_had_note_off_[channel];
+      coded.has_chapter_n = true;
+    }
     coded_channel_count_++;
   }
 }
@@ -1099,7 +1672,7 @@ void recovery_journal_t::collect_sender_channels(uint32_t checkpoint) {
 size_t recovery_journal_t::coded_channels_size() const {
   size_t size = journal_codec_t::header_size;
   for (size_t i = 0; i < coded_channel_count_; i++) {
-    size += journal_codec_t::channel_journal_size(coded_channels_[i].chapter_n);
+    size += journal_codec_t::channel_journal_size(coded_channels_[i]);
   }
   return size;
 }
@@ -1129,9 +1702,50 @@ size_t recovery_journal_t::write_journal(io_bytes_writer &writer) {
   }
 
   const auto start = writer.pos();
-  journal_codec_t::write_journal_n(writer, uint16_t(checkpoint & 0xFFFF), true,
-                                   coded_channels_.data(),
-                                   coded_channel_count_);
+  journal_codec_t::write_journal(writer, uint16_t(checkpoint & 0xFFFF), true,
+                                 coded_channels_.data(), coded_channel_count_);
   stats.journals_sent++;
   return writer.pos() - start;
 }
+
+#else // !LIBRTPMIDID_ENABLE_JOURNALING
+
+//
+// Journaling compiled out: keep the public API linkable and inert. Peers send
+// plain RTP-MIDI with J=0; incoming journals are ignored.
+//
+
+size_t recovery_journal_t::session_end(
+    signal_t<const io_bytes_reader &, local_time_t> &) {
+  return 0;
+}
+
+void recovery_journal_t::reset() {}
+
+journal_loss_e recovery_journal_t::observe(uint16_t) {
+  return journal_loss_e::none;
+}
+
+void recovery_journal_t::feedback_in(uint32_t) {}
+
+void recovery_journal_t::midi_out(uint16_t, const io_bytes_reader &) {}
+
+size_t recovery_journal_t::write_journal(io_bytes_writer &) { return 0; }
+
+bool recovery_journal_t::sender_has_pending_state() const { return false; }
+
+size_t recovery_journal_t::sender_pending_notes() const { return 0; }
+
+size_t recovery_journal_t::sender_pending_commands() const { return 0; }
+
+void recovery_journal_t::midi_played(const io_bytes_reader &, uint32_t) {}
+
+void recovery_journal_t::parse_journal(
+    io_bytes_reader &, journal_loss_e, uint32_t,
+    signal_t<const io_bytes_reader &, local_time_t> &) {}
+
+bool recovery_journal_t::has_sounding_notes() const { return false; }
+
+size_t recovery_journal_t::sounding_notes() const { return 0; }
+
+#endif // LIBRTPMIDID_ENABLE_JOURNALING

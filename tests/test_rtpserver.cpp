@@ -165,17 +165,25 @@ void test_connect_disconnect_send() {
   control_client.send(disconnect_msg);
   midi_client.send(disconnect_msg);
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   // Leaving the session silences the sounding note: the NoteOn, then its
   // NoteOff, and nothing else.
   ASSERT_EQUAL(midi_io.pos(), 6);
   ASSERT_EQUAL(midi_io.data[3], 0x80);
   ASSERT_EQUAL(midi_io.data[4], 0x60);
   ASSERT_EQUAL(midi_io.data[5], 0x00);
+#else
+  ASSERT_EQUAL(midi_io.pos(), 3);
+#endif
 
   // This should not
   midi_client.send(midi_msg);
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   ASSERT_EQUAL(midi_io.pos(), 6);
+#else
+  ASSERT_EQUAL(midi_io.pos(), 3);
+#endif
 }
 
 // Same initiator token, same remote name, but a new remote SSRC: the peer
@@ -370,11 +378,15 @@ void test_restart_same_connection_resets_stream() {
   ASSERT_EQUAL(server.peers.size(), 1);
   ASSERT_EQUAL(server.peers[0].peer->status,
                rtpmidid::rtppeer_t::status_e::CONNECTED);
+#if LIBRTPMIDID_ENABLE_JOURNALING
   // The note that was sounding got its NoteOff.
   ASSERT_EQUAL(midi_io.pos(), 6);
   ASSERT_EQUAL(midi_io.data[3], 0x80);
   ASSERT_EQUAL(midi_io.data[4], 0x60);
   ASSERT_EQUAL(midi_io.data[5], 0x00);
+#else
+  ASSERT_EQUAL(midi_io.pos(), 3);
+#endif
 }
 
 /// The peer control port of a packet source: data packets come from the peer
@@ -539,11 +551,15 @@ void test_reconnect_same_port_new_token_reuses_peer() {
   ASSERT_EQUAL(server.peers[0].peer->remote_ssrc, 0x00DEEB00);
   ASSERT_EQUAL(server.peers[0].peer->status,
                rtpmidid::rtppeer_t::status_e::CONNECTED);
+#if LIBRTPMIDID_ENABLE_JOURNALING
   // The old stream's sounding note was silenced and the new session started.
   ASSERT_EQUAL(midi_io.pos(), 6);
   ASSERT_EQUAL(midi_io.data[3], 0x80);
   ASSERT_EQUAL(midi_io.data[4], 0x60);
   ASSERT_EQUAL(midi_io.data[5], 0x00);
+#else
+  ASSERT_EQUAL(midi_io.pos(), 3);
+#endif
 }
 
 /// The server probes connected peers with its own CK0, so a peer that does not

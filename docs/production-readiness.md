@@ -33,8 +33,8 @@ A release can drop "alpha"/"beta" and be called production ready when:
 
 - [ ] Interop is verified and documented against real macOS/iOS/Windows peers
       and common hardware, not only against our own loopback tests.
-- [ ] No common MIDI message can produce an indefinite artifact after packet
-      loss: notes (done), CC, Pitch Bend and Program Change are journaled.
+- [x] No common MIDI message can produce an indefinite artifact after packet
+      loss: notes, CC, Pitch Bend and Program Change are journaled.
 - [ ] The default timing behaviour is safe on a normal LAN without manual
       tuning, and the failure modes are documented.
 - [x] Peer liveness, reconnects and name-resolution changes recover without
@@ -68,20 +68,22 @@ Acceptance: published matrix with real peers and no open correctness bug.
 
 ### 2. Complete the recovery journal chapters
 
-Only Chapter N (NoteOn/NoteOff) is implemented. Lost CC, Pitch Bend and Program
-Change are still indefinite artifacts under RFC 6295. The wire enum and skip
-logic already exist in `include/rtpmidid/journal.hpp`; the spec describes the
-design as "stubbed".
+Chapters N, C, W and P are implemented in both directions; Chapter E, the
+parameter-system Chapter M and the system chapters remain unimplemented (skipped
+using their LENGTH, documented in the recovery-journal spec).
 
-- [ ] Chapter C — Control Change (`0xB`), including the fixed 2-octet logs and
+- [x] Chapter C — Control Change (`0xB`), including the fixed 2-octet logs and
       the note that reset-like CCs interact with Note state.
-- [ ] Chapter W — Pitch Wheel (`0xE`).
-- [ ] Chapter P — Program Change (`0xC`).
-- [ ] Consider Chapter E (overlapping NoteOns / release velocity) and the
-      system chapters afterwards; decide and document each.
-- [ ] Sender and receiver paths, checkpoint trimming and `'RS'` integration,
+- [x] Chapter W — Pitch Wheel (`0xE`).
+- [x] Chapter P — Program Change (`0xC`), including Bank Select and the X bit.
+- [ ] Consider Chapter E (overlapping NoteOns / release velocity), Chapter M
+      (parameter system) and the system chapters afterwards; decide and
+      document each.
+- [x] Sender and receiver paths, checkpoint trimming and `'RS'` integration,
       with tests mirroring `tests/test_recovery_journal.cpp`.
-- [ ] Update `docs/architecture/recovery-journal.md` and the README roadmap.
+- [x] Update `docs/architecture/recovery-journal.md` and the README roadmap.
+- [x] Compile-time toggle `LIBRTPMIDID_ENABLE_JOURNALING` (default ON) and tests
+      with journaling compiled out (`tests/test_no_journaling.cpp`).
 
 Acceptance: a dropped packet carrying CC/PB/PC is repaired or converges to the
 correct state, covered by tests.
@@ -198,10 +200,12 @@ how to report a bug with a capture (`make capture`).
 
 ### 8. Observability and diagnostics
 
-- [ ] Expose recovery-journal counters (`notes_repaired_on`,
-      `notes_skipped`, `notes_unknown`, guard activity, `out_of_order`) through
-      the control socket JSON-RPC and `rtpmidid-cli` (playout stats are already
-      exposed on the bounded-latency branch; see `docs/CONTROL.md`).
+- [x] Expose recovery-journal counters (`notes_repaired_on`/`off`,
+      `notes_skipped`, `notes_unknown`, `controllers_repaired`,
+      `pitch_bends_repaired`, `program_changes_repaired`, guard activity,
+      `out_of_order`, feedback) through the control socket `status` JSON as
+      `peer.journal` and in `rtpmidid-cli` (playout stats are already exposed;
+      see `docs/CONTROL.md`).
 - [ ] Document log levels and rate-limited warnings.
 - [ ] Consider a "doctor"/self-check command summarizing discovered peers,
       negotiated ports, SSRC/connection state and last stats.

@@ -1,19 +1,25 @@
-# Recovery journal (Chapter N) — specification
+# Recovery journal (Chapters P, C, W and N) — specification
 
-Status: **implemented for Chapter N** (both directions, Phases 1-5 done). See
-[Status of the current code](#7-status-of-the-current-code).
+Status: **implemented for Chapters P, C, W and N** (both directions; Phases 1-6
+done). See [Status of the current code](#7-status-of-the-current-code).
 
-Scope of this spec: **Chapter N** (MIDI NoteOff `0x8` / NoteOn `0x9`), sent
-**and** received, always on, with the Apple-compatible `'RS'` feedback loop.
-Chapter N is the chapter that repairs **missing NoteOn / NoteOff** — including
-the stuck note caused by a lost NoteOff (the RFC's "indefinite artifact").
+Scope of this spec: **Chapter N** (MIDI NoteOff `0x8` / NoteOn `0x9`),
+**Chapter C** (Control Change `0xB`), **Chapter W** (Pitch Wheel `0xE`) and
+**Chapter P** (Program Change `0xC`), sent **and** received, on by default, with
+the Apple-compatible `'RS'` feedback loop. Chapter N repairs missing NoteOn /
+NoteOff (including the stuck note from a lost NoteOff); C, W and P repair the
+other common indefinite artifacts (wrong volume or missed All Notes Off, wrong
+Pitch Bend, wrong Program/Bank). Chapter M, E, T, A and the system chapters are
+skipped by `LENGTH` and documented as not implemented below.
 
 References:
 
-- [RFC 6295](https://www.rfc-editor.org/rfc/rfc6295) §4, §5, Appendix A.1, A.6
-  (normative wire format; local copy: [rfcs/rfc6295.txt](rfcs/rfc6295.txt))
-- [RFC 4696](https://www.rfc-editor.org/rfc/rfc4696) §7, §7.2 (non-normative
-  sender/receiver algorithms; local copy: [rfcs/rfc4696.txt](rfcs/rfc4696.txt))
+- [RFC 6295](https://www.rfc-editor.org/rfc/rfc6295) §4, §5, Appendix A.1-A.3,
+  A.5, A.6 (normative wire format; local copy:
+  [rfcs/rfc6295.txt](rfcs/rfc6295.txt))
+- [RFC 4696](https://www.rfc-editor.org/rfc/rfc4696) §7.1-7.4 (non-normative
+  sender/receiver algorithms; local copy:
+  [rfcs/rfc4696.txt](rfcs/rfc4696.txt))
 - [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) §6.4 (RTCP report blocks and
   the EHSNR field named below; local copy: [rfcs/rfc3550.txt](rfcs/rfc3550.txt))
 - Apple MIDI Network Driver Protocol (journals always on, `'RS'` feedback,
@@ -26,13 +32,13 @@ References:
 
 | Decision | Choice |
 |---|---|
-| Scope | Both directions, **Chapter N only**; other chapters designed for but stubbed |
+| Scope | Both directions, **Chapters P/C/W/N**; M/E/T/A and system chapters skipped, not implemented |
 | Sending policy | **Always `J=1`** + **closed-loop** checkpoints driven by `'RS'` feedback + guard packets |
-| Configuration | **No INI knob** — journaling is always on. Library users can clear `recovery_journal_t::enabled` (tests do this) |
-| Observability | Counters on `recovery_journal_t::stats` (`rtppeer_t::recovery_journal`); exposing them through the daemon JSON-RPC surface / Web UI is future work |
-| Delivery | This spec, then phased implementation (see [Phases](#9-phases)) — Phases 1-5 done |
+| Configuration | **No INI knob** — journaling is on by default. Build-time toggle `LIBRTPMIDID_ENABLE_JOURNALING` (CMake option, default `ON`); library users can also clear `recovery_journal_t::enabled` (tests do this) |
+| Observability | Counters on `recovery_journal_t::stats` (`rtppeer_t::recovery_journal`), exposed per peer as `peer.journal` in the control socket JSON (`status`) and shown in `rtpmidid-cli`: notes, controllers, pitch bends and program changes repaired |
+| Delivery | This spec, then phased implementation (see [Phases](#9-phases)) — Phases 1-6 done |
 
-## 1. Why Chapter N
+## 1. Why the recovery journal
 
 RFC 6295 §4 classifies rendering artifacts:
 
@@ -160,6 +166,57 @@ OFFBITS octets:
 - Emit the most efficient encoding: first and last octets contain at least one
   set bit.
 
+### 2.3.1 Chapter P — Program Change (RFC 6295 Appendix A.2)
+
+Fixed 3 octets, coded before Chapter C in the TOC order (`P,C,M,W,N,E,T,A`):
+
+```
+  0                   1                   2
+  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ |S|   PROGRAM   |B|  BANK-MSB  |X|  BANK-LSB   |
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+```
+
+`PROGRAM` is the most recent active Program Change. If an active CC 0 (Bank
+Select MSB) preceded the Program Change in the session history, `B=1` and
+`BANK-MSB` holds its value; `BANK-LSB` holds the most recent active CC 32 that
+followed that CC 0 and preceded the PC, or 0. If `B=1` and CC 121 (Reset All
+Controllers) appeared between CC 0 and the PC, `X=1`. With no active CC 0,
+`B=0` and the bank fields and `X` are 0.
+
+### 2.3.2 Chapter C — Control Change (RFC 6295 Appendix A.3)
+
+A 1 octet header followed by 1-128 two-octet controller logs (oldest-first):
+
+```
+  0                   1                   2
+  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ |S|     LEN     |S|    NUMBER   |A|  VALUE/ALT  |
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ |S|    NUMBER   |A|  VALUE/ALT  |  ....
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+```
+
+`LEN` is the number of logs minus one (like Chapter N). A log's `A` bit selects
+the **value tool** (`A=0`, 7-bit `VALUE`) or the **ALT tools** (`A=1`): `T=0` is
+the **toggle tool** (6-bit ALT, state-transition count modulo 64) and `T=1` is
+the **count tool** (6-bit ALT, command count modulo 64). Default use encodes the
+most recent active command per controller number. Our sender uses the value tool
+for graded controllers and the count tool for `120`, `121`, `123`-`127` (reset/
+momentary controllers where the data value is ignored or the count matters); our
+receiver supports all three tools. Chapter C does not use the enhanced
+multi-log encoding (`H=0` always).
+
+### 2.3.3 Chapter W — Pitch Wheel (RFC 6295 Appendix A.5)
+
+Fixed 2 octets: `S|FIRST` and `R|SECOND`. `FIRST`/`SECOND` are the first (LSB) and
+second (MSB) data octets of the most recent C-active Pitch Wheel command. `R` is
+reserved (write 0, ignore). CC 121 (Reset All Controllers) resets the Pitch Wheel
+to center and makes earlier Pitch Wheel commands not C-active, so no stale value
+is coded after it.
+
 ### 2.4 N-active state (when note state is invalidated)
 
 A note command stops being "N-active" if it appears **before** any of these in
@@ -183,8 +240,8 @@ value is the extended sequence number; the low 16 bits are the RTP sequence
 number, the high 16 bits a rollover count used to normalise it.
 
 This is what lets a peer shrink its checkpoint window (closed-loop policy) and
-stop sending guard packets. We must send it periodically (see §4.4) — today we
-only send it as a side effect of parsing a journal, with a wrong value.
+stop sending guard packets. We send it periodically on the control port (see
+§4.4) with the highest extended sequence number received.
 
 ## 3. Sender design — **implemented (Phase 3)**
 
@@ -230,9 +287,23 @@ The 32-bit extended sequence number is `(rollovers << 16) | seq_nr`, tracked in
 - On the very first packet the checkpoint is the packet itself (`C == I`), which
   means "empty history".
 
-### 3.3 Chapter N encoding rules
+### 3.3 Chapter encoding rules
 
-For each channel:
+For each channel, chapters are coded in TOC order (P, C, W, N) when their most
+recent active command lies inside `[C, I-1]`; an element's S bit is 0 when its
+command came from packet `I-1`, otherwise 1, and the containing chapter/channel/
+top-level S bits are derived from the elements.
+
+- **P**: code the most recent active Program Change with the bank snapshot taken
+  at the PC (B/MSB/LSB/X).
+- **C**: one log per active controller number with a command in the checkpoint
+  history, oldest command first by session history; the value tool is used
+  except for controllers 120, 121 and 123-127, which use the count tool.
+- **W**: code the most recent C-active Pitch Wheel value. CC 121 and Reset State
+  commands invalidate older Pitch Wheel state.
+- **N** (below).
+
+### 3.3.1 Chapter N encoding rules
 
 1. Code only notes whose most recent command is inside `[C, I-1]`.
 2. Most recent command is a **NoteOn** → note log, `VELOCITY` from that command,
@@ -262,11 +333,18 @@ the default cap this only triggers with roughly a hundred notes sounding at once
 If even the newest history does not fit, the journal is sent anyway with a
 rate-limited warning.
 
-### 3.5 Known limits of this phase
+### 3.5 Known limits
 
-- Chapter N only: a lost CC 7 (volume), program change or pitch bend is still
-  not repaired. This includes CC 123 (All Notes Off), which clears our state, so
-  a lost CC 123 cannot be recovered (Chapter C territory).
+- Chapters M (parameter system), E (overlapping NoteOns / release velocity), T
+  (channel aftertouch), A (poly aftertouch) and the system chapters are not
+  implemented. Controllers 6, 38 and 96-101 are always coded as general-purpose
+  Chapter C logs, even if a source uses them for an RPN/NRPN transaction (RFC
+  6295 Appendix A.3.4 would require Chapter M there).
+- Enhanced Chapter C encoding (`H=1`) is never used. The sender uses only the
+  value and count tools; incoming toggle-tool logs are handled by the receiver.
+- The count tool is an idempotent state repair for reset/momentary controllers;
+  other controllers use the value tool, so a lost command that leaves the value
+  unchanged produces no audible error and no repair.
 - Skipped (`Y=0`) recovered NoteOns are transient artifacts, which RFC 6295 §4
   explicitly allows; the mandate only covers indefinite artifacts.
 
@@ -280,10 +358,23 @@ struct note_state_t {
   uint32_t time;         // local time of the most recent NoteOn
   uint8_t velocity;      // 0 means "not sounding"
 };
+struct cc_state_t {
+  uint8_t value, count, toggle; // value / count tool / toggle tool state
+  bool has_command;
+};
+struct program_state_t {
+  uint8_t program, bank_msb, bank_lsb;
+  bool valid;
+};
+struct pitch_state_t {
+  uint16_t value = 0x2000; // pitch wheel center
+};
 ```
 
-All of it is updated by `midi_played()`, which is told about every MIDI event the
-peer actually emits, plus by the repairs themselves. Nothing else touches it.
+Each channel keeps the 128 notes, 128 controllers, the Program Change/bank
+snapshot and the Pitch Wheel value. All of it is updated by `midi_played()`,
+which is told about every MIDI event the peer actually emits, plus by the
+repairs themselves. Nothing else touches it.
 
 ### 4.1 Loss detection
 
@@ -358,6 +449,33 @@ Emitted repairs go out on the **same `midi_event` signal** as normal MIDI, so th
 daemon routes them to ALSA with no extra plumbing, and they are emitted before
 the events of the packet that carried the journal, which is the correct order.
 
+### 4.3.1 Chapters P, C and W repair (RFC 4696 §7.1-7.4)
+
+Chapter journals are processed in TOC order: **P, then C, then W, then N**.
+Chapter P must precede Chapter C so that Bank Select repairs land before the
+Program Change.
+
+- **P**: if the receiver's program/bank snapshot differs (or is unset), emit
+  Bank Select CC 0/CC 32 to match the coded bank when `B=1`, then the Program
+  Change. `X` is informational and does not change the repair. Single-loss
+  repairs skip `S=1`.
+- **C**: for each at-risk log, compare the tool state against the receiver's:
+  value tool → emit the CC with the logged value when it differs (or was never
+  seen); count tool → emit the controller's default value 0 when the modulo-64
+  count differs (this is how a lost All Notes Off/lost reset is repaired);
+  toggle tool → compare the modulo-64 toggle count and emit the corresponding
+  on/off value when it differs. Applying the repair updates the CC state and the
+  same N-active/C-active resets as normal playback: CC 120/123-127 clear the
+  channel's note state, CC 121 resets Pitch Wheel to center.
+- **W**: emit the Pitch Wheel when the receiver's value differs (initial value
+  is center `0x2000`).
+
+The sender's completed state (not only the most recent packet) feeds
+`write_journal()`, so a lost packet's CC/Pitch/Program commands are still coded
+in a later packet until the checkpoint passes them or feedback confirms them.
+Repairs increment `stats.controllers_repaired`, `stats.pitch_bends_repaired` and
+`stats.program_changes_repaired`.
+
 ### 4.4 Feedback and guard packets — **implemented (Phase 4)**
 
 `journal_timer_t` (one per peer, created by `rtpclient_t` and
@@ -368,8 +486,8 @@ the peer is `CONNECTED`:
   `feedback_period` (1 s), send an `'RS'` packet on the control port with the
   extended sequence number of the highest packet received. That is what lets the
   peer shrink its checkpoint history and stop its own guard packets.
-- **Guard packets**: while `sender_has_pending_state()` is true (we recorded note
-  commands the peer has not confirmed) and nothing has been sent for
+- **Guard packets**: while `sender_has_pending_state()` is true (we recorded
+  journaled commands the peer has not confirmed) and nothing has been sent for
   `guard_min_period`, send a journal-only packet, backing off
   `guard_min_period → guard_max_period` (100 ms → 1 s, the RFC's guardtime). No
   packet is sent while real MIDI is flowing.
@@ -443,12 +561,14 @@ lib/journal.cpp
 
 The file is split in two layers so each phase is testable on its own:
 
-1. **`journal_codec_t`** (Phase 1, implemented): stateless encode/decode of the
-   journal section, the channel journal header, Chapter N, plus size and
-   skip/step-over arithmetic. The PODs it moves around are `journal_header_t`,
-   `journal_channel_header_t`, `journal_note_log_t`, `journal_chapter_n_t`,
-   `journal_channel_t` and `journal_message_t`. It throws `bad_journal` for
-   content that cannot be expressed or that is malformed.
+1. **`journal_codec_t`** (Phase 1, extended in Phase 6): stateless encode/decode
+   of the journal section, the channel journal header, Chapters P, C, W and N,
+   plus size and skip/step-over arithmetic. The PODs it moves around are
+   `journal_header_t`, `journal_channel_header_t`, `journal_chapter_p_t`,
+   `journal_chapter_c_t`, `journal_controller_log_t`, `journal_chapter_w_t`,
+   `journal_note_log_t`, `journal_chapter_n_t`, `journal_channel_t` and
+   `journal_message_t`. It throws `bad_journal` for content that cannot be
+   expressed or that is malformed.
 2. **`recovery_journal_t`** (receiver in Phase 2, sender in Phase 3): the session
    state machine on top of the codec.
 
@@ -465,7 +585,10 @@ public:
     // Receiver (Phase 2)
     uint32_t journals_received = 0, notes_repaired_on = 0,
              notes_repaired_off = 0, notes_skipped = 0, notes_unknown = 0,
-             losses = 0, out_of_order = 0, malformed = 0;
+             losses = 0, out_of_order = 0, malformed = 0, notes_silenced = 0;
+    // Chapters C/W/P repairs (Phase 6)
+    uint32_t controllers_repaired = 0, pitch_bends_repaired = 0,
+             program_changes_repaired = 0;
     // Sender (Phase 3/4)
     uint32_t journals_sent = 0, guard_packets = 0, feedback_sent = 0,
              feedback_received = 0;
@@ -506,6 +629,14 @@ public:
 }
 ```
 
+Build-time option: CMake `LIBRTPMIDID_ENABLE_JOURNALING` (default `ON`) defines
+`LIBRTPMIDID_ENABLE_JOURNALING` for the public headers. With it `OFF`, the codec
+and session state are compiled away: `recovery_journal_t` keeps the same public
+API but is inert (`enabled` is a `static constexpr false`), `J` is never set,
+incoming journals are not parsed, `journal_timer_t` starts nothing, and the
+receiver/sender state arrays are omitted. `tests/test_no_journaling.cpp` is the
+build-specific regression test.
+
 Note the explicit `timestamp`: the receiver keeps the local execution time of each
 NoteOn for the `Y`/staleness test, and taking it as a parameter keeps the class
 free of a clock and the tests deterministic. Playout integration: `midi_played()`
@@ -535,10 +666,10 @@ Integration in `rtppeer_t` (no daemon changes needed for the core):
 | `send_feedback()` | periodic, with the highest sequence number seen (`journal_timer_t`) | **4, done** |
 | `reset()` | `session_end()` before forgetting the note state | **4, done** |
 
-Daemon-side follow-ups (Phase 5): counters into `rtp_peer_status_t`
-(`src/dm_json_status.hpp`, `src/utils.cpp`), regenerate dm-json goldens
-(`make test-gen`), document in `docs/development/control-protocol.md` and
-optionally surface in the Web UI monitor.
+Daemon-side exposure: `peer_status()` in `src/utils.cpp` includes the counters
+as `peer.journal` (field list in [docs/CONTROL.md](../CONTROL.md)), shown in the
+`rtpmidid-cli` top view `Journal` column and JSON detail panel. Web UI exposure
+is still a possible follow-up.
 
 ## 6. Threading
 
@@ -567,27 +698,35 @@ this being mostly benign. The journal adds more shared state, so:
 
 ## 7. Status of the current code
 
-**Phases 1 to 5 done.** The library is feature complete for Chapter N:
+**Phases 1 to 6 done.** The library is feature complete for Chapters P, C, W
+and N:
 
-- `journal_codec_t`, the stateless wire codec (Phase 1), with 36
-  golden-vector/round-trip tests in `tests/test_journal.cpp`.
-- `recovery_journal_t`: receiver (Phase 2), sender (Phase 3) and session exit
-  (Phase 4), with tests in `tests/test_recovery_journal.cpp`.
+- `journal_codec_t`, the stateless wire codec (Phase 1), with 46
+  golden-vector/round-trip tests in `tests/test_journal.cpp` (including P/C/W
+  vectors and round-trips in Phase 6).
+- `recovery_journal_t`: receiver (Phase 2), sender (Phase 3), session exit
+  (Phase 4) and Chapters C/W/P repair/encoding (Phase 6), with 45 tests in
+  `tests/test_recovery_journal.cpp`.
 - `journal_timer_t`: periodic `'RS'` feedback and guard packets (Phase 4), with
   `tests/test_journal_timer.cpp` driving it through the real poller.
-- Integration tests in `tests/test_rtppeer.cpp`, including a two-peer
-  send-and-repair test where a packet is dropped on the way.
+- Integration tests in `tests/test_rtppeer.cpp`, including two-peer
+  send-and-repair tests for Chapter N and Chapters P/C/W where packets are
+  dropped on the way.
+- Build-time toggle `LIBRTPMIDID_ENABLE_JOURNALING` (Phase 6) with both `ON`
+  and `OFF` configurations tested (`tests/test_no_journaling.cpp` for `OFF`).
 - Counters (Phase 5): `recovery_journal_t::stats` reports, per peer, journals
   received/sent, notes repaired/skipped/silenced, losses, out-of-order packets,
-  malformed journals, guard packets and feedback, exercised by
-  `tests/test_recovery_journal.cpp` and `tests/test_rtppeer.cpp`. Exposing them through the daemon JSON-RPC
-  surface and the Web UI is a separate change and **is not part of this
-  library-side port**.
+  malformed journals, controllers/pitch/program repairs, guard packets and
+  feedback, exercised by `tests/test_recovery_journal.cpp` and
+  `tests/test_rtppeer.cpp`. They are exposed per peer as `peer.journal` in the
+  control socket JSON (`status`) and shown in `rtpmidid-cli`; see
+  [docs/CONTROL.md](../CONTROL.md).
 
 The old receive-side `parse_journal`, `parse_journal_chapter` and
 `parse_journal_chapter_N` are **deleted**; incoming journals are handled by
 `recovery_journal_t`. `send_midi()` sets `J=1` and appends a journal to every
-packet. What is left is on the wire protocol side: chapters other than N.
+packet. What is left is on the wire protocol side: Chapters M, E, T, A and the
+system chapters.
 
 Defects 1-9 below are fixed by construction (the codec replaced that code);
 10 is Phase 4. Kept here as the record of what was wrong:
@@ -608,8 +747,8 @@ Defects 1-9 below are fixed by construction (the codec replaced that code);
 
 ## 8. Test plan
 
-Unit (`tests/test_journal.cpp`, TDD — expectations first). **Done in Phase 1**
-(36 tests, all passing):
+Unit (`tests/test_journal.cpp`, TDD — expectations first). **Done in Phase 1,
+extended in Phase 6** (46 tests, all passing):
 
 - [x] Codec golden vectors, byte-exact: empty journal; one note log; OFFBITS
       single bit; multi-octet OFFBITS; `LOW=15,HIGH=0` empty bitfield; `(15,1)`
@@ -628,9 +767,13 @@ Unit (`tests/test_journal.cpp`, TDD — expectations first). **Done in Phase 1**
       truncated chapter, channel `LENGTH` overrun, descending channels.
 - [x] Malformed chapter inside a multi-channel journal is skipped and flagged
       (`journal_message_t::malformed`) without losing the next channel.
+- [x] Chapters P/C/W golden vectors and round-trips: Program Change with bank
+      and `X`, Control Change value/count/toggle tools with `LEN` and oldest-first
+      order, Pitch Wheel `FIRST`/`SECOND`, combined P/C/W channel TOC and S-bit
+      derivation, and rejection of non-canonical P and invalid C/W.
 
-Receiver state machine (`tests/test_recovery_journal.cpp`, 21 tests). **Done in
-Phase 2**:
+Receiver state machine (`tests/test_recovery_journal.cpp`). **Done in Phase 2
+and extended in Phase 6**:
 
 - [x] Sequence classification: in order, single, multi, duplicate, reordered,
       wrap-around at `0xFFFF`, and a fresh stream after `reset()`.
@@ -664,6 +807,22 @@ Sender (`tests/test_recovery_journal.cpp`). **Done in Phase 3**:
 - [x] End to end: a two-peer test (`test_rtppeer.cpp`) where packet 1 is dropped
       and the receiver emits the repaired NoteOff between the two NoteOns.
 
+Chapters C, W and P (`tests/test_recovery_journal.cpp` and
+`tests/test_rtppeer.cpp`). **Done in Phase 6**:
+
+- [x] Sender byte-exact tests for Chapter C value and count tools (including
+      oldest-first order and reset controllers), Chapter W, and Chapter P with
+      bank select, `X` and the no-bank case.
+- [x] Receiver repairs for lost CC (value, count tool + note reset), Pitch Wheel
+      (including no double repair) and Program Change (with bank alignment), and
+      single-loss `S=1` fast paths for P/C/W.
+- [x] End-to-end sender/receiver repair of lost P/C/W commands, both in the
+      recovery-journal unit test and through `rtppeer_t`.
+- [x] CC 121 clears C-active Pitch Wheel state on sender and receiver.
+- [x] `LIBRTPMIDID_ENABLE_JOURNALING=OFF`: `tests/test_no_journaling.cpp`
+      checks no J bit/journal bytes, ignored incoming journals, inert API and no
+      timer; existing tests run with conditional expectations in that build.
+
 Feedback, guard packets and session exit (`tests/test_journal_timer.cpp` and
 `tests/test_recovery_journal.cpp`). **Done in Phase 4**:
 
@@ -683,18 +842,21 @@ Feedback, guard packets and session exit (`tests/test_journal_timer.cpp` and
       disconnect reaches the local device as a NoteOff. Regression: the `BY`
       path used to skip `reset()`, leaving the note stuck.
 
-Observability. **Counters are in the library (Phase 5)**; the daemon RPC and Web
-UI surface are not part of this library-side port:
+Observability:
 
-- [x] `recovery_journal_t::stats` counts repairs, losses, skipped and silenced
-      notes, guard packets and feedback after a real loss and repair.
-- [ ] Exposing them in `rtp_peer_status_t` and JSON-RPC (`router.status`,
-      `peer.status`, `router.peer_updated`) and the Web UI Peers table —
-      separate change, not included here.
+- [x] `recovery_journal_t::stats` counts repairs per chapter, losses, skipped
+      and silenced notes, guard packets and feedback after a real loss and
+      repair.
+- [x] Exposed per peer as `peer.journal` in the control socket `status` JSON
+      (`tests/test_midirouter.cpp`) and shown in `rtpmidid-cli` (top view
+      `Journal` column and JSON detail panel).
+- [ ] Web UI Peers table (Journal column with a tooltip breakdown) — separate
+      frontend change, not included here.
 
 Still to come:
 
-- [ ] Chapter C (volume, All Notes Off), which Chapter N cannot protect.
+- [ ] Chapter M (parameter system), E (overlapping NoteOns), T/A (aftertouch)
+      and system chapters: decide and document each.
 - [ ] The guard-delay tuning above, once counters from real devices are in.
 - [ ] The manual interop matrix, still pending.
 
@@ -802,13 +964,19 @@ Manual interop matrix (document results in the PR):
   `test_journal_timer.cpp` (feedback and guard packets on the real poller, guards
   stopping when the peer is caught up, timer stopping on disconnect) and by the
   `session_end` tests; the `tcpdump` part remains for manual validation.*
-- **Phase 5 — observability + docs (library part done).** Counters live in
-  `recovery_journal_t::stats`; the daemon JSON-RPC surface
-  (`rtp_peer_status_t::journal` → `router.status`, `peer.status`,
-  `router.peer_updated`) and the Web UI Peers table (Journal column with a
-  tooltip breakdown) are a separate change and are **not** part of this
-  library-side port. *Counters are exercised by the `test_recovery_journal.cpp`
-  and `test_rtppeer.cpp` assertions on `recovery_journal.stats`.*
+- **Phase 5 — observability + docs (done).** Counters live in
+  `recovery_journal_t::stats` and are included in each RTP-MIDI peer's status
+  JSON as `journal` (`src/utils.cpp::peer_status`), listed in
+  [docs/CONTROL.md](../CONTROL.md) and shown in `rtpmidid-cli`'s top view. *Counters
+  are exercised by the `test_recovery_journal.cpp`, `test_rtppeer.cpp` and
+  `test_midirouter.cpp` assertions.*
+- **Phase 6 — Chapters C/W/P + optional journaling (done).** Wire codec for P,
+  C and W; sender and receiver state for Control Change (value/count/toggle),
+  Pitch Wheel and Program Change with bank select; Note-state interaction for
+  reset controllers; end-to-end and unit tests; CMake option
+  `LIBRTPMIDID_ENABLE_JOURNALING` (default ON) with an OFF test suite and CI
+  matrix. *Acceptance met: dropped CC/PB/PC packets are repaired in tests;
+  `test_no_journaling.cpp` passes with journaling compiled out.*
 
 Each phase is a separate PR, with its doc update in the same PR.
 
@@ -819,7 +987,8 @@ Each phase is a separate PR, with its doc update in the same PR.
    the wild are only loosely conforming. If interop breaks with a specific peer,
    is a per-peer identity option (`rtpmidi_client:...,journal=off`) acceptable
    later, given the "always on, no config" decision? `recovery_journal_t::enabled`
-   already exists as the programmatic switch.
+   already exists as the programmatic switch, and `LIBRTPMIDID_ENABLE_JOURNALING`
+   allows compiling the whole feature out.
 2. **`Y` (play/skip) heuristic.** Implemented as "play only what came from packet
    `I-1`", which follows the RFC's definition of the bit and avoids retriggering
    sustained notes, at the cost of skipping a note whose NoteOn was lost several
@@ -854,10 +1023,10 @@ Each phase is a separate PR, with its doc update in the same PR.
 6. **Timers are per peer.** `journal_timer_t` adds a timer per peer; with many
    peers that is many wake-ups. If it shows up in profiles, one shared timer could
    drive all peers. The one-shot guard timer above removes most of them.
-7. **Chapter C next?** A lost CC 7 (volume) or CC 123 (All Notes Off) is an
-   indefinite artifact that Chapter N cannot repair, and CC is cheap to add
-   (fixed 2-octet logs). It is the natural follow-up once Chapter N has been
-   validated against real devices.
+7. **Chapters M/E/T/A next?** Chapters C, W and P are implemented; parameter
+   system (M), overlapping NoteOn extras (E), aftertouch (T/A) and system
+   chapters remain. Controllers 6/38/96-101 are currently coded as Chapter C
+   general-purpose controllers, which should be revisited if Chapter M is added.
 8. **Interop validation is still pending.** Everything here is tested against
    itself and against the RFC byte layouts; the manual matrix below needs to run
    on real macOS/iOS/Windows peers.

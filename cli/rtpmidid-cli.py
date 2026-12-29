@@ -688,6 +688,28 @@ class Top:
             except (TypeError, ValueError):
                 return ""
 
+        def get_journal(data):
+            journal = safe_get(data, "peer", "journal")
+            if not isinstance(journal, dict):
+                journal = safe_get(data, "journal")
+            if not isinstance(journal, dict):
+                peers = safe_get(data, "peers")
+                if isinstance(peers, list) and peers:
+                    journal = peers[0].get("journal", {})
+            if not isinstance(journal, dict) or not journal:
+                return ""
+            if journal.get("enabled") is False:
+                return "off"
+            try:
+                n_on = int(journal.get("notes_repaired_on", 0))
+                n_off = int(journal.get("notes_repaired_off", 0))
+                controllers = int(journal.get("controllers_repaired", 0))
+                pitch = int(journal.get("pitch_bends_repaired", 0))
+                program = int(journal.get("program_changes_repaired", 0))
+                return f"N{n_on}/{n_off} C{controllers} W{pitch} P{program}"
+            except (TypeError, ValueError):
+                return ""
+
         def get_local_name(data):
             type_ = safe_get(data, "type")
             if type_.startswith("local_"):
@@ -761,6 +783,12 @@ class Top:
                 "name": "Late",
                 "get": get_playout_late,
                 "width": 20,
+                "align": "right",
+            },
+            {
+                "name": "Journal",
+                "get": get_journal,
+                "width": 24,
                 "align": "right",
             },
             {

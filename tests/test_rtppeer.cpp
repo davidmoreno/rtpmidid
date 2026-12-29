@@ -123,10 +123,16 @@ void test_send_short_midi() {
 
           auto midi_buffer =
               rtpmidid::io_bytes_reader(data.start + 12, data.size() - 12);
+#if LIBRTPMIDID_ENABLE_JOURNALING
           // 0x47: length 7 and J=1, then the MIDI list, then the empty journal
           // of the first packet (no history yet).
           ASSERT_TRUE(midi_buffer.compare(
               hex_to_bin("47 90 64 7F 68 7F 71 7F 80 00 00")));
+#else
+          // No journal: J=0 and no journal section after the MIDI list.
+          ASSERT_TRUE(
+              midi_buffer.compare(hex_to_bin("07 90 64 7F 68 7F 71 7F")));
+#endif
           sent_midi = true;
         }
       });
@@ -151,11 +157,16 @@ void test_send_long_midi() {
 
           auto midi_buffer =
               rtpmidid::io_bytes_reader(data.start + 12, data.size() - 12);
+#if LIBRTPMIDID_ENABLE_JOURNALING
           // Long header: B=1 and J=1 (0xC0) plus the length high nibble, then
           // the MIDI list, then the empty journal of the first packet.
           ASSERT_TRUE(midi_buffer.compare(hex_to_bin(
               "C0 11 F0 7E 7F 06 02 00 01 0C 00 00 00 03 30 32 32 30 F7 "
               "80 00 00")));
+#else
+          ASSERT_TRUE(midi_buffer.compare(hex_to_bin(
+              "80 11 F0 7E 7F 06 02 00 01 0C 00 00 00 03 30 32 32 30 F7")));
+#endif
           sent_midi = true;
         }
       });
@@ -251,6 +262,7 @@ void test_recv_midi_with_running_status() {
   ASSERT_EQUAL(got_midi_nr, 3);
 }
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
 /**
  * A lost NoteOff is repaired from the journal of the next packet: this is the
  * stuck note that Chapter N exists for.
@@ -399,10 +411,13 @@ void test_goodbye_silences_sounding_notes() {
   ASSERT_EQUAL(midi_io.data[5], 0x00);
 }
 
+#endif // LIBRTPMIDID_ENABLE_JOURNALING
+
 /**
  * End to end: what one peer sends must repair a loss on the other. The sender
  * journals every packet (J=1) and the receiver repairs what the network ate.
  */
+#if LIBRTPMIDID_ENABLE_JOURNALING
 void test_journal_send_and_repair_between_peers() {
   rtpmidid::rtppeer_t sender("sender");
   rtpmidid::rtppeer_t receiver("receiver");
@@ -460,6 +475,66 @@ void test_journal_send_and_repair_between_peers() {
                1); // C4 ended, D4 on
 }
 
+/// End to end for Chapters P, C and W: a lost packet carrying a Program Change,
+/// a Control Change and a Pitch Wheel is repaired before the next packet's own
+/// MIDI events.
+void test_journal_pcw_send_and_repair_between_peers() {
+  rtpmidid::rtppeer_t sender("sender");
+  rtpmidid::rtppeer_t receiver("receiver");
+  receiver.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
+  sender.local_ssrc = receiver.remote_ssrc;
+
+  std::vector<std::vector<uint8_t>> packets;
+  auto send_event_c = sender.send_event.connect(
+      [&packets](const rtpmidid::io_bytes_reader &data,
+                 rtpmidid::rtppeer_t::port_e) {
+        packets.emplace_back(data.start, data.end);
+      });
+
+  std::vector<std::string> events;
+  auto midi_event_c = receiver.midi_event.connect(
+      [&events](const rtpmidid::io_bytes_reader &data, rtpmidid::local_time_t) {
+        std::string hex;
+        for (auto *p = data.start; p < data.end; p++) {
+          if (!hex.empty()) {
+            hex += ' ';
+          }
+          hex += FMT::format("{:02X}", *p);
+        }
+        events.push_back(hex);
+      });
+
+  sender.status = rtpmidid::rtppeer_t::status_e::CONNECTED;
+  // One MIDI command per packet (RFC 6295 / AGENTS.md).
+  sender.send_midi(hex_to_bin("B0 07 64"), rtpmidid::now_local()); // 0
+  sender.send_midi(hex_to_bin("C0 05"), rtpmidid::now_local());    // 1
+  sender.send_midi(hex_to_bin("E0 00 40"), rtpmidid::now_local()); // 2
+  sender.send_midi(hex_to_bin("B0 07 32"), rtpmidid::now_local()); // 3 lost
+  sender.send_midi(hex_to_bin("C0 09"), rtpmidid::now_local());    // 4 lost
+  sender.send_midi(hex_to_bin("E0 00 60"), rtpmidid::now_local()); // 5 lost
+  sender.send_midi(hex_to_bin("90 49 40"), rtpmidid::now_local()); // 6
+  ASSERT_EQUAL(packets.size(), 7u);
+
+  for (size_t i : {size_t(0), size_t(1), size_t(2), size_t(6)}) {
+    rtpmidid::io_bytes_reader data(packets[i].data(), packets[i].size());
+    receiver.data_ready(std::move(data), rtpmidid::rtppeer_t::MIDI_PORT);
+  }
+
+  // Packets 0-2's own events, then packet 6's repairs in P/C/W order, then
+  // packet 6's NoteOn.
+  std::vector<std::string> expected{"B0 07 64", "C0 05",    "E0 00 40", "C0 09",
+                                    "B0 07 32", "E0 00 60", "90 49 40"};
+  ASSERT_EQUAL(events.size(), expected.size());
+  for (size_t i = 0; i < expected.size(); i++) {
+    ASSERT_EQUAL(events[i], expected[i]);
+  }
+  ASSERT_EQUAL(receiver.recovery_journal.stats.losses, 1u);
+  ASSERT_EQUAL(receiver.recovery_journal.stats.program_changes_repaired, 1u);
+  ASSERT_EQUAL(receiver.recovery_journal.stats.controllers_repaired, 1u);
+  ASSERT_EQUAL(receiver.recovery_journal.stats.pitch_bends_repaired, 1u);
+}
+#endif // LIBRTPMIDID_ENABLE_JOURNALING
+
 /**
  * Apple's journal feedback packet carries a 32 bit sequence number: reading
  * only 16 bits (as the old code did) yields 0 for any real stream.
@@ -477,10 +552,15 @@ void test_feedback_reads_32_bit_sequence() {
 
   // Reading 16 bits at offset 8 (the old code) gives the high half, 0x0001.
   ASSERT_EQUAL(peer.seq_nr_ack, 0x0002);
+#if LIBRTPMIDID_ENABLE_JOURNALING
   ASSERT_EQUAL(peer.recovery_journal.has_feedback(), true);
   // Normalized to our rollover count, which is 0: no packet sent yet.
   ASSERT_EQUAL(peer.recovery_journal.confirmed_extended_seq(), 0x0002u);
   ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 1);
+#else
+  ASSERT_FALSE(peer.recovery_journal.has_feedback());
+  ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 0u);
+#endif
 }
 
 void test_send_large_sysex(void) {
@@ -857,7 +937,11 @@ void test_outgoing_future_timestamp_and_monotonic() {
 
   // Guard packet ignores play_at, does not count as forwarded MIDI or fire
   // midi_sent_event, but its timestamp is still monotonic.
+#if LIBRTPMIDID_ENABLE_JOURNALING
   ASSERT_TRUE(peer.send_journal_packet());
+#else
+  ASSERT_FALSE(peer.send_journal_packet());
+#endif
   ASSERT_EQUAL(peer.out_stats.forwarded_events, 2u);
   ASSERT_EQUAL(midi_sent_count, 2);
   ASSERT_EQUAL(rtp_timestamp_of(packets.back()), ts_future);
@@ -953,8 +1037,13 @@ void test_wrong_ssrc_ck_and_feedback_are_ignored() {
 
   peer.data_ready(hex_to_bin("FF FF 'RS' 'BEEF' 00 01 00 02"),
                   rtpmidid::rtppeer_t::CONTROL_PORT);
+#if LIBRTPMIDID_ENABLE_JOURNALING
   ASSERT_TRUE(peer.recovery_journal.has_feedback());
   ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 1);
+#else
+  ASSERT_FALSE(peer.recovery_journal.has_feedback());
+  ASSERT_EQUAL(peer.recovery_journal.stats.feedback_received, 0u);
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -965,11 +1054,16 @@ int main(int argc, char **argv) {
       TEST(test_send_long_midi),
       TEST(test_recv_some_midi),
       TEST(test_recv_midi_with_running_status),
+#if LIBRTPMIDID_ENABLE_JOURNALING
       TEST(test_journal_repairs_lost_note_off),
       TEST(test_journal_in_order_no_spurious_events),
       TEST(test_goodbye_silences_sounding_notes),
+#endif
       TEST(test_feedback_reads_32_bit_sequence),
+#if LIBRTPMIDID_ENABLE_JOURNALING
       TEST(test_journal_send_and_repair_between_peers),
+      TEST(test_journal_pcw_send_and_repair_between_peers),
+#endif
       TEST(test_send_large_sysex),
       TEST(test_segmented_sysex),
       TEST(test_send_long_sysex_is_segmented),
