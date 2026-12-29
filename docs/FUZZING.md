@@ -26,35 +26,45 @@ operands):
 Seed corpora live in `tests/fuzz_corpus/<target>/` (valid and malformed packets
 from the unit tests). The protocol dictionary is `tests/fuzz_rtpmidi.dict`.
 
-```sh
-RTPMIDID_VERSION=dev cmake -S . -B build-libfuzzer \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
-  -DENABLE_TESTS=OFF -DLIBS_ONLY=ON -DENABLE_LIBFUZZER=ON
-cmake --build build-libfuzzer -j
+The simple way is one command — it configures and builds the Clang targets,
+then runs all four targets on a fresh copy of the seed corpus with the
+dictionary and value profiling, for 30 seconds per target across all CPU cores:
 
-# Run one target; use a COPY of the seed corpus because libFuzzer writes newly
-# discovered interesting inputs into the first corpus directory.
+```sh
+make fuzz-libfuzzer
+# shorter/longer runs:
+make fuzz-libfuzzer LIBFUZZER_SECONDS=300
+make fuzz-libfuzzer LIBFUZZER_SECONDS=10 LIBFUZZER_JOBS=4
+make fuzz-libfuzzer LIBFUZZER_SECONDS=600 LIBFUZZER_ARGS="-seed=1234"
+```
+
+Artifacts and grown corpora stay under `build-libfuzzer/` (`artifacts/` and
+`corpus/`); the seed corpus in `tests/fuzz_corpus/` is never modified. If a
+target crashes, the loop stops with its `crash-*` artifact path.
+
+For a single target with manual options (e.g. corpus minimization):
+
+```sh
+make build-libfuzzer
 cp -r tests/fuzz_corpus /tmp/fuzz-corpus
 LD_LIBRARY_PATH=$PWD/build-libfuzzer/lib \
   ./build-libfuzzer/fuzz_rtppeer_midi \
-  -dict=tests/fuzz_rtpmidi.dict \
-  -use_value_profile=1 \
-  -max_len=4096 \
-  -jobs=$(nproc) -workers=$(nproc) \
-  /tmp/fuzz-corpus/rtppeer_midi
+  -dict=tests/fuzz_rtpmidi.dict -use_value_profile=1 -max_len=4096 \
+  -jobs=$(nproc) -workers=$(nproc) /tmp/fuzz-corpus/rtppeer_midi
 
-# Minimize a grown corpus while preserving coverage:
 mkdir /tmp/fuzz-corpus-min
 LD_LIBRARY_PATH=$PWD/build-libfuzzer/lib \
   ./build-libfuzzer/fuzz_rtppeer_midi -merge=1 \
   /tmp/fuzz-corpus-min /tmp/fuzz-corpus/rtppeer_midi
 ```
 
+CI runs a basic smoke mode on every push/PR (`make fuzz-libfuzzer
+LIBFUZZER_SECONDS=5` in the `libfuzzer` job).
+
 libFuzzer reports crashes/sanitizer failures with `crash-<sha1>` files in the
-artifact directory (`-artifact_prefix=...`), and writes the core dump according
-to the kernel `core_pattern`/`ulimit -c`. For local file core dumps:
-`ulimit -c unlimited` (or run under `gdb`/`coredumpctl`).
+artifact directory, and writes the core dump according to the kernel
+`core_pattern`/`ulimit -c`. For local file core dumps: `ulimit -c unlimited`
+(or run under `gdb`/`coredumpctl`).
 
 ## 2. Long-running randomized harness (`make fuzz` / `--long-fuzz`)
 

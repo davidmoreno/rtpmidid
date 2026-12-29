@@ -159,7 +159,8 @@ soak test still pending).
       them (and packet helpers), plus random inputs and stateful peer batches.
       Coverage-guided Clang/libFuzzer targets live in `tests/fuzz_*.cpp` with
       seed corpora (`tests/fuzz_corpus/`) and a protocol dictionary
-      (`tests/fuzz_rtpmidi.dict`). Long campaigns can also run with
+      (`tests/fuzz_rtpmidi.dict`); `make fuzz-libfuzzer` builds and runs them
+      (CI smoke-runs all targets for 5 s each). Long campaigns can also run with
       `test_fuzz --long-fuzz` / `make fuzz`, parallelized across CPU cores by
       default (`--jobs N`) with dictionary/interesting-value mutations and
       RSS/hang monitoring: fatal signals/hangs/memory blowups save the input,
