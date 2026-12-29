@@ -3,6 +3,15 @@ project(rtpmidid)
 
 # Add option to enable/disable tests
 option(ENABLE_TESTS "Enable tests" ON)
+# Compile RFC 6295 recovery journal support into librtpmidid. ON by default;
+# build with -DLIBRTPMIDID_ENABLE_JOURNALING=OFF to compile it out.
+option(LIBRTPMIDID_ENABLE_JOURNALING "Enable RFC 6295 recovery journaling" ON)
+if (LIBRTPMIDID_ENABLE_JOURNALING)
+  set(LIBRTPMIDID_ENABLE_JOURNALING_VALUE 1)
+else()
+  set(LIBRTPMIDID_ENABLE_JOURNALING_VALUE 0)
+endif()
+message(STATUS "Recovery journaling: ${LIBRTPMIDID_ENABLE_JOURNALING}")
 # option to enable precompiled headers
 option(ENABLE_PCH "Enable precompiled headers" ON)
 # option to easy use clang compiler
@@ -49,6 +58,7 @@ if (USE_CLANG)
 endif()
 
 add_definitions("-std=c++${CPP_VERSION} -Wall -Werror")
+add_definitions(-DLIBRTPMIDID_ENABLE_JOURNALING=${LIBRTPMIDID_ENABLE_JOURNALING_VALUE})
 
 set (CMAKE_LINKER_FLAGS_DEBUG "${CMAKE_LINKER_FLAGS_DEBUG} -fno-omit-frame-pointer")
 message(STATUS "Build type ${CMAKE_BUILD_TYPE}")

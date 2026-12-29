@@ -19,6 +19,13 @@
 
 #pragma once
 #include "exceptions.hpp"
+
+// CMake option LIBRTPMIDID_ENABLE_JOURNALING, default ON. When 0 the journal
+// codec and session state are compiled out; peers still speak plain RTP-MIDI
+// with J=0 and ignore incoming journals.
+#ifndef LIBRTPMIDID_ENABLE_JOURNALING
+#define LIBRTPMIDID_ENABLE_JOURNALING 1
+#endif
 #include "iobytes.hpp"
 #include "signal.hpp"
 #include "time.hpp"
@@ -135,28 +142,81 @@ struct journal_chapter_n_t {
   void clear_note_off(uint8_t note) { note_off[note & 0x7F] = false; }
 };
 
-/// One channel journal we understood (Chapter N). Other chapters in the same
-/// channel journal are skipped, not represented.
+/// Chapter P: MIDI Program Change (RFC 6295 Appendix A.2).
+struct journal_chapter_p_t {
+  bool s = true;
+  uint8_t program = 0;
+  bool b = false;       // bank select MSB present
+  uint8_t bank_msb = 0; // controller 0 value before the Program Change
+  bool x = false;       // Reset All Controllers seen between bank MSB and PC
+  uint8_t bank_lsb = 0; // controller 32 value after bank MSB and before PC
+};
+
+/// One Chapter C controller log (RFC 6295 Figure A.3.2 / A.3.3).
+struct journal_controller_log_t {
+  bool s = true;
+  uint8_t controller = 0; // 7-bit controller number
+  bool a = false;         // 0 = value tool (VALUE), 1 = toggle/count tool (ALT)
+  bool t = false;         // with a=1: 0 = toggle tool, 1 = count tool
+  uint8_t value = 0;      // 7-bit VALUE, or 6-bit ALT
+
+  bool is_value_tool() const { return !a; }
+  bool is_count_tool() const { return a && t; }
+  bool is_toggle_tool() const { return a && !t; }
+};
+
+/// Chapter C: MIDI Control Change (RFC 6295 Appendix A.3).
+struct journal_chapter_c_t {
+  bool s = true;
+  /// Controller logs, oldest command first. At least one when coded.
+  std::vector<journal_controller_log_t> logs;
+  bool empty() const { return logs.empty(); }
+};
+
+/// Chapter W: MIDI Pitch Wheel (RFC 6295 Appendix A.5).
+struct journal_chapter_w_t {
+  bool s = true;
+  uint8_t first = 0;  // first MIDI data octet (LSB)
+  uint8_t second = 0; // second MIDI data octet (MSB)
+
+  uint16_t value() const {
+    return (uint16_t(second & 0x7F) << 7) | (first & 0x7F);
+  }
+  void set_value(uint16_t v) {
+    first = uint8_t(v & 0x7F);
+    second = uint8_t((v >> 7) & 0x7F);
+  }
+};
+
+/// One channel journal: any of Chapters P, C, W and N (RFC 6295 Figure 9).
+/// Other chapters in the same channel journal are skipped, not represented.
 struct journal_channel_t {
   uint8_t channel = 0;
-  bool s = true;              // channel journal S bit
-  bool has_chapter_n = false; // set by the decoder; the writer codes a chapter
-                              // whenever chapter_n is not empty
+  bool s = true; // channel journal S bit
+  bool has_chapter_p = false;
+  bool has_chapter_c = false;
+  bool has_chapter_w = false;
+  // `has_chapter_n` is set by the decoder. The writer also codes a Chapter N
+  // whenever chapter_n is not empty, for the historical API.
+  bool has_chapter_n = false;
+  journal_chapter_p_t chapter_p;
+  journal_chapter_c_t chapter_c;
+  journal_chapter_w_t chapter_w;
   journal_chapter_n_t chapter_n;
 };
 
 /// A decoded journal section.
 struct journal_message_t {
   journal_header_t header;
-  /// Channel journals that carried a Chapter N, ascending channel number.
+  /// Channel journals that carried Chapters P/C/W/N, ascending channel number.
   std::vector<journal_channel_t> channels;
   /// A system journal was present and skipped (Apple sends one for sequencer
   /// state and MTC). We never code one.
   bool has_system_journal = false;
-  /// Some channel journal carried chapters we do not implement (P/C/M/W/E/T/A).
+  /// Some channel journal carried chapters we do not implement (M/E/T/A).
   /// They are skipped safely using LENGTH, but repairs they describe are lost.
   bool has_other_chapters = false;
-  /// Some Chapter N was malformed and skipped.
+  /// Some chapter was malformed and skipped.
   bool malformed = false;
 };
 
@@ -173,14 +233,20 @@ class journal_codec_t {
 public:
   static constexpr size_t header_size = 3;
   static constexpr size_t channel_header_size = 3;
+  static constexpr size_t chapter_p_size = 3;
   static constexpr size_t chapter_n_header_size = 2;
+  static constexpr size_t chapter_w_size = 2;
 
   // ── Sizes, in octets ────────────────────────────────────────────────
 
   /// Size of the encoded Chapter N (header + note logs + OFFBITS octets).
   static size_t chapter_n_size(const journal_chapter_n_t &);
+  /// Size of the encoded Chapter C (1 octet header + 2 octet logs).
+  static size_t chapter_c_size(const journal_chapter_c_t &);
   /// Size of a channel journal carrying only this Chapter N (3 + chapter).
   static size_t channel_journal_size(const journal_chapter_n_t &);
+  /// Size of a complete channel journal with any combination of P/C/W/N.
+  static size_t channel_journal_size(const journal_channel_t &);
 
   /**
    * OFFBITS octet range for a chapter, as coded in the LOW/HIGH header fields.
@@ -196,29 +262,46 @@ public:
   static void write_header(io_bytes_writer &, const journal_header_t &);
   static void write_channel_header(io_bytes_writer &,
                                    const journal_channel_header_t &);
+  static void write_chapter_p(io_bytes_writer &, const journal_chapter_p_t &);
+  static void write_chapter_c(io_bytes_writer &, const journal_chapter_c_t &);
+  static void write_chapter_w(io_bytes_writer &, const journal_chapter_w_t &);
   static void write_chapter_n(io_bytes_writer &, const journal_chapter_n_t &);
 
   /**
    * Encode a complete journal section: top-level header followed by one channel
-   * journal with a Chapter N per entry, in the given order (which MUST be
-   * ascending channel number). A, TOTCHAN and the S bits are derived from the
-   * entries, so they can never disagree with them.
+   * journal per entry that has content, in the given order (which MUST be
+   * ascending channel number). A, TOTCHAN, the TOC and the S bits are derived
+   * from the entries, so they can never disagree with them.
    *
-   * Channels with an empty Chapter N are not coded; if all are empty the result
+   * Channels with no chapter content are not coded; if all are empty the result
    * is the 3-octet "empty journal".
    */
-  static void write_journal_n(io_bytes_writer &, uint16_t checkpoint, bool s,
-                              const journal_channel_t *channels, size_t count);
+  static void write_journal(io_bytes_writer &, uint16_t checkpoint, bool s,
+                            const journal_channel_t *channels, size_t count);
+  static void write_journal(io_bytes_writer &writer, uint16_t checkpoint,
+                            bool s,
+                            const std::vector<journal_channel_t> &channels) {
+    write_journal(writer, checkpoint, s, channels.data(), channels.size());
+  }
+  /// Historical name: writes every chapter present, not only Chapter N.
+  static void write_journal_n(io_bytes_writer &writer, uint16_t checkpoint,
+                              bool s, const journal_channel_t *channels,
+                              size_t count) {
+    write_journal(writer, checkpoint, s, channels, count);
+  }
   static void write_journal_n(io_bytes_writer &writer, uint16_t checkpoint,
                               bool s,
                               const std::vector<journal_channel_t> &channels) {
-    write_journal_n(writer, checkpoint, s, channels.data(), channels.size());
+    write_journal(writer, checkpoint, s, channels);
   }
 
   // ── Decoding ────────────────────────────────────────────────────────
 
   static journal_header_t read_header(io_bytes_reader &);
   static journal_channel_header_t read_channel_header(io_bytes_reader &);
+  static journal_chapter_p_t read_chapter_p(io_bytes_reader &);
+  static journal_chapter_c_t read_chapter_c(io_bytes_reader &);
+  static journal_chapter_w_t read_chapter_w(io_bytes_reader &);
   static journal_chapter_n_t read_chapter_n(io_bytes_reader &);
 
   /**
@@ -273,6 +356,10 @@ public:
     uint32_t out_of_order = 0;
     uint32_t malformed = 0;
     uint32_t notes_silenced = 0; // Notes ended when leaving a session
+    // Chapters C/W/P repairs
+    uint32_t controllers_repaired = 0;
+    uint32_t pitch_bends_repaired = 0;
+    uint32_t program_changes_repaired = 0;
     // Sender side
     uint32_t journals_sent = 0;
     uint32_t guard_packets = 0;
@@ -293,12 +380,20 @@ public:
    */
   static constexpr size_t max_journal_size = 512;
 
+  /// True when librtpmidid was built with LIBRTPMIDID_ENABLE_JOURNALING=ON.
+  static constexpr bool journaling_compiled_in = LIBRTPMIDID_ENABLE_JOURNALING;
+
+#if LIBRTPMIDID_ENABLE_JOURNALING
   /**
    * Journaling on/off. Meant to be set before the session starts: changing it
    * while connected leaves the two halves of the state out of sync, so it needs
    * a reset().
    */
   bool enabled = true;
+#else
+  /// Journaling is compiled out: the runtime switch is permanently false.
+  static constexpr bool enabled = false;
+#endif
 
   recovery_journal_t() = default;
 
@@ -316,9 +411,14 @@ public:
    */
   void feedback_in(uint32_t extended_seq);
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   /// Extended sequence number reported by the peer, if any feedback arrived.
   uint32_t confirmed_extended_seq() const { return confirmed_extended_seq_; }
   bool has_feedback() const { return has_feedback_; }
+#else
+  uint32_t confirmed_extended_seq() const { return 0; }
+  bool has_feedback() const { return false; }
+#endif
 
   // ── Sender side (Phase 3) ───────────────────────────────────────────
 
@@ -345,11 +445,12 @@ public:
   size_t write_journal(io_bytes_writer &writer);
 
   /**
-   * True if we recorded note commands the peer may still be missing, which is
+   * True if we recorded MIDI commands the peer may still be missing, which is
    * when guard packets (journal only payloads) are worth sending.
    */
   bool sender_has_pending_state() const;
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   /**
    * True when the peer's feedback confirms a packet of our stream with
    * extended sequence number @a extended_seq or a later one.
@@ -370,12 +471,22 @@ public:
   /// Extended sequence number of the last packet we sent: the number the peer
   /// reports back in its receiver feedback.
   uint32_t last_sent_extended_seq() const { return last_packet_seq_; }
+#else
+  bool sender_confirmed(uint32_t) const { return false; }
+  bool sender_is_caught_up() const { return false; }
+  uint32_t last_sent_extended_seq() const { return 0; }
+#endif
 
   /**
    * How many note commands the peer may still be missing: the notes a guard
-   * packet is resending. It is the count behind @c sender_has_pending_state().
+   * packet is resending.
    */
   size_t sender_pending_notes() const;
+
+  /// How many journaled commands (notes, controllers, program, pitch) the peer
+  /// may still be missing. This is the count behind @c
+  /// sender_has_pending_state(); sender_pending_notes() is the note-only view.
+  size_t sender_pending_commands() const;
 
   /// Record a MIDI event that was emitted (to ALSA): this is what the receiver
   /// believes the renderer is doing.
@@ -383,8 +494,8 @@ public:
 
   /**
    * Repair the loss event ended by the packet carrying @a journal. Repairs are
-   * emitted on @a midi_out as ordinary MIDI NoteOn/NoteOff, before the events
-   * of the packet itself are played.
+   * emitted on @a midi_out as ordinary MIDI commands (in P, C, W, N order),
+   * before the events of the packet itself are played.
    */
   void parse_journal(io_bytes_reader &journal, journal_loss_e loss,
                      uint32_t timestamp,
@@ -405,21 +516,45 @@ public:
    */
   size_t session_end(signal_t<const io_bytes_reader &, local_time_t> &midi_out);
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
   /// Extended sequence number of the highest packet received, for 'RS'
   /// feedback.
   uint32_t highest_received_extended_seq() const { return extended_seq_; }
   bool has_received_packet() const { return has_received_packet_; }
+#else
+  uint32_t highest_received_extended_seq() const { return 0; }
+  bool has_received_packet() const { return false; }
+#endif
 
   stats_t stats;
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
 private:
   struct note_state_t {
     uint32_t extended_seq = 0; // extended seq of the most recent note command
     uint32_t time = 0;         // local time of the most recent NoteOn
     uint8_t velocity = 0;      // 0 means the note is not sounding
   };
+  struct cc_state_t {
+    uint8_t value = 0;
+    uint8_t count = 0;  // count tool state, modulo 64
+    uint8_t toggle = 0; // toggle tool state, modulo 64
+    bool has_command = false;
+  };
+  struct program_state_t {
+    uint8_t program = 0;
+    uint8_t bank_msb = 0;
+    uint8_t bank_lsb = 0;
+    bool valid = false;
+  };
+  struct pitch_state_t {
+    uint16_t value = 0x2000; // pitch wheel center (RFC 4696 7.1)
+  };
   struct channel_state_t {
     note_state_t notes[128];
+    cc_state_t controllers[128];
+    program_state_t program;
+    pitch_state_t pitch;
   };
 
   /// One note as the sender knows it. `extended_seq` of 0 is a valid sequence
@@ -430,27 +565,73 @@ private:
     uint8_t velocity = 0; // 0 means the most recent command was a NoteOff
     bool has_command = false;
   };
+  struct sender_cc_t {
+    uint32_t extended_seq = 0;
+    uint32_t order = 0;
+    uint8_t value = 0;
+    uint8_t count = 0; // count tool state, modulo 64
+    bool has_command = false;
+  };
+  struct sender_program_t {
+    uint32_t extended_seq = 0;
+    uint32_t order = 0;
+    uint8_t program = 0;
+    uint8_t bank_msb = 0;
+    uint8_t bank_lsb = 0;
+    bool b = false;
+    bool x = false;
+    bool has_command = false;
+  };
+  struct sender_pitch_t {
+    uint32_t extended_seq = 0;
+    uint32_t order = 0;
+    uint8_t first = 0;
+    uint8_t second = 0;
+    bool has_command = false;
+  };
   struct sender_channel_state_t {
     sender_note_t notes[128];
+    sender_cc_t controllers[128];
+    sender_program_t program;
+    sender_pitch_t pitch;
   };
 
-  void reset_channel(uint8_t channel);
+  void reset_channel_notes(uint8_t channel);
+  void reset_channel_pitch(uint8_t channel);
   void reset_all_channels();
   void note_on(uint8_t channel, uint8_t note, uint8_t velocity,
                uint32_t timestamp);
   void note_off(uint8_t channel, uint8_t note, uint32_t timestamp);
+  /// Apply a Control Change to the receiver state (value, count, and the note
+  /// or pitch resets it implies), without emitting any MIDI.
+  void apply_controller(uint8_t channel, uint8_t controller, uint8_t value);
+  void
+  handle_chapter_p(uint8_t channel, const journal_chapter_p_t &,
+                   journal_loss_e loss,
+                   signal_t<const io_bytes_reader &, local_time_t> &midi_out);
+  void
+  handle_chapter_c(uint8_t channel, const journal_chapter_c_t &,
+                   journal_loss_e loss,
+                   signal_t<const io_bytes_reader &, local_time_t> &midi_out);
+  void
+  handle_chapter_w(uint8_t channel, const journal_chapter_w_t &,
+                   journal_loss_e loss,
+                   signal_t<const io_bytes_reader &, local_time_t> &midi_out);
   void
   handle_chapter_n(uint8_t channel, const journal_chapter_n_t &,
                    uint16_t checkpoint, journal_loss_e loss, uint32_t timestamp,
                    signal_t<const io_bytes_reader &, local_time_t> &midi_out);
   void emit_note(uint8_t status, uint8_t note, uint8_t velocity,
                  signal_t<const io_bytes_reader &, local_time_t> &midi_out);
+  void emit_bytes(uint8_t *data, size_t size,
+                  signal_t<const io_bytes_reader &, local_time_t> &midi_out);
 
   uint32_t next_sent_extended_seq(uint16_t seq_nr);
   void send_note_on(uint8_t channel, uint8_t note, uint8_t velocity,
                     uint32_t extended_seq);
   void send_note_off(uint8_t channel, uint8_t note, uint32_t extended_seq);
-  void send_reset_channel(uint8_t channel);
+  void send_reset_channel_notes(uint8_t channel);
+  void send_reset_channel_pitch(uint8_t channel);
   void send_reset_all_channels();
   uint32_t sender_checkpoint() const;
   uint32_t normalize_reported_extended_seq(uint32_t reported) const;
@@ -480,6 +661,7 @@ private:
   uint32_t first_extended_seq_ = 0;
   uint32_t last_packet_seq_ = 0; // extended seq of the previous packet
   uint32_t order_counter_ = 0;
+#endif // LIBRTPMIDID_ENABLE_JOURNALING
 };
 
 } // namespace rtpmidid

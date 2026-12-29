@@ -78,6 +78,36 @@ make_channel(uint8_t channel, journal_chapter_n_t chapter, bool s = true) {
   return result;
 }
 
+static journal_channel_t
+make_channel_c(uint8_t channel, journal_chapter_c_t chapter, bool s = true) {
+  journal_channel_t result;
+  result.channel = channel;
+  result.s = s;
+  result.has_chapter_c = true;
+  result.chapter_c = std::move(chapter);
+  return result;
+}
+
+static journal_channel_t
+make_channel_p(uint8_t channel, journal_chapter_p_t chapter, bool s = true) {
+  journal_channel_t result;
+  result.channel = channel;
+  result.s = s;
+  result.has_chapter_p = true;
+  result.chapter_p = chapter;
+  return result;
+}
+
+static journal_channel_t
+make_channel_w(uint8_t channel, journal_chapter_w_t chapter, bool s = true) {
+  journal_channel_t result;
+  result.channel = channel;
+  result.s = s;
+  result.has_chapter_w = true;
+  result.chapter_w = chapter;
+  return result;
+}
+
 /// Write a journal for the packet being sent and return its octets.
 static io_bytes_managed write_sender_journal(recovery_journal_t &journal) {
   io_bytes_managed buffer(1024);
@@ -741,27 +771,39 @@ void test_sender_reused_channels_do_not_leak() {
   io_bytes_reader two_reader(two);
   ASSERT_EQUAL(journal_codec_t::read_journal(two_reader).channels.size(), 2);
 
-  // All Notes Off on channel 1 only: from now on packet 2 codes one channel, so
-  // the second entry is left over.
+  // All Notes Off on channel 1 only: the notes are gone but the CC 123 is now a
+  // Chapter C log on channel 1, so both channel entries are still used.
   journal.midi_out(1, hex_to_bin("B1 7B 00"));
-  auto one = write_sender_journal(journal);
-  io_bytes_reader one_reader(one);
-  ASSERT_EQUAL(journal_codec_t::read_journal(one_reader).channels.size(), 1);
+  auto two_with_cc = write_sender_journal(journal);
+  io_bytes_reader two_with_cc_reader(two_with_cc);
+  auto after_cc = journal_codec_t::read_journal(two_with_cc_reader);
+  ASSERT_EQUAL(after_cc.channels.size(), 2);
+  ASSERT_EQUAL(after_cc.channels[1].channel, 1);
+  ASSERT_FALSE(after_cc.channels[1].has_chapter_n);
+  ASSERT_TRUE(after_cc.channels[1].has_chapter_c);
+  ASSERT_EQUAL(after_cc.channels[1].chapter_c.logs.size(), 1u);
+  ASSERT_EQUAL(after_cc.channels[1].chapter_c.logs[0].controller, 123);
 
-  // A note on channel 2 brings the entry back into use. It must not carry the
-  // old channel 1 content.
+  // A note on channel 2 brings a third entry into use. The reused entries must
+  // not carry old chapter content into another channel.
   journal.midi_out(2, hex_to_bin("92 46 40"));
   auto three = write_sender_journal(journal);
   io_bytes_reader three_reader(three);
   auto message = journal_codec_t::read_journal(three_reader);
-  ASSERT_EQUAL(message.channels.size(), 2);
+  ASSERT_EQUAL(message.channels.size(), 3);
   ASSERT_EQUAL(message.channels[0].channel, 0);
   ASSERT_EQUAL(message.channels[0].chapter_n.note_logs.size(), 1);
   ASSERT_EQUAL(message.channels[0].chapter_n.note_logs[0].note, 0x40);
-  ASSERT_EQUAL(message.channels[1].channel, 2);
-  ASSERT_EQUAL(message.channels[1].chapter_n.note_logs.size(), 1);
-  ASSERT_EQUAL(message.channels[1].chapter_n.note_logs[0].note, 0x46);
-  ASSERT_FALSE(message.channels[1].chapter_n.has_note_off());
+  ASSERT_EQUAL(message.channels[1].channel, 1);
+  ASSERT_FALSE(message.channels[1].has_chapter_n);
+  ASSERT_TRUE(message.channels[1].has_chapter_c);
+  ASSERT_EQUAL(message.channels[1].chapter_c.logs.size(), 1u);
+  ASSERT_EQUAL(message.channels[1].chapter_c.logs[0].controller, 123);
+  ASSERT_EQUAL(message.channels[2].channel, 2);
+  ASSERT_EQUAL(message.channels[2].chapter_n.note_logs.size(), 1);
+  ASSERT_EQUAL(message.channels[2].chapter_n.note_logs[0].note, 0x46);
+  ASSERT_FALSE(message.channels[2].has_chapter_c);
+  ASSERT_FALSE(message.channels[2].chapter_n.has_note_off());
 }
 
 void test_sender_feedback_shrinks_the_checkpoint() {
@@ -796,10 +838,12 @@ void test_sender_clears_state_on_all_notes_off() {
   write_sender_journal(journal);
   journal.midi_out(1, hex_to_bin("B0 7B 00")); // CC 123, All Notes Off
 
-  // The notes are not N-active any more, so the journal has nothing to code.
-  // The anchor checkpoint (first packet of the stream) is still coded.
+  // The notes are not N-active any more, but CC 123 itself is an active Control
+  // Change and is journaled with the count tool so a lost All Notes Off can be
+  // repaired. The anchor checkpoint (first packet of the stream) is still
+  // coded.
   auto bytes = write_sender_journal(journal);
-  ASSERT_TRUE(bytes.compare(hex_to_bin("80 00 00")));
+  ASSERT_TRUE(bytes.compare(hex_to_bin("20 00 00 | 00 06 40 | 00 7B C1")));
 }
 
 void test_sender_mtu_cap_advances_checkpoint() {
@@ -836,6 +880,295 @@ void test_sender_mtu_cap_advances_checkpoint() {
   ASSERT_EQUAL(message.channels[0].channel, 0);
   ASSERT_TRUE(message.channels[0].chapter_n.code_note_off(0));
   ASSERT_EQUAL(message.channels[0].chapter_n.note_logs.size(), 0);
+}
+
+// ── Chapters C, W and P ─────────────────────────────────────────────────
+
+void test_sender_codes_cc_value_tool() {
+  recovery_journal_t journal;
+  write_sender_journal(journal);
+  journal.midi_out(0, hex_to_bin("B0 07 64")); // CC 7 (volume) = 100
+
+  // Packet 1: the CC came from packet I-1, so the log, chapter, channel and
+  // top-level S bits are 0. Value tool, one log (LEN=0).
+  auto bytes = write_sender_journal(journal);
+  ASSERT_TRUE(bytes.compare(hex_to_bin("20 00 00 | 00 06 40 | 00 07 64")));
+
+  journal.midi_out(1, hex_to_bin("00"));
+  auto later = write_sender_journal(journal);
+  ASSERT_TRUE(later.compare(hex_to_bin("A0 00 00 | 80 06 40 | 80 87 64")));
+}
+
+void test_sender_cc_oldest_first_and_count_tool() {
+  recovery_journal_t journal;
+  write_sender_journal(journal);
+  // Controller 7, 64 and 123 in one packet, in that order.
+  journal.midi_out(0, hex_to_bin("B0 07 64 B0 40 7F B0 7B 00"));
+  auto bytes = write_sender_journal(journal);
+  // Oldest first by session history, not controller number. CC 123 uses the
+  // count tool (A=1, T=1, ALT=1); the others use the value tool.
+  ASSERT_TRUE(
+      bytes.compare(hex_to_bin("20 00 00 | 00 0A 40 | 02 07 64 40 7F 7B C1")));
+}
+
+void test_sender_codes_pitch_wheel() {
+  recovery_journal_t journal;
+  write_sender_journal(journal);
+  journal.midi_out(0, hex_to_bin("E0 00 40")); // center, 0x2000
+  auto bytes = write_sender_journal(journal);
+  ASSERT_TRUE(bytes.compare(hex_to_bin("20 00 00 | 00 05 10 | 00 40")));
+
+  // A new value replaces the old one.
+  journal.midi_out(1, hex_to_bin("E0 7F 7F"));
+  auto next = write_sender_journal(journal);
+  ASSERT_TRUE(next.compare(hex_to_bin("20 00 00 | 00 05 10 | 7F 7F")));
+}
+
+void test_sender_codes_program_with_bank() {
+  recovery_journal_t journal;
+  write_sender_journal(journal);
+  // Bank MSB [0] = 1, Bank LSB [32] = 2, then Program 5.
+  journal.midi_out(0, hex_to_bin("B0 00 01 B0 20 02 C0 05"));
+  auto bytes = write_sender_journal(journal);
+  // TOC P|C; P snapshots B=1, MSB=1, LSB=2, X=0; C logs 0 and 32 oldest first.
+  ASSERT_TRUE(bytes.compare(
+      hex_to_bin("20 00 00 | 00 0B C0 | 05 81 02 | 01 00 01 20 02")));
+
+  // A Reset All Controllers between bank MSB and the Program Change sets X=1.
+  recovery_journal_t with_x;
+  write_sender_journal(with_x);
+  with_x.midi_out(0, hex_to_bin("B0 00 01 B0 79 00 C0 05"));
+  auto x_bytes = write_sender_journal(with_x);
+  io_bytes_reader x_reader(x_bytes);
+  auto x_message = journal_codec_t::read_journal(x_reader);
+  ASSERT_TRUE(x_message.channels[0].has_chapter_p);
+  ASSERT_TRUE(x_message.channels[0].chapter_p.x);
+  ASSERT_EQUAL(x_message.channels[0].chapter_p.bank_msb, 1);
+  ASSERT_EQUAL(x_message.channels[0].chapter_p.bank_lsb, 0);
+
+  // No active Bank Select: B=0 and the bank fields are 0.
+  recovery_journal_t no_bank;
+  write_sender_journal(no_bank);
+  no_bank.midi_out(0, hex_to_bin("C0 05"));
+  auto no_bank_bytes = write_sender_journal(no_bank);
+  ASSERT_TRUE(
+      no_bank_bytes.compare(hex_to_bin("20 00 00 | 00 06 80 | 05 00 00")));
+}
+
+void test_repair_lost_cc_value() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  journal.midi_played(hex_to_bin("B0 07 64"), 0); // volume 100
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  journal_chapter_c_t chapter;
+  journal_controller_log_t log;
+  log.s = false; // from the lost packet
+  log.controller = 7;
+  log.value = 0x32; // volume 50
+  chapter.logs.push_back(log);
+  auto bytes = make_journal(0, true, {make_channel_c(0, chapter, false)});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  ASSERT_EQUAL(out.joined(), "B0 07 32 | ");
+  ASSERT_EQUAL(journal.stats.controllers_repaired, 1u);
+
+  // A copy of the journal with the same value does not repair twice.
+  out.clear();
+  io_bytes_reader reader2(bytes);
+  journal.parse_journal(reader2, journal_loss_e::single, 200, out.signal);
+  ASSERT_EQUAL(out.events.size(), 0u);
+}
+
+void test_repair_lost_cc_count_tool_and_notes() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  journal.midi_played(hex_to_bin("90 48 40"), 0); // a sounding note
+  ASSERT_EQUAL(journal.sounding_notes(), 1u);
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  // The lost packet carried CC 123 (All Notes Off). Count tool count=1.
+  journal_chapter_c_t chapter;
+  journal_controller_log_t log;
+  log.s = false;
+  log.controller = 123;
+  log.a = true;
+  log.t = true;
+  log.value = 1;
+  chapter.logs.push_back(log);
+  auto bytes = make_journal(0, true, {make_channel_c(0, chapter, false)});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  ASSERT_EQUAL(out.joined(), "B0 7B 00 | ");
+  ASSERT_EQUAL(journal.sounding_notes(), 0u);
+  ASSERT_EQUAL(journal.stats.controllers_repaired, 1u);
+}
+
+void test_repair_lost_pitch_wheel() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  journal.midi_played(hex_to_bin("E0 00 40"), 0); // center
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  journal_chapter_w_t chapter;
+  chapter.s = false;
+  chapter.set_value(0x3000);
+  auto bytes = make_journal(0, true, {make_channel_w(0, chapter, false)});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  // 0x3000 = first 0x00, second 0x60.
+  ASSERT_EQUAL(out.joined(), "E0 00 60 | ");
+  ASSERT_EQUAL(journal.stats.pitch_bends_repaired, 1u);
+
+  out.clear();
+  io_bytes_reader reader2(bytes);
+  journal.parse_journal(reader2, journal_loss_e::single, 200, out.signal);
+  ASSERT_EQUAL(out.events.size(), 0u);
+}
+
+void test_repair_lost_program_change() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  journal.midi_played(hex_to_bin("C0 05"), 0);
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  journal_chapter_p_t chapter;
+  chapter.s = false;
+  chapter.program = 0x09;
+  auto bytes = make_journal(0, true, {make_channel_p(0, chapter, false)});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  ASSERT_EQUAL(out.joined(), "C0 09 | ");
+  ASSERT_EQUAL(journal.stats.program_changes_repaired, 1u);
+
+  out.clear();
+  io_bytes_reader reader2(bytes);
+  journal.parse_journal(reader2, journal_loss_e::single, 200, out.signal);
+  ASSERT_EQUAL(out.events.size(), 0u);
+}
+
+void test_repair_lost_program_with_bank() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  // Receiver has Bank Select MSB = 1, but never saw the LSB.
+  journal.midi_played(hex_to_bin("B0 00 01"), 0);
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  journal_chapter_p_t chapter;
+  chapter.s = false;
+  chapter.program = 0x09;
+  chapter.b = true;
+  chapter.bank_msb = 1;
+  chapter.bank_lsb = 2;
+  auto bytes = make_journal(0, true, {make_channel_p(0, chapter, false)});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  // Bank MSB already matches; Bank LSB is aligned before the Program Change.
+  ASSERT_EQUAL(out.joined(), "B0 20 02 | C0 09 | ");
+}
+
+void test_repair_pcw_single_loss_skips_s_bit() {
+  recovery_journal_t journal;
+  midi_collector_t out;
+  journal.observe(0);
+  journal.midi_played(hex_to_bin("B0 07 64 C0 05 E0 00 40"), 0);
+  ASSERT_EQUAL(journal.observe(2), journal_loss_e::single);
+
+  journal_chapter_c_t chapter_c;
+  journal_controller_log_t log;
+  log.s = true; // not from the lost packet
+  log.controller = 7;
+  log.value = 0x32;
+  chapter_c.logs.push_back(log);
+  journal_chapter_p_t chapter_p;
+  chapter_p.s = true;
+  chapter_p.program = 0x09;
+  journal_chapter_w_t chapter_w;
+  chapter_w.s = true;
+  chapter_w.set_value(0x3000);
+  journal_channel_t channel;
+  channel.channel = 0;
+  channel.has_chapter_p = true;
+  channel.chapter_p = chapter_p;
+  channel.has_chapter_c = true;
+  channel.chapter_c = chapter_c;
+  channel.has_chapter_w = true;
+  channel.chapter_w = chapter_w;
+  auto bytes = make_journal(0, true, {channel});
+  io_bytes_reader reader(bytes);
+  journal.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+
+  ASSERT_EQUAL(out.events.size(), 0u);
+}
+
+void test_sender_receiver_pcw_repair_end_to_end() {
+  recovery_journal_t sender;
+  recovery_journal_t receiver;
+  midi_collector_t out;
+
+  // Packet 0 arrives: volume 100, program 5, pitch center.
+  write_sender_journal(sender);
+  sender.midi_out(0, hex_to_bin("B0 07 64 C0 05 E0 00 40"));
+  ASSERT_EQUAL(receiver.observe(0), journal_loss_e::none);
+  receiver.midi_played(hex_to_bin("B0 07 64 C0 05 E0 00 40"), 0);
+
+  // Packet 1 is lost: volume 50, program 9, pitch 0x3000. Packet 2 carries the
+  // journal.
+  write_sender_journal(sender);
+  sender.midi_out(1, hex_to_bin("B0 07 32 C0 09 E0 00 60"));
+  auto journal2 = write_sender_journal(sender);
+  sender.midi_out(2, hex_to_bin("00"));
+
+  ASSERT_EQUAL(receiver.observe(2), journal_loss_e::single);
+  io_bytes_reader reader(journal2);
+  receiver.parse_journal(reader, journal_loss_e::single, 200, out.signal);
+  // Chapter order P, C, W (RFC 4696 7.1-7.4).
+  ASSERT_EQUAL(out.joined(), "C0 09 | B0 07 32 | E0 00 60 | ");
+  ASSERT_EQUAL(receiver.stats.program_changes_repaired, 1u);
+  ASSERT_EQUAL(receiver.stats.controllers_repaired, 1u);
+  ASSERT_EQUAL(receiver.stats.pitch_bends_repaired, 1u);
+}
+
+void test_reset_all_controllers_clears_pitch_c_active() {
+  recovery_journal_t sender;
+  write_sender_journal(sender);
+  sender.midi_out(0, hex_to_bin("E0 00 60"));
+  write_sender_journal(sender);
+  sender.midi_out(1, hex_to_bin("B0 79 00")); // CC 121
+  // Pitch Wheel is not C-active after CC 121, so Chapter W is not coded; the
+  // CC 121 itself is coded in Chapter C.
+  auto bytes = write_sender_journal(sender);
+  io_bytes_reader reader(bytes);
+  auto message = journal_codec_t::read_journal(reader);
+  ASSERT_EQUAL(message.channels.size(), 1u);
+  ASSERT_FALSE(message.channels[0].has_chapter_w);
+  ASSERT_TRUE(message.channels[0].has_chapter_c);
+  ASSERT_EQUAL(message.channels[0].chapter_c.logs.size(), 1u);
+  ASSERT_EQUAL(message.channels[0].chapter_c.logs[0].controller, 121);
+
+  recovery_journal_t receiver;
+  midi_collector_t out;
+  receiver.midi_played(hex_to_bin("E0 00 60"), 0);
+  receiver.midi_played(hex_to_bin("B0 79 00"), 0);
+  // Receiver's pitch state was reset to center by CC 121.
+  receiver.observe(0);
+  ASSERT_EQUAL(receiver.observe(1), journal_loss_e::none);
+  journal_chapter_w_t center;
+  center.set_value(0x2000);
+  auto center_bytes = make_journal(0, true, {make_channel_w(0, center, false)});
+  io_bytes_reader center_reader(center_bytes);
+  receiver.parse_journal(center_reader, journal_loss_e::multi, 200, out.signal);
+  ASSERT_EQUAL(out.events.size(), 0u);
 }
 
 void test_sender_disabled_writes_nothing() {
@@ -881,6 +1214,18 @@ int main(int argc, char **argv) {
       TEST(test_sender_feedback_shrinks_the_checkpoint),
       TEST(test_sender_clears_state_on_all_notes_off),
       TEST(test_sender_mtu_cap_advances_checkpoint),
+      TEST(test_sender_codes_cc_value_tool),
+      TEST(test_sender_cc_oldest_first_and_count_tool),
+      TEST(test_sender_codes_pitch_wheel),
+      TEST(test_sender_codes_program_with_bank),
+      TEST(test_repair_lost_cc_value),
+      TEST(test_repair_lost_cc_count_tool_and_notes),
+      TEST(test_repair_lost_pitch_wheel),
+      TEST(test_repair_lost_program_change),
+      TEST(test_repair_lost_program_with_bank),
+      TEST(test_repair_pcw_single_loss_skips_s_bit),
+      TEST(test_sender_receiver_pcw_repair_end_to_end),
+      TEST(test_reset_all_controllers_clears_pitch_c_active),
       TEST(test_sender_disabled_writes_nothing),
   };
 

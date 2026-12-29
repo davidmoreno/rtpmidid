@@ -39,6 +39,7 @@ help:
 	@echo " packages  -- Build main rtpmidid packages (DEB, RPM, MPC) in Docker containers"
 	@echo " packages-extras -- Build packages including libraries, dbgsyms and source RPMs"
 	@echo " test      -- Runs all test"
+	@echo " test-no-journaling -- Runs tests with journaling compiled out"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
 	@echo " man       -- Generate man pages"
 	@echo
@@ -133,6 +134,13 @@ test: build-test
 	cd build &&	cmake .. -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -G "Unix Makefiles" $(CMAKE_EXTRA_ARGS)
 	cd build/tests && make -j
 	cd build/tests && CTEST_OUTPUT_ON_FAILURE=1 make test
+
+.PHONY: test-no-journaling
+test-no-journaling:
+	mkdir -p build-no-journaling
+	cd build-no-journaling && cmake .. -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -DLIBRTPMIDID_ENABLE_JOURNALING=OFF -G "Unix Makefiles" $(CMAKE_EXTRA_ARGS)
+	cd build-no-journaling/tests && make -j
+	cd build-no-journaling/tests && CTEST_OUTPUT_ON_FAILURE=1 make test
 
 statemachines:
 	scripts/statemachine_to_cpp.py \

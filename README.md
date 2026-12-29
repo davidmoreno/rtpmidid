@@ -288,21 +288,25 @@ Development status / plan:
 - [ ] Jack MIDI support instead of ALSA seq
 - [ ] Use rtp midi timestamps
 - [x] Recovery journal for NoteOn / NoteOff (RFC 6295 Chapter N, both directions)
-- [ ] Journal support for CC
-- [ ] Journal support for Program Change
-- [ ] Journal support for Pitch Bend
+- [x] Journal support for CC (Chapter C)
+- [x] Journal support for Program Change (Chapter P)
+- [x] Journal support for Pitch Bend (Chapter W)
 
-rtpmidid implements the RFC 6295 recovery journal for **Chapter N** (NoteOn
-`0x9` / NoteOff `0x8`), in both directions and always on. Incoming journals are
-used when a sequence gap is detected to repair missing NoteOns and NoteOffs
-(including the indefinite stuck note caused by a lost NoteOff); outgoing N-active
-state is journaled on every packet, with checkpoints driven by the peer's
-Apple-compatible `'RS'` feedback and guard packets while the journal is
-unconfirmed. N-active state is reset on the usual messages (CC 120/123-127,
-System Reset, GM/GM2/DLS SysEx).
+rtpmidid implements the RFC 6295 recovery journal for **Chapters P, C, W and
+N** (Program Change, Control Change, Pitch Bend and NoteOn/NoteOff), in both
+directions and on by default. Incoming journals are used when a sequence gap is
+detected to repair missing commands (including indefinite artifacts such as a
+stuck note from a lost NoteOff, a lost CC 123 All Notes Off, a lost volume CC,
+a lost Pitch Bend or a lost Program Change); outgoing active state is journaled
+on every packet, with checkpoints driven by the peer's Apple-compatible `'RS'`
+feedback and guard packets while the journal is unconfirmed. N-active and
+C-active state is reset on the usual messages (CC 120/121/123-127, System
+Reset, GM/GM2/DLS SysEx).
 
-The other chapters are not journaled yet: a lost CC, Program Change or Pitch
-Bend is not repaired by the journal. See
+Chapter M (parameter system), the aftertouch and system chapters are not
+journaled yet; controllers used for RPN/NRPN are currently coded as general
+Chapter C controller logs. Journaling can be compiled out of `librtpmidid` with
+`-DLIBRTPMIDID_ENABLE_JOURNALING=OFF` (default `ON`). See
 [docs/architecture/recovery-journal.md](docs/architecture/recovery-journal.md)
 for the wire format, algorithms and limitations.
 

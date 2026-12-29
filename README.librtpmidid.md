@@ -32,11 +32,19 @@ needs to send some events, normally due to a `send_midi` call (but can be
 
 ## rtpmidid::journal_codec_t and rtpmidid::recovery_journal_t
 
-RFC 6295 recovery journal, Chapter N (MIDI NoteOn `0x9` / NoteOff `0x8`), the
-chapter that repairs missing note on/off after packet loss.
+RFC 6295 recovery journal, Chapters P, C, W and N (Program Change, Control
+Change, Pitch Wheel, and NoteOn `0x9` / NoteOff `0x8`), repairing lost commands
+and indefinite artifacts after packet loss.
 
-- `journal_codec_t`: stateless wire codec. Encode with `write_journal_n()` /
-  `write_chapter_n()`, decode with `read_journal()` / `read_chapter_n()`.
+Journaling is compiled in by default. Configure with
+`-DLIBRTPMIDID_ENABLE_JOURNALING=OFF` to compile it out: peers then send plain
+RTP-MIDI with `J=0` and ignore incoming journals, `recovery_journal_t::enabled`
+is permanently `false`, and the journal state arrays are omitted.
+
+- `journal_codec_t`: stateless wire codec. Encode with `write_journal()` (or the
+  historical `write_journal_n()`), `write_chapter_p()` / `write_chapter_c()` /
+  `write_chapter_w()` / `write_chapter_n()`, decode with `read_journal()` and the
+  matching `read_chapter_*()` functions.
 - `recovery_journal_t`: session state, both directions. Receive:
   `observe()` classifies each incoming packet, `midi_played()` records what was
   played, and `parse_journal()` repairs a detected loss. Send: `midi_out()`

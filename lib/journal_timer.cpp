@@ -22,6 +22,8 @@
 
 using namespace rtpmidid;
 
+#if LIBRTPMIDID_ENABLE_JOURNALING
+
 journal_timer_t::journal_timer_t(rtppeer_t &peer_) : peer(peer_) {
   guard_period = guard_min_period;
   status_connection = peer.status_change_event.connect(
@@ -170,3 +172,12 @@ void journal_timer_t::maybe_log_latency(
   last_latency_log = now;
   last_logged_events = total;
 }
+
+#else // !LIBRTPMIDID_ENABLE_JOURNALING
+
+// Compiled without journaling: no timer, no feedback, no guard packets.
+journal_timer_t::journal_timer_t(rtppeer_t &peer_) : peer(peer_) {}
+
+journal_timer_t::~journal_timer_t() {}
+
+#endif // LIBRTPMIDID_ENABLE_JOURNALING
