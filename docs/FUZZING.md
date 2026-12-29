@@ -43,9 +43,12 @@ make fuzz-libfuzzer LIBFUZZER_SECONDS=10 LIBFUZZER_JOBS=4
 make fuzz-libfuzzer LIBFUZZER_SECONDS=600 LIBFUZZER_ARGS="-seed=1234"
 ```
 
-Artifacts and grown corpora stay under `build-libfuzzer/` (`artifacts/` and
-`corpus/`); the seed corpus in `tests/fuzz_corpus/` is never modified. If a
-target crashes, the loop stops with its `crash-*` artifact path.
+Output is intentionally short: each target prints one `OK`/`FAILED` line. All
+libFuzzer output stays in `build-libfuzzer/logs/<target>.log`, crash artifacts
+in `build-libfuzzer/artifacts/`, and grown corpora in
+`build-libfuzzer/corpus/`; the seed corpus in `tests/fuzz_corpus/` is never
+modified. If a target crashes, its artifacts and the last lines of its log are
+printed before `make` stops.
 
 For a single target with manual options (e.g. corpus minimization):
 
@@ -112,6 +115,39 @@ RTPMIDID_VERSION=dev cmake -S . -B /tmp/rtpmidid-asan \
 cmake --build /tmp/rtpmidid-asan -j
 ASAN_OPTIONS=detect_leaks=0 ctest --test-dir /tmp/rtpmidid-asan --output-on-failure
 ```
+
+## Bugs found by fuzzing / hardening
+
+Confirmed by fuzzing runs:
+
+- **Heap-buffer-overflow in `packet_command_ck_t::to_string()`** — a mutated
+  28-byte command packet made the `CK` formatter call `packet_t::get_uint64()`
+  past the end of the packet (ASan report in `test_fuzz_packet_codec`). Fixed
+  by bounds-checking all `packet_t` integer getters and the packet helper
+  formatters; covered by `fuzz_packet` and `test_fuzz_packet_codec`.
+- **UBSan invalid enum value in the fuzz harness** — the first libFuzzer run
+  caught `logger_level_t(100)` used to silence logs (undefined behaviour in
+  `logger.hpp`). Replaced with the proper `logger2.disable()` API; targets now
+  run clean under ASan+UBSan.
+
+Hardening issues found while writing the fuzz targets and now covered by the
+fuzzer corpus/regression tests (not always observed by a crash before fixing):
+
+- Out-of-bounds reads on packets shorter than a command/RTP header in
+  `rtpserver_t::find_peer_by_packet()` and packet helper formatters.
+- `io_bytes_reader::read_str0()` read past the end on unterminated names;
+  `write_str0()` had an off-by-one capacity check.
+- SysEx length scanning and MIDI-list delta/length parsing could walk past the
+  packet section or leave `remaining` negative.
+- Unbounded network-driven allocations: SysEx reassembly, server peer table,
+  control-socket clients, mDNS announcements/peers/endpoints, playout sample
+  windows and pending deadline sets.
+- `packet_command_in_ok_t::get_name()` / `get_size_to_send()` relied on
+  `strlen`/unbounded scan of attacker-controlled data.
+
+After these fixes, a 5-second-per-target libFuzzer run with 4 workers and ASan+
+UBSan found no new crashes. Longer campaigns are still valuable, especially on
+weak-SSRC-bypass paths and journal chapter combinations.
 
 ## Techniques not yet integrated here
 
