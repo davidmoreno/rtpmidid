@@ -183,3 +183,21 @@ Apple control, packet helper and journal decoders (plus random inputs), keeps a
 peer stateful for batches of mutations, and has explicit regressions for the
 SysEx cap, peer-table cap/handshake reaping, and playout buffer caps. It runs in
 both the journaling-on and journaling-off builds. `make test` includes it.
+
+For longer campaigns there is a crash-isolated supervisor mode:
+
+```sh
+make fuzz                                   # until Ctrl-C
+make fuzz FUZZ_ARGS="--seconds 3600"
+./build/tests/test_fuzz --long-fuzz --iterations 1000000 --seed 1234
+```
+
+The child runs randomized transformations continuously across all parsers. If
+it crashes (SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE), or stops making progress for
+`--hang-timeout` seconds, the parent writes the failing input to
+`<crash-dir>/case.bin` and metadata to `case.txt`, generates a core dump with
+`gcore` when available (`core.<child-pid>` in the crash directory; otherwise it
+prints the kernel `core_pattern`/`coredumpctl` information), and prints every
+location. A crash directory defaults to `./rtpmidid-fuzz-crash-<timestamp>-<pid>`
+or can be set with `--crash-dir`. `--crash-after N` deliberately triggers
+SIGSEGV at iteration N to self-test the reporting path.
