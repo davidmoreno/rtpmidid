@@ -1,6 +1,6 @@
 # Bounded-latency playout (de-jitter) — design notes
 
-Status: **implemented**, branch `bounded-latency`. The C++ implementation follows
+Status: **implemented**, on `master`. The C++ implementation follows
 the contract in
 [`bounded-latency-implementation.md`](bounded-latency-implementation.md); the
 reference prototype, interactive diagram and simulation core remain in
@@ -27,13 +27,12 @@ Related reading:
 
 ## 1. The problem
 
-Today rtpmidid receives an RTP-MIDI packet and plays its MIDI events
-immediately:
+Before playout was implemented, rtpmidid received an RTP-MIDI packet and
+played its MIDI events immediately:
 
-- `rtppeer_t::parse_midi()` reads the RTP timestamp and discards it
-  (`lib/rtppeer.cpp`, the `buffer.read_uint32(); // Ignore timestamp` line).
-- `emit_midi()` runs `recovery_journal.midi_played(events, now)` and fires
-  `midi_event(events)` right away, which goes to the ALSA/rawmidi output.
+- `rtppeer_t::parse_midi()` read the RTP timestamp and discarded it.
+- `emit_midi()` ran `recovery_journal.midi_played(events, now)` and fired
+  `midi_event(events)` right away, which went to the ALSA/rawmidi output.
 
 On WiFi (or mixed WiFi/Ethernet), packet arrival is jittery: packets are
 often delayed 10–100 ms by scheduling/retries, occasionally held for
@@ -354,7 +353,9 @@ Simulator limitations (do not treat as validated reality):
 
 ## 7. Real implementation notes (C++)
 
-Sketch only — nothing coded on this branch.
+Implemented; this section keeps the original sketch for reference. See
+[`bounded-latency-implementation.md`](bounded-latency-implementation.md) for
+the actual contract.
 
 ### 7.1 Where it lives
 
