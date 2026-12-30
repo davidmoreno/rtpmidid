@@ -2,7 +2,10 @@
 
 ## Real Time Protocol Musical Instrument Digital Interface Daemon
 
-Alpha software. Use at your own risk.
+Beta software, close to production ready. We are confident it should work as
+expected, but we are still testing it against more real devices and peers.
+Please test it and report any problems you find at
+https://github.com/davidmoreno/rtpmidid/issues/.
 
 `rtpmidid` allows you to share ALSA sequencer devices on the network using RTP
 MIDI, and import other network shared RTP MIDI devices.
@@ -246,7 +249,9 @@ make docker-mpc ARCH=aarch64    # MPC Gen2 hardware
 
 ## Testing and bug reporting
 
-If you find any bug, please report it to https://github.com/davidmoreno/rtpmidid/issues/
+We are in beta and need your help: please test rtpmidid with your devices, DAWs
+and operating systems, and report any problem you find at
+https://github.com/davidmoreno/rtpmidid/issues/.
 
 It is very usefull if you can accompany it with the resulting capture file from
 executing `make capture` .
@@ -259,6 +264,32 @@ the rtpmidid server, execute `make run` . There are more options at `make help`.
 
 This captures packets for connections TO rtpmidid, not connecitons FROM rtpmidid.
 For those connecitons another port may need to be set.
+
+## Logging
+
+Logs go to standard output. Set the level with `--log-level` on the command
+line or `log_level` in the `[general]` section of the INI file:
+
+- `debug` (`0`): everything, including per-event and protocol details.
+- `info` (`1`, default): normal operation and connection changes.
+- `warning` (`2`): recoverable problems and anomalies.
+- `error` (`3`): errors that need attention.
+
+By default `LOG_LEVEL=1` is compiled in, so `debug` messages are present in the
+binary. The runtime level still starts at `info` (`log_level=info` in
+`default.ini`), so those messages are hidden unless you pass `--log-level debug`
+or set `log_level=debug`. To remove debug messages from the binary entirely,
+build with the CMake option `-DLOG_LEVEL=2`; a runtime request below the
+compiled-in minimum is clamped with a warning.
+
+Frequent recurring problems (journal repair for an unknown note, malformed
+packets, ALSA errors, ...) are logged as **rate-limited warnings**: the first
+occurrence is printed, then the same call site is suppressed for a cooldown
+(usually 30 s, 10 s in a few hot paths) and the next occurrence is printed
+again. A repeated warning therefore means the condition is still happening,
+not that it just started; the message itself carries the relevant counters.
+`debug` output is not rate-limited and is very verbose, so use it only while
+diagnosing a problem.
 
 ## Goals
 

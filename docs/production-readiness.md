@@ -3,12 +3,11 @@
 Status: working document. Last reviewed against `master` (`baad0a0`, after the
 `keepalive-reconnect` merge and the 26.12 release).
 
-`rtpmidid` works for many people today, but the README still opens with
-"Alpha software. Use at your own risk." The code is past that: it ships
-packages, a systemd unit, a control socket, ~20 test suites and a working
-Chapter N recovery journal. The honest label is **beta**: reliable on a LAN
-between Apple-compatible RTP-MIDI peers, with known functional and operational
-gaps.
+`rtpmidid` works for many people today; the README now labels it **beta**,
+close to production ready, and asks users to test and report problems. It ships
+packages, a systemd unit, a control socket, 20+ test suites and the recovery
+journal. It is reliable on a LAN between Apple-compatible RTP-MIDI peers, with
+known functional and operational gaps listed below.
 
 ## Scope
 
@@ -198,7 +197,7 @@ over the previous one.
 
 ### 7. Documentation and positioning
 
-- [ ] Replace "Alpha software. Use at your own risk." with an accurate
+- [x] Replace "Alpha software. Use at your own risk." with an accurate
       "beta"/supported-scope statement (or drop it once P0 is done).
 - [ ] Update the README roadmap checkboxes and stale examples.
 - [ ] Document supported profile: Apple-compatible RTP-MIDI only; no RTCP/EHSNR
@@ -221,7 +220,7 @@ how to report a bug with a capture (`make capture`).
       `out_of_order`, feedback) through the control socket `status` JSON as
       `peer.journal` and in `rtpmidid-cli` (playout stats are already exposed;
       see `docs/CONTROL.md`).
-- [ ] Document log levels and rate-limited warnings.
+- [x] Document log levels and rate-limited warnings.
 - [ ] Consider a "doctor"/self-check command summarizing discovered peers,
       negotiated ports, SSRC/connection state and last stats.
 
