@@ -262,6 +262,39 @@ void test_recv_midi_with_running_status() {
   ASSERT_EQUAL(got_midi_nr, 3);
 }
 
+/**
+ * A MIDI list that starts with a data octet has no running status to use: the
+ * parser must refuse it instead of turning the unknown command length (-1)
+ * into a huge event size. Regression test for the advisories reported by
+ * Ionavel (GHSA-4qw6-8f5f-82gr) and ApexBound-tech (GHSA-hvxm-3w49-fjrh).
+ */
+void test_recv_midi_without_running_status() {
+  rtpmidid::rtppeer_t peer("test");
+
+  int got_midi_nr = 0;
+  auto midi_event_c1 = peer.midi_event.connect(
+      [&got_midi_nr](const rtpmidid::io_bytes_reader &,
+                     rtpmidid::local_time_t) { got_midi_nr++; });
+
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::CONTROL_PORT);
+  peer.data_ready(CONNECT_MSG, rtpmidid::rtppeer_t::MIDI_PORT);
+
+  bool refused = false;
+  try {
+    peer.data_ready(
+        hex_to_bin("[1000 0001] [0110 0001] 'SQ'"
+                   "00 00 00 00"
+                   "'BEEF'"
+                   "01"   // No Journal, MIDI list 1 byte long
+                   "00"), // Data octet, but there is no running status yet
+        rtpmidid::rtppeer_t::MIDI_PORT);
+  } catch (const rtpmidid::exception &) {
+    refused = true;
+  }
+  ASSERT_TRUE(refused);
+  ASSERT_EQUAL(got_midi_nr, 0);
+}
+
 #if LIBRTPMIDID_ENABLE_JOURNALING
 /**
  * A lost NoteOff is repaired from the journal of the next packet: this is the
@@ -1054,6 +1087,7 @@ int main(int argc, char **argv) {
       TEST(test_send_long_midi),
       TEST(test_recv_some_midi),
       TEST(test_recv_midi_with_running_status),
+      TEST(test_recv_midi_without_running_status),
 #if LIBRTPMIDID_ENABLE_JOURNALING
       TEST(test_journal_repairs_lost_note_off),
       TEST(test_journal_in_order_no_spurious_events),
