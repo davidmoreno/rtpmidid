@@ -182,6 +182,14 @@ name=Network Export
 # hostname=192.168.1.210
 # # default port is 5004
 # name=midid
+
+# Direct raw-MIDI device (hardware, FIFO or snd-virmidi), bypassing the ALSA
+# sequencer. Leave hostname empty to announce it as a server, or set it to
+# connect to a remote endpoint; see "Raw-MIDI devices and Bitwig" above.
+# [rawmidi]
+# name=My Device
+# device=/dev/snd/midiC1D0
+# local_udp_port=5104
 ```
 
 ## Install and Build
@@ -285,7 +293,9 @@ Development status / plan:
       is kept so a transient mDNS loss does not break the session)
 - [x] Client send CK every minute
 - [x] Can be controlled via Unix socket, but not required.
-- [ ] Jack MIDI support instead of ALSA seq
+- [x] JACK and PipeWire MIDI: no native backend, ALSA seq is bridged by
+      PipeWire (`Midi-Bridge`) and JACK (`a2jmidid`); raw-MIDI apps such as
+      Bitwig use the sequencer side of `snd-virmidi`.
 - [ ] Use rtp midi timestamps
 - [x] Recovery journal for NoteOn / NoteOff (RFC 6295 Chapter N, both directions)
 - [x] Journal support for CC (Chapter C)

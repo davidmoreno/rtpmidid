@@ -227,11 +227,20 @@ how to report a bug with a capture (`make capture`).
 
 ### 9. ALSA / PipeWire / JACK integration
 
-- [ ] Decide native JACK/PipeWire MIDI support vs documenting PipeWire's ALSA
-      sequencer bridge as the supported path (README roadmap currently lists
-      JACK as open).
-- [ ] Fix or clearly document the `Network` ALSA input merge behaviour (all
-      exported peers merged into one input).
+- [x] Native JACK/PipeWire MIDI support: **decided against**. ALSA sequencer
+      stays the single sequencer backend; PipeWire bridges it into the
+      PipeWire graph (`Midi-Bridge`, created by WirePlumber's
+      `api.alsa.seq.bridge` monitor) and JACK via `a2jmidid`. Raw-MIDI-only
+      apps such as Bitwig hold the raw-MIDI device exclusively, so they use
+      `snd-virmidi` and rtpmidid connects to its ALSA-seq side (`VirMidi`);
+      `[rawmidi]` is only for rtpmidid owning a free raw-MIDI device itself. Rationale: RTP-MIDI timing is not sample-accurate
+      and network jitter dominates, so JACK's realtime callback buys nothing
+      while adding an audio-server dependency and a lock-free queue between
+      the RT thread and the poller. Documented in the README, "PipeWire, JACK
+      and raw-MIDI devices".
+- [x] Fix or clearly document the `Network` ALSA input merge behaviour (all
+      exported peers merged into one input): documented in the README, "ALSA
+      `Network` port".
 - [ ] Harden ALSA sequencer name handling and multi-client scenarios (covered
       partly by `tests/test_aseq_*`).
 
