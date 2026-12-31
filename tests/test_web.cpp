@@ -9,6 +9,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <netinet/in.h>
@@ -248,11 +250,55 @@ void test_web_device_commands_http() {
   rtpmididns::settings.rawmidi.clear();
 }
 
+void test_web_static_assets_from_web_root() {
+  auto root = std::filesystem::temp_directory_path() /
+              ("rtpmidid-test-webroot-" + std::to_string(getpid()));
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "ui");
+  {
+    std::ofstream(root / "openapi.yaml") << "openapi: 3.1.0\n";
+    std::ofstream(root / "swagger.html") << "<html>swagger</html>";
+    std::ofstream(root / "ui" / "index.html") << "<html>ui</html>";
+  }
+  const std::string previous_root = rtpmididns::settings.web_root;
+  rtpmididns::settings.web_root = root.string();
+  auto port = find_free_port();
+  ASSERT_TRUE(port != 0);
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+  auto control = std::make_shared<rtpmididns::control_socket_t>();
+  control->router = router;
+  rtpmididns::web_api_t web(control, port, "127.0.0.1");
+
+  http_response_t openapi;
+  http_response_t ui;
+  http_response_t unauthorized;
+  std::atomic<bool> done{false};
+  std::thread client([&] {
+    openapi = http_request(port, "GET", "/openapi.yaml");
+    ui = http_request(port, "GET", "/ui/index.html");
+    unauthorized = http_request(port, "GET", "/openapi.yaml", "", "");
+    done = true;
+  });
+  pump_until([&] { return done.load(); });
+  client.join();
+
+  rtpmididns::settings.web_root = previous_root;
+  std::filesystem::remove_all(root);
+
+  ASSERT_TRUE(done.load());
+  ASSERT_EQUAL(openapi.status, 200);
+  ASSERT_TRUE(openapi.body.find("openapi: 3.1.0") != std::string::npos);
+  ASSERT_EQUAL(ui.status, 200);
+  ASSERT_TRUE(ui.body.find("<html>ui</html>") != std::string::npos);
+  ASSERT_EQUAL(unauthorized.status, 401);
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_web_routes),
       TEST(test_web_http_routes_through_poller),
       TEST(test_web_device_commands_http),
+      TEST(test_web_static_assets_from_web_root),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

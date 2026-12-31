@@ -25,6 +25,7 @@
 void test_parse_ini(void) {
   rtpmididns::settings_t settings;
   INFO("Default settings={}", settings);
+  ASSERT_EQUAL(settings.web_root, "www");
 
   rtpmididns::IniReader reader(&settings);
 
@@ -33,11 +34,13 @@ void test_parse_ini(void) {
   reader.parse_line("control=/tmp/control.sock");
   reader.parse_line("web_port=5004");
   reader.parse_line("web_address=0.0.0.0");
+  reader.parse_line("web_root=/usr/share/rtpmidid");
 
   ASSERT_EQUAL(settings.alsa_name, "testrtpmidid");
   ASSERT_EQUAL(settings.control_filename, "/tmp/control.sock");
   ASSERT_EQUAL(settings.web_port, 5004);
   ASSERT_EQUAL(settings.web_address, "0.0.0.0");
+  ASSERT_EQUAL(settings.web_root, "/usr/share/rtpmidid");
   ASSERT_FALSE(settings.web_swagger);
   reader.parse_line("web_swagger=true");
   ASSERT_TRUE(settings.web_swagger);
@@ -196,6 +199,7 @@ void test_argv(void) {
           "--rtpmidi-discover=false",
           "--web-port=5004",
           "--web-address=0.0.0.0",
+          "--web-root=/tmp/rtpmidid-webroot",
           "--port",
           "1234",
       },
@@ -204,6 +208,7 @@ void test_argv(void) {
   ASSERT_EQUAL(settings.control_filename, "test.ini");
   ASSERT_EQUAL(settings.web_port, 5004);
   ASSERT_EQUAL(settings.web_address, "0.0.0.0");
+  ASSERT_EQUAL(settings.web_root, "/tmp/rtpmidid-webroot");
   ASSERT_FALSE(settings.web_swagger);
   ASSERT_EQUAL(settings.rtpmidi_discover.enabled, false);
   ASSERT_EQUAL(settings.rtpmidi_announces.size(), 1);

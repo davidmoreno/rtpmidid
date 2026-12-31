@@ -57,6 +57,7 @@ RUN mkdir -p /var/run/rtpmidid && \
 # Default configuration directory
 RUN mkdir -p /etc/rtpmidid
 COPY default.ini /etc/rtpmidid/default.ini
+COPY www /usr/share/rtpmidid
 
 LABEL org.opencontainers.image.title="rtpmidid" \
       org.opencontainers.image.version="${RTPMIDID_VERSION}" \

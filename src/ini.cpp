@@ -218,6 +218,8 @@ void IniReader::parse_line(const std::string &origline) {
       settings->web_port = parse_ini_port(filename, lineno, value);
     } else if (key == "web_address") {
       settings->web_address = value;
+    } else if (key == "web_root") {
+      settings->web_root = value;
     } else if (key == "web_swagger") {
       settings->web_swagger = value == "true" || value == "1";
     } else if (key == "log_level") {

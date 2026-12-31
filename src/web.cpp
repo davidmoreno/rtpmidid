@@ -81,6 +81,14 @@ std::unique_ptr<httplib::Server> server;
 std::unique_ptr<httplib::Server> test_server;
 std::atomic<uint16_t> bound_port{0};
 
+std::string join_path(const std::string &base, const std::string &relative) {
+  if (base.empty())
+    return relative;
+  if (base.back() == '/')
+    return base + relative;
+  return base + "/" + relative;
+}
+
 std::string url_path(const std::string &command) {
   std::string path = "/api/v1/";
   for (char c : command)
@@ -481,9 +489,14 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
              }
            });
 
+  const std::string asset_root =
+      settings.web_root.empty() ? "." : settings.web_root;
+  const std::string openapi_path = join_path(asset_root, "openapi.yaml");
+  const std::string swagger_path = join_path(asset_root, "swagger.html");
+  const std::string ui_dir = join_path(asset_root, "ui");
   svr.Get("/openapi.yaml",
-          [](const httplib::Request &, httplib::Response &res) {
-            res.set_file_content("www/openapi.yaml", "application/yaml");
+          [openapi_path](const httplib::Request &, httplib::Response &res) {
+            res.set_file_content(openapi_path, "application/yaml");
           });
   svr.Get("/swagger", [](const httplib::Request &, httplib::Response &res) {
     if (!settings.web_swagger)
@@ -493,15 +506,19 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
                        "or download /openapi.yaml");
     res.set_redirect("/swagger/", 302);
   });
-  svr.Get("/swagger/", [](const httplib::Request &, httplib::Response &res) {
-    if (!settings.web_swagger)
-      return set_error(res, 404,
-                       "Swagger UI is disabled; enable it with "
-                       "web_swagger=true in [general] or --web-swagger=true, "
-                       "or download /openapi.yaml");
-    res.set_file_content("www/swagger.html", "text/html");
-  });
-  svr.set_mount_point("/ui", "www/ui");
+  svr.Get("/swagger/",
+          [swagger_path](const httplib::Request &, httplib::Response &res) {
+            if (!settings.web_swagger)
+              return set_error(res, 404,
+                               "Swagger UI is disabled; enable it with "
+                               "web_swagger=true in [general] or "
+                               "--web-swagger=true, or download /openapi.yaml");
+            res.set_file_content(swagger_path, "text/html");
+          });
+  if (!svr.set_mount_point("/ui", ui_dir))
+    WARNING("Web UI directory not found at {}; check web_root in [general] or "
+            "--web-root",
+            ui_dir);
   // Swagger UI assets are intentionally loaded from a CDN (unpkg), not served
   // by the daemon. /openapi.yaml remains available even when Swagger is off.
 }
@@ -573,8 +590,8 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
   }
   const auto url_address =
       bind_address == "0.0.0.0" ? "127.0.0.1" : bind_address;
-  INFO("Web API ready. Open http://{}:{}/ui/", url_address,
-       port == 0 ? 0 : port);
+  INFO("Web API ready. Open http://{}:{}/ui/ (assets: {})", url_address,
+       port == 0 ? 0 : port, settings.web_root);
 }
 
 web_api_t::~web_api_t() noexcept {

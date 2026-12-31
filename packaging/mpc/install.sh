@@ -431,6 +431,7 @@ fi
 chmod 755 "$TARGET.new"/bin/* 2>/dev/null || true
 chmod 644 "$TARGET.new"/lib/* "$TARGET.new"/etc/* "$TARGET.new"/services/* \
   2>/dev/null || true
+find "$TARGET.new/share" -type f -exec chmod 644 {} + 2>/dev/null || true
 
 # ini handling: keep one that was edited by hand, but do apply changed defaults.
 # The copy this package ships is always kept next to it as rtpmidid.ini.dist, so

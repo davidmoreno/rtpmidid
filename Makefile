@@ -25,6 +25,14 @@ ifeq ($(DESTDIR),)
     DESTDIR := ""
 endif
 
+# Runtime location of the installed web assets (without DESTDIR). Debian and
+# RPM pass PREFIX=usr or /usr; plain `make install` defaults to /usr/local.
+WEB_ROOT_PREFIX := $(PREFIX)
+ifeq ($(filter /%,$(PREFIX)),)
+    WEB_ROOT_PREFIX := /$(PREFIX)
+endif
+WEB_ROOT := $(WEB_ROOT_PREFIX)/share/rtpmidid
+
 
 .PHONY: help
 help:
@@ -99,7 +107,7 @@ clean:
 	rm -rf packaging/dist
 
 VALGRINDFLAGS := --leak-check=full --error-exitcode=1 --num-callers=30 --track-origins=yes
-RTPMIDID_ARGS := --ini default.ini --port ${PORT} --name devel --control /tmp/rtpmidid.sock --log-level debug
+RTPMIDID_ARGS := --ini default.ini --port ${PORT} --name devel --control /tmp/rtpmidid.sock --log-level debug --web-root www
 
 .PHONY: run run-valgrind run-gdb
 run: build-dev
@@ -258,7 +266,9 @@ install-rtpmidid: man
 	mkdir -p $(ETC)/systemd/system/
 	cp debian/rtpmidid.service $(ETC)/systemd/system/
 	mkdir -p $(ETC)/rtpmidid/
-	cp default.ini $(ETC)/rtpmidid/
+	sed 's|^web_root=.*|web_root=$(WEB_ROOT)|' default.ini > $(ETC)/rtpmidid/default.ini
+	mkdir -p $(USR)/share/rtpmidid/
+	cp -a www/. $(USR)/share/rtpmidid/
 	mkdir -p $(USR)/share/doc/rtpmidid/
 	cp README.md $(USR)/share/doc/rtpmidid/
 	cp LICENSE-daemon.txt $(USR)/share/doc/rtpmidid/LICENSE.txt

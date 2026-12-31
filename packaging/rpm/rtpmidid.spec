@@ -100,6 +100,7 @@ chmod +x %{buildroot}%{_bindir}/rtpmidid-cli
 %{_mandir}/man1/rtpmidid-cli.1*
 %{_docdir}/rtpmidid/README.md
 %{_docdir}/rtpmidid/LICENSE.txt
+%{_datadir}/rtpmidid
 
 %if %{with extras}
 %files libs

@@ -172,6 +172,11 @@ static std::vector<argument_t> setup_arguments(settings_t *settings) {
       "(default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)",
       [settings](const std::string &value) { settings->web_address = value; });
   arguments.emplace_back(
+      "--web-root",
+      "Directory containing the web UI assets: ui/, openapi.yaml, "
+      "swagger.html (default: www; packages: /usr/share/rtpmidid)",
+      [settings](const std::string &value) { settings->web_root = value; });
+  arguments.emplace_back(
       "--web-swagger",
       "Enable the optional Swagger UI page (disabled by default; "
       "assets are loaded from a CDN)",

@@ -29,6 +29,8 @@ The port is configurable in the INI settings or with the `--web-port` and
 web_port=5004
 # web_address=127.0.0.1
 # use web_address=0.0.0.0 to listen on all interfaces
+# directory containing ui/, openapi.yaml and swagger.html
+web_root=/usr/share/rtpmidid
 ```
 
 Or from the command line:
@@ -38,6 +40,12 @@ rtpmidid --web-port 5004
 # optionally:
 rtpmidid --web-port 5004 --web-address 0.0.0.0
 ```
+
+`web_root` defaults to `www` (relative to the current directory), which is what
+`make run` uses from the source tree. Packages install the assets under
+`/usr/share/rtpmidid` and set that path in the installed `default.ini`; the
+installed systemd unit runs with a different working directory, so the
+absolute path is required there. `--web-root` overrides `web_root`.
 
 TCP port 5004 can be used for HTTP even when RTP-MIDI is using UDP 5004;
 choose another port only if the TCP port is already occupied.
@@ -185,7 +193,10 @@ The built-in minimal UI is served at `/ui/`. It shows the local **Export** tab
 (`location=local`) and network **Import** tab (`location=network`), with
 buttons for export/unexport and import/unimport/disconnect backed by the
 `/api/v1/device/*` commands above. The UI is vanilla HTML/CSS/JS and uses a
-dark navy, white and orange brutalist theme.
+dark navy, white and orange brutalist theme. Its files (`ui/index.html`,
+`ui/app.js`, `ui/style.css`), plus `openapi.yaml` and `swagger.html`, are read
+from the configured `web_root`; if the UI directory is missing the daemon logs
+a warning at startup.
 
 ## Scope
 

@@ -33,6 +33,10 @@ struct settings_t {
   /// number, so 5004 is a safe default.
   uint16_t web_port = 5004;
   std::string web_address = "127.0.0.1";
+  /// Directory containing the web UI assets (ui/, openapi.yaml,
+  /// swagger.html). Default is relative to the current directory so running
+  /// from the source tree works; packages set an absolute path in default.ini.
+  std::string web_root = "www";
   /// Whether to expose the optional Swagger UI page. OpenAPI remains available
   /// even when disabled. Swagger UI assets are loaded from a CDN.
   bool web_swagger = false;
