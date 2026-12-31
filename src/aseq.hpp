@@ -54,6 +54,12 @@ public:
     }
   };
 
+  struct port_info_t {
+    uint8_t port = 0;
+    std::string name;
+    unsigned int capability = 0;
+  };
+
   struct connection_t {
     std::shared_ptr<aseq_t> aseq;
     port_t from;
@@ -166,7 +172,22 @@ public:
       std::function<void(uint8_t, const std::string &, client_type_e)>);
   void for_ports(uint8_t device_id,
                  std::function<void(uint8_t, const std::string &)>);
+  /// List ports with name and ALSA capability flags.
+  void for_port_infos(uint8_t device_id,
+                      std::function<void(const port_info_t &)> func);
   void for_connections(const port_t &port, std::function<void(const port_t &)>);
+  /// List subscriptions of @p port with direction: @p outgoing is true when
+  /// @p port is the sender and @p other is the destination (Connecting To),
+  /// false when @p other is a sender to @p port (Connected From).
+  void for_connections_directed(
+      const port_t &port,
+      std::function<void(const port_t &other, bool outgoing)> func);
+  /// Create or remove a subscription between any two sequencer ports, even
+  /// when neither belongs to this client. subscribe_ports() returns false when
+  /// the subscription already exists; unsubscribe_ports() returns false when
+  /// it did not exist. Both throw on other ALSA errors.
+  bool subscribe_ports(const port_t &from, const port_t &to);
+  bool unsubscribe_ports(const port_t &from, const port_t &to);
 };
 
 std::vector<std::string> get_ports(aseq_t *);

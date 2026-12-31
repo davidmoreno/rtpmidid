@@ -82,3 +82,36 @@ footer a:hover { background: var(--accent); color: var(--bg); }
 .footer-links { display: flex; gap: .8rem; flex-wrap: wrap; }
 .footer-links a[hidden] { display: none; }
 @media (max-width: 800px) { .topbar { align-items: flex-start; flex-wrap: wrap; } nav { margin-left: 0; } .device { grid-template-columns: 1fr; } .manual-import { grid-template-columns: 1fr; } .badge { justify-self: start; } }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 150; display: flex; align-items: flex-start; justify-content: center; padding: 2rem 1rem; overflow-y: auto; background: rgba(2, 8, 20, .86); }
+.modal-backdrop[hidden] { display: none; }
+.modal { width: min(1100px, 96vw); background: var(--panel); border: .2rem solid var(--accent); padding: 1rem; box-shadow: .5rem .5rem 0 rgba(0, 0, 0, .5); }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; border-bottom: .15rem solid var(--line); padding-bottom: .8rem; }
+.modal-title { color: var(--accent); font-weight: bold; letter-spacing: .1em; }
+.modal-device { color: var(--ink); font-size: .82rem; margin-top: .35rem; overflow-wrap: anywhere; }
+.modal-help { color: var(--muted); font-size: .78rem; margin: .8rem 0; }
+.modal-help code { color: var(--accent-2); }
+.modal-status { min-height: 1.4rem; color: var(--accent-2); font-size: .78rem; margin-bottom: .8rem; overflow-wrap: anywhere; }
+.modal-status.error { color: var(--danger); font-weight: bold; }
+.modal-status.warning { color: var(--accent); font-weight: bold; }
+.alsa-ports { display: grid; gap: .8rem; }
+.alsa-client { border: .12rem solid var(--line); background: var(--bg); }
+.alsa-client-head { padding: .5rem .7rem; background: var(--panel-2); color: var(--accent-2); font-size: .78rem; font-weight: bold; letter-spacing: .05em; border-bottom: .12rem solid var(--line); overflow-wrap: anywhere; }
+.alsa-port { display: grid; grid-template-columns: 8.5rem 1.2fr 1.4fr auto auto; gap: .7rem; align-items: center; padding: .6rem .7rem; border-bottom: .08rem solid rgba(102, 129, 168, .35); font-size: .76rem; }
+.alsa-port:last-child { border-bottom: 0; }
+.alsa-port.source { background: var(--panel-2); }
+.alsa-port.linked { border-left: .2rem solid var(--ok); }
+.alsa-port-address { color: var(--accent); font-weight: bold; overflow-wrap: anywhere; }
+.alsa-port-name { color: var(--ink); overflow-wrap: anywhere; }
+.alsa-port-conns { color: var(--muted); display: grid; gap: .2rem; overflow-wrap: anywhere; }
+.alsa-conn-line { font-size: .7rem; }
+.alsa-port-dirs { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+.alsa-port-action { display: flex; justify-content: flex-end; gap: .35rem; flex-wrap: wrap; }
+.alsa-port-action .action-button { padding: .3rem .45rem; font-size: .68rem; }
+.alsa-cap, .alsa-role, .alsa-dir { display: inline-block; margin-left: .3rem; padding: .05rem .25rem; border: .08rem solid currentColor; font-size: .62rem; font-weight: bold; letter-spacing: .04em; white-space: nowrap; }
+.alsa-cap.out, .alsa-dir.out { color: var(--accent-2); }
+.alsa-cap.in, .alsa-dir.in { color: var(--ok); }
+.alsa-role { color: var(--muted); }
+.alsa-role.selected { color: var(--accent); }
+.alsa-role.daemon { color: var(--accent-2); }
+@media (max-width: 800px) { .modal-backdrop { padding: .5rem; } .alsa-port { grid-template-columns: 1fr; } .alsa-port-action { justify-content: flex-start; } }

@@ -52,6 +52,20 @@
     </span>
     <span>RTP-MIDI // UNIX SOCKET // HTTP</span>
   </footer>
+  <div id="alsa-modal" class="modal-backdrop" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="alsa-modal-title">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="alsa-modal-title">ALSA SEQUENCER CONNECTIONS</div>
+          <div class="modal-device" id="alsa-modal-device"></div>
+        </div>
+        <button id="alsa-modal-close" class="action-button" type="button">CLOSE</button>
+      </div>
+      <p class="modal-help">Connect the selected imported peer local ALSA port to another ALSA sequencer port, in both directions where the ports allow it (equivalent to <code>aconnect SRC DST; aconnect DST SRC</code>).</p>
+      <div id="alsa-modal-status" class="modal-status" aria-live="polite"></div>
+      <div id="alsa-ports" class="alsa-ports"><p class="muted">Loading ALSA sequencer ports...</p></div>
+    </div>
+  </div>
   <script src="/ui/app.js"></script>
 </body>
 </html>

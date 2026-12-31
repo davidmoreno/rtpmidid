@@ -173,6 +173,34 @@ bracketed IPv6 address with optional port. Optional `name` and
 `local_alsa_listener_t` as `device.import` and the new entry appears at the end
 of the network device list as `available`.
 
+### ALSA sequencer connections
+
+The ALSA sequencer routes expose a small `aconnect -l` / `aconnect SRC DST`
+surface so local ALSA devices can be patched to other ALSA ports, including the
+local ALSA ports of imported RTP-MIDI peers. Connecting to an imported peer's
+port starts its RTP client automatically (and disconnecting stops it).
+
+- `GET /api/v1/alsa/list` returns every ALSA sequencer client and port with its
+  name, address (`CLIENT:PORT`), capability flags (`read`, `write`, `subs_read`,
+  `subs_write`), current outgoing/incoming connections (`to`/`from`), and for
+  daemon-owned ports `daemon: true` plus a `role` (`network_export`,
+  `remote_peer`, `remote_client`, `internal`) and `role_name`.
+- `POST /api/v1/alsa/connect` with `{"from":"C:P","to":"C:P"}` connects
+  `from -> to`. `bidirectional` defaults to `true`, so it also attempts
+  `to -> from`; directions are attempted independently and returned in
+  `results` (`ok`, `already`, `error`). If one direction is impossible (for
+  example a read-only port), the successful direction is kept and `warnings`
+  reports the other.
+- `POST /api/v1/alsa/disconnect` uses the same body and disconnects both
+  directions by default, returning per-direction `removed` flags.
+
+In the web UI, imported network entries with a local ALSA port have a
+**CONNECT ALSA...** button that opens a modal listing all ALSA sequencer ports
+and their connections, like `aconnect -l`. **CONNECT** makes the bidirectional
+subscription (or the directions the ports allow) and **DISCONNECT** removes it.
+Connecting the imported peer's local ALSA port to, for example, a local
+keyboard or DAW port also starts the RTP-MIDI connection to the remote end.
+
 These commands are also available over the Unix control socket because they are
 part of the shared command registry.
 

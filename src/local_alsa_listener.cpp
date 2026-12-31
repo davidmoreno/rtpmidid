@@ -169,8 +169,10 @@ void local_alsa_listener_t::connect_to_remote_server(
 void local_alsa_listener_t::disconnect_from_remote_server() {
   DEBUG("Disconnect from remote server at {}:{}", hostname, port);
   worker.reset();
-  router->remove_peer(rtpmidiclientworker_peer_id);
-  rtpmidiclientworker_peer_id = MIDIPEER_ID_INVALID;
+  if (rtpmidiclientworker_peer_id != MIDIPEER_ID_INVALID) {
+    router->remove_peer(rtpmidiclientworker_peer_id);
+    rtpmidiclientworker_peer_id = MIDIPEER_ID_INVALID;
+  }
   local_name = "";
 }
 

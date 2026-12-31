@@ -9,6 +9,7 @@ add_library(
   settings.cpp
   control_socket.cpp
   control_commands.cpp
+  alsa_commands.cpp
   device_commands.cpp
   device_list.cpp
   json_helpers.cpp

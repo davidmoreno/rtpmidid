@@ -17,6 +17,7 @@
  */
 #include "control_commands.hpp"
 
+#include "alsa_commands.hpp"
 #include "control_socket.hpp"
 #include "device_commands.hpp"
 #include "device_list.hpp"
@@ -202,6 +203,21 @@ const std::vector<control_command_t> &control_commands() {
       {"list", "List local and network MIDI devices",
        [](control_socket_t &control, const json_t &params) {
          return list_devices(control, params);
+       }},
+      {"alsa.list", "List ALSA sequencer clients, ports and connections",
+       [](control_socket_t &control, const json_t &params) {
+         return alsa_list(control, params);
+       }},
+      {"alsa.connect",
+       "Connect two ALSA sequencer ports (from -> to; bidirectional by "
+       "default)",
+       [](control_socket_t &control, const json_t &params) {
+         return alsa_connect(control, params);
+       }},
+      {"alsa.disconnect",
+       "Disconnect two ALSA sequencer ports (bidirectional by default)",
+       [](control_socket_t &control, const json_t &params) {
+         return alsa_disconnect(control, params);
        }},
   };
   return commands;

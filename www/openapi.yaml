@@ -175,6 +175,34 @@ paths:
       summary: Run a peer command
       requestBody: {$ref: '#/components/requestBodies/CommandBody'}
       responses: {'200': {description: Peer command result}}
+  /api/v1/alsa/list:
+    get:
+      summary: List ALSA sequencer clients, ports, capabilities and connections
+      responses:
+        '200':
+          description: ALSA sequencer inventory
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlsaListing'}
+    post:
+      summary: List ALSA sequencer clients, ports, capabilities and connections
+      responses: {'200': {description: ALSA sequencer inventory}}
+  /api/v1/alsa/connect:
+    post:
+      summary: Connect two ALSA sequencer ports
+      description: Connects from -> to and, when bidirectional is true (default), to -> from as well. Each direction is attempted independently and reported in results.
+      requestBody: {$ref: '#/components/requestBodies/AlsaConnectionBody'}
+      responses:
+        '200': {description: Connection result with per-direction results and optional warnings}
+        '400': {description: Invalid address or no direction could be connected}
+  /api/v1/alsa/disconnect:
+    post:
+      summary: Disconnect two ALSA sequencer ports
+      description: Disconnects from -> to and, when bidirectional is true (default), to -> from as well.
+      requestBody: {$ref: '#/components/requestBodies/AlsaConnectionBody'}
+      responses:
+        '200': {description: Disconnection result with per-direction results}
+        '400': {description: Invalid address or disconnection error}
 components:
   requestBodies:
     CommandBody:
@@ -202,7 +230,55 @@ components:
       content:
         application/json:
           schema: {type: object, required: [address], properties: {address: {type: string}}}
+    AlsaConnectionBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [from, to]
+            properties:
+              from: {type: string, description: "Source ALSA address CLIENT:PORT"}
+              to: {type: string, description: "Destination ALSA address CLIENT:PORT"}
+              bidirectional: {type: boolean, default: true, description: "Also connect the reverse direction"}
   schemas:
+    AlsaPort:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        address: {type: string}
+        capabilities:
+          type: object
+          properties:
+            read: {type: boolean}
+            write: {type: boolean}
+            subs_read: {type: boolean}
+            subs_write: {type: boolean}
+        connections:
+          type: object
+          properties:
+            to: {type: array, items: {type: string}}
+            from: {type: array, items: {type: string}}
+        daemon: {type: boolean}
+        role: {type: string, enum: [network_export, remote_peer, remote_client, internal]}
+        role_name: {type: string}
+    AlsaListing:
+      type: object
+      properties:
+        daemon_client: {type: integer}
+        clients:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer}
+              name: {type: string}
+              type: {type: string}
+              daemon: {type: boolean}
+              ports:
+                type: array
+                items: {$ref: '#/components/schemas/AlsaPort'}
     Device:
       type: object
       required: [id, name, type, location, config, exported, imported, connected, status]

@@ -9,6 +9,11 @@ const versionLabel = document.querySelector('#version');
 const apiDocsLink = document.querySelector('#api-docs-link');
 const manualImportForm = document.querySelector('#manual-import-form');
 const manualImportAddress = document.querySelector('#manual-import-address');
+const alsaModal = document.querySelector('#alsa-modal');
+const alsaModalDevice = document.querySelector('#alsa-modal-device');
+const alsaModalClose = document.querySelector('#alsa-modal-close');
+const alsaModalStatus = document.querySelector('#alsa-modal-status');
+const alsaPorts = document.querySelector('#alsa-ports');
 let errorPanel = document.querySelector('#error-panel');
 let errorStatus = document.querySelector('#error-status');
 let errorDetail = document.querySelector('#error-detail');
@@ -41,6 +46,9 @@ if (!errorPanel) {
 let tab = 'export';
 let devices = [];
 let errorSource = null;
+let alsaSource = null;
+let alsaListing = null;
+let alsaBusy = false;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({
@@ -139,15 +147,23 @@ function exportActions(device) {
 }
 
 function importState(device) {
+  let state;
   switch (device.status) {
     case 'connected':
-      return {badge: 'CONNECTED', badgeClass: 'yes', actions: [{action: 'disconnect', label: 'DISCONNECT'}]};
+      state = {badge: 'CONNECTED', badgeClass: 'yes', actions: [{action: 'disconnect', label: 'DISCONNECT'}]};
+      break;
     case 'available':
-      return {badge: 'AVAILABLE', badgeClass: 'available', actions: [{action: 'unimport', label: 'UNIMPORT'}]};
+      state = {badge: 'AVAILABLE', badgeClass: 'available', actions: [{action: 'unimport', label: 'UNIMPORT'}]};
+      break;
     case 'discovered':
     default:
-      return {badge: 'DISCOVERED', badgeClass: 'no', actions: [{action: 'import', label: 'IMPORT'}]};
+      state = {badge: 'DISCOVERED', badgeClass: 'no', actions: [{action: 'import', label: 'IMPORT'}]};
+      break;
   }
+  const local = device.local || {};
+  if (local.address || (local.client !== undefined && local.port !== undefined))
+    state.actions.push({action: 'alsa', label: 'CONNECT ALSA...'});
+  return state;
 }
 
 function numeric(value) {
@@ -297,13 +313,204 @@ function render() {
   }).join('');
 }
 
+
+function setAlsaStatus(text, kind = '') {
+  alsaModalStatus.textContent = text;
+  alsaModalStatus.classList.toggle('error', kind === 'error');
+  alsaModalStatus.classList.toggle('warning', kind === 'warning');
+}
+
+function findAlsaPort(listing, address) {
+  for (const client of (listing && listing.clients) || []) {
+    for (const port of client.ports || []) {
+      if (port.address === address)
+        return {client, port};
+    }
+  }
+  return null;
+}
+
+function renderAlsaPorts() {
+  if (!alsaListing || !alsaSource)
+    return;
+  const sourceEntry = findAlsaPort(alsaListing, alsaSource.address);
+  if (!sourceEntry) {
+    alsaPorts.innerHTML = '<p class="muted">The selected ALSA port is no longer present.</p>';
+    setAlsaStatus('ERROR // SELECTED ALSA PORT NOT FOUND', 'error');
+    return;
+  }
+  const sourcePort = sourceEntry.port;
+  const sourceTo = new Set((sourcePort.connections && sourcePort.connections.to) || []);
+  const sourceFrom = new Set((sourcePort.connections && sourcePort.connections.from) || []);
+  const allPorts = new Map();
+  for (const client of alsaListing.clients || []) {
+    for (const port of client.ports || [])
+      allPorts.set(port.address, {client, port});
+  }
+  const formatConnections = (list) => {
+    if (!Array.isArray(list) || !list.length)
+      return '';
+    return list.map((address) => {
+      const entry = allPorts.get(address);
+      return entry
+        ? `${address} (${entry.client.name}/${entry.port.name})`
+        : address;
+    }).join(', ');
+  };
+  const html = (alsaListing.clients || []).map((client) => {
+    const ports = (client.ports || []).map((port) => {
+      const isSource = port.address === alsaSource.address;
+      const outgoing = sourceTo.has(port.address);
+      const incoming = sourceFrom.has(port.address);
+      const caps = port.capabilities || {};
+      const capBadges = [
+        (caps.subs_read || caps.read)
+          ? '<span class="alsa-cap out" title="can be read from (source/output)">OUT</span>'
+          : '',
+        (caps.subs_write || caps.write)
+          ? '<span class="alsa-cap in" title="can be written to (destination/input)">IN</span>'
+          : ''
+      ].join('');
+      const roleBadges = [];
+      if (port.daemon)
+        roleBadges.push(`<span class="alsa-role daemon">${escapeHtml(String(port.role || 'daemon').replaceAll('_', ' ').toUpperCase())}</span>`);
+      if (isSource)
+        roleBadges.push('<span class="alsa-role selected">THIS DEVICE</span>');
+      const dirBadges = [];
+      if (outgoing)
+        dirBadges.push('<span class="alsa-dir out">SRC &rarr; TARGET</span>');
+      if (incoming)
+        dirBadges.push('<span class="alsa-dir in">TARGET &rarr; SRC</span>');
+      let action = '';
+      if (!isSource) {
+        const target = escapeHtml(port.address);
+        if (outgoing && incoming) {
+          action = `<button class="action-button" data-alsa-action="disconnect" data-target="${target}">DISCONNECT</button>`;
+        } else if (outgoing || incoming) {
+          action = `<button class="action-button" data-alsa-action="connect" data-target="${target}">CONNECT</button>` +
+            `<button class="action-button" data-alsa-action="disconnect" data-target="${target}">DISCONNECT</button>`;
+        } else {
+          action = `<button class="action-button" data-alsa-action="connect" data-target="${target}">CONNECT</button>`;
+        }
+      }
+      const connLines = [];
+      const to = formatConnections(port.connections && port.connections.to);
+      const from = formatConnections(port.connections && port.connections.from);
+      if (to)
+        connLines.push(`<div class="alsa-conn-line">TO ${escapeHtml(to)}</div>`);
+      if (from)
+        connLines.push(`<div class="alsa-conn-line">FROM ${escapeHtml(from)}</div>`);
+      const roleName = port.role_name && port.role && port.role !== 'internal'
+        ? ' // ' + port.role_name
+        : '';
+      return `<div class="alsa-port${isSource ? ' source' : ''}${(outgoing && incoming) ? ' linked' : ''}">
+        <div class="alsa-port-address">${escapeHtml(port.address)}${capBadges}${roleBadges.join('')}</div>
+        <div class="alsa-port-name">${escapeHtml(port.name)}${escapeHtml(roleName)}</div>
+        <div class="alsa-port-conns">${connLines.join('')}</div>
+        <div class="alsa-port-dirs">${dirBadges.join('')}</div>
+        <div class="alsa-port-action">${action}</div>
+      </div>`;
+    }).join('');
+    if (!ports)
+      return '';
+    const daemonBadge = client.daemon ? ' [DAEMON]' : '';
+    return `<section class="alsa-client">
+      <div class="alsa-client-head">CLIENT ${escapeHtml(client.id)}: '${escapeHtml(client.name)}' (${escapeHtml(client.type || '')})${daemonBadge}</div>
+      ${ports}
+    </section>`;
+  }).join('');
+  alsaPorts.innerHTML = html || '<p class="muted">No ALSA sequencer ports found.</p>';
+}
+
+async function loadAlsaPorts() {
+  if (!alsaSource)
+    return;
+  setAlsaStatus('FETCHING /api/v1/alsa/list ...');
+  try {
+    alsaListing = await requestJson('/api/v1/alsa/list', {cache: 'no-store'}, 'GET /api/v1/alsa/list');
+    renderAlsaPorts();
+    let portCount = 0;
+    for (const client of alsaListing.clients || [])
+      portCount += (client.ports || []).length;
+    setAlsaStatus(`${(alsaListing.clients || []).length} CLIENT(S) // ${portCount} PORT(S) // CLICK CONNECT TO MAKE BIDIRECTIONAL SUBSCRIPTIONS`);
+  } catch (error) {
+    alsaListing = null;
+    alsaPorts.innerHTML = '<p class="muted">Could not load ALSA sequencer ports.</p>';
+    setAlsaStatus(`ERROR // ${error.context || 'GET /api/v1/alsa/list'} // ${error.detail || error.message}`, 'error');
+  }
+}
+
+async function openAlsaModal(device) {
+  const local = device.local || {};
+  let address = local.address;
+  if (!address && local.client !== undefined && local.port !== undefined)
+    address = `${local.client}:${local.port}`;
+  if (!address)
+    return;
+  alsaSource = {
+    address,
+    name: device.name || local.name || device.id
+  };
+  const connectedName = local.connected_name ? ` // ${local.connected_name}` : '';
+  alsaModalDevice.textContent = `${alsaSource.name} // ${alsaSource.address}${connectedName}`;
+  alsaModal.hidden = false;
+  alsaModal.setAttribute('aria-hidden', 'false');
+  alsaPorts.innerHTML = '<p class="muted">Loading ALSA sequencer ports...</p>';
+  setAlsaStatus('FETCHING /api/v1/alsa/list ...');
+  alsaModalClose.focus();
+  await loadAlsaPorts();
+}
+
+function closeAlsaModal() {
+  alsaModal.hidden = true;
+  alsaModal.setAttribute('aria-hidden', 'true');
+  alsaSource = null;
+  alsaListing = null;
+  alsaPorts.innerHTML = '';
+  setAlsaStatus('');
+}
+
+async function runAlsaAction(action, target, button) {
+  if (!alsaSource || alsaBusy)
+    return;
+  const source = alsaSource.address;
+  const url = '/api/v1/alsa/' + action;
+  const context = `POST ${url} // ${source} <-> ${target}`;
+  alsaBusy = true;
+  if (button)
+    button.disabled = true;
+  setAlsaStatus(`${action.toUpperCase()} ${source} <-> ${target} ...`);
+  try {
+    const data = await requestJson(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({from: source, to: target, bidirectional: true})
+    }, context);
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    clearError();
+    await refresh(true);
+    await loadAlsaPorts();
+    if (warnings.length)
+      setAlsaStatus(`WARNING // ${warnings.join(' // ')}`, 'warning');
+    else
+      setAlsaStatus(`${action.toUpperCase()} ${source} <-> ${target} OK`);
+  } catch (error) {
+    setAlsaStatus(`ERROR // ${error.context || context} // ${error.detail || error.message}`, 'error');
+    if (button)
+      button.disabled = false;
+  } finally {
+    alsaBusy = false;
+  }
+}
+
 async function refresh(manual = false) {
   const location = tab === 'export' ? 'local' : 'network';
   const url = '/api/v1/list?location=' + location;
   title.textContent = tab === 'export' ? 'LOCAL DEVICES' : 'NETWORK DEVICES';
   subtitle.textContent = tab === 'export'
-    ? 'Local ALSA and rawmidi devices. Click EXPORT to connect them to the Network Export peer, or UNEXPORT to remove the export.'
-    : 'Network endpoints: DISCOVERED has no local peer, AVAILABLE can be connected locally, CONNECTED is routed through a local client.';
+    ? 'Local ALSA and rawmidi devices. EXPORT shares a device through the Network Export peer, or UNEXPORT to remove the export.'
+    : 'Network endpoints: DISCOVERED has no local peer, AVAILABLE can be connected locally, CONNECTED is routed through a local client. CONNECT ALSA... patches an imported local ALSA port to other sequencer ports.';
   panelTitle.textContent = tab === 'export' ? 'EXPORT CANDIDATES' : 'IMPORT CANDIDATES';
   manualImportForm.hidden = tab !== 'import';
   statusLine.classList.remove('error');
@@ -348,8 +555,29 @@ async function runAction(button) {
 
 list.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-action]');
+  if (!button)
+    return;
+  if (button.dataset.action === 'alsa') {
+    const device = devices.find((item) => item.id === button.dataset.id);
+    if (device)
+      openAlsaModal(device);
+    return;
+  }
+  runAction(button);
+});
+alsaPorts.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-alsa-action]');
   if (button)
-    runAction(button);
+    runAlsaAction(button.dataset.alsaAction, button.dataset.target, button);
+});
+alsaModalClose.addEventListener('click', closeAlsaModal);
+alsaModal.addEventListener('click', (event) => {
+  if (event.target === alsaModal)
+    closeAlsaModal();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !alsaModal.hidden)
+    closeAlsaModal();
 });
 manualImportForm.addEventListener('submit', async (event) => {
   event.preventDefault();
