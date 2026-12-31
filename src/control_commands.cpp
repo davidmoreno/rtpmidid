@@ -8,12 +8,18 @@
 #include "local_rawmidi_peer.hpp"
 #include "midipeer.hpp"
 #include "midirouter.hpp"
+#include "network_rtpmidi_listener.hpp"
 #include "rtpmidiremotehandler.hpp"
 #include "settings.hpp"
 #include "stringpp.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <optional>
 #include <set>
+#include <sys/socket.h>
 
 #include <rtpmidid/mdns_rtpmidi.hpp>
 
@@ -124,9 +130,44 @@ std::vector<peer_id_t> router_neighbors(const midirouter_t &router,
   return neighbors;
 }
 
+json_t local_ip_addresses_json() {
+  json_t addresses = json_t::array();
+  struct ifaddrs *ifaddr = nullptr;
+  if (getifaddrs(&ifaddr) == 0) {
+    for (auto *ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
+      if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+        continue;
+      if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK))
+        continue;
+      char buffer[INET_ADDRSTRLEN] = {};
+      auto *sin = reinterpret_cast<struct sockaddr_in *>(ifa->ifa_addr);
+      if (inet_ntop(AF_INET, &sin->sin_addr, buffer, sizeof(buffer)) == nullptr)
+        continue;
+      const std::string address = buffer;
+      if (std::find(addresses.begin(), addresses.end(), address) ==
+          addresses.end())
+        addresses.push_back(address);
+    }
+    freeifaddrs(ifaddr);
+  }
+  if (addresses.empty())
+    addresses.push_back("127.0.0.1");
+  return addresses;
+}
+
+json_t share_info_for_peer(control_socket_t &control, peer_id_t peer_id) {
+  auto peer = control.router->get_peer_by_id(peer_id);
+  auto *listener = dynamic_cast<network_rtpmidi_listener_t *>(peer.get());
+  if (!listener)
+    return nullptr;
+  return json_t{{"addresses", local_ip_addresses_json()},
+                {"port", listener->server.port()}};
+}
+
 struct alsa_export_info_t {
   bool exported = false;
   std::vector<peer_id_t> peer_ids;
+  peer_id_t network_peer_id = 0;
 };
 
 alsa_export_info_t alsa_export_info(control_socket_t &control, uint8_t client,
@@ -141,6 +182,7 @@ alsa_export_info_t alsa_export_info(control_socket_t &control, uint8_t client,
         info.exported = true;
         info.peer_ids.push_back(listener->peer_id);
         info.peer_ids.push_back(found->second);
+        info.network_peer_id = found->second;
       });
   return info;
 }
@@ -148,6 +190,7 @@ alsa_export_info_t alsa_export_info(control_socket_t &control, uint8_t client,
 struct rawmidi_export_info_t {
   bool exported = false;
   std::vector<peer_id_t> peer_ids;
+  peer_id_t network_peer_id = 0;
 };
 
 rawmidi_export_info_t rawmidi_export_info(control_socket_t &control,
@@ -161,8 +204,11 @@ rawmidi_export_info_t rawmidi_export_info(control_socket_t &control,
     info.peer_ids.push_back(id);
     for (auto neighbor_id : router_neighbors(*control.router, id)) {
       auto neighbor = control.router->get_peer_by_id(neighbor_id);
-      if (neighbor && peer_is_network(neighbor.get()))
+      if (neighbor && peer_is_network(neighbor.get())) {
         info.peer_ids.push_back(neighbor_id);
+        if (info.network_peer_id == 0)
+          info.network_peer_id = neighbor_id;
+      }
     }
   }
   return info;
@@ -207,11 +253,27 @@ void update_network_entry(control_socket_t &control, json_t &entry) {
       connected = true;
     }
   }
+  json_t local_info = nullptr;
+  for (auto *listener : listeners) {
+    if (local_info.is_null() && listener->aseq) {
+      local_info = json_t{
+          {"type", "alsa-seq"},
+          {"name", listener->remote_name},
+          {"client", listener->aseq->client_id},
+          {"port", listener->alsaport},
+          {"address",
+           FMT::format("{}:{}", listener->aseq->client_id, listener->alsaport)},
+      };
+      if (!listener->local_name.empty())
+        local_info["connected_name"] = listener->local_name;
+    }
+  }
   entry["imported"] = !listeners.empty();
   entry["connected"] = connected;
   entry["status"] = listeners.empty() ? "discovered"
                                       : (connected ? "connected" : "available");
   entry["peer_ids"] = peer_ids_json(peer_ids);
+  entry["local"] = local_info;
 }
 
 bool network_entry_exists(const std::vector<json_t> &entries,
@@ -317,24 +379,28 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
       if (!is_exportable_alsa_client(control.aseq.get(), client_id, client_name,
                                      client_type))
         return;
-      control.aseq->for_ports(
-          client_id, [&](uint8_t port_id, const std::string &port_name) {
-            if (!matches_type("alsa-seq"))
-              return;
-            auto name = aseq_join_names(client_name, port_name);
-            auto export_info = alsa_export_info(control, client_id, port_id);
-            entries.push_back(
-                {{"id", FMT::format("alsa-seq:{}:{}", client_id, port_id)},
-                 {"name", name},
-                 {"type", "alsa-seq"},
-                 {"location", "local"},
-                 {"config", {{"client", client_id}, {"port", port_id}}},
-                 {"exported", export_info.exported},
-                 {"imported", false},
-                 {"connected", export_info.exported},
-                 {"status", export_info.exported ? "exported" : "available"},
-                 {"peer_ids", peer_ids_json(export_info.peer_ids)}});
-          });
+      control.aseq->for_ports(client_id, [&](uint8_t port_id,
+                                             const std::string &port_name) {
+        if (!matches_type("alsa-seq"))
+          return;
+        auto name = aseq_join_names(client_name, port_name);
+        auto export_info = alsa_export_info(control, client_id, port_id);
+        entries.push_back(
+            {{"id", FMT::format("alsa-seq:{}:{}", client_id, port_id)},
+             {"name", name},
+             {"type", "alsa-seq"},
+             {"location", "local"},
+             {"config", {{"client", client_id}, {"port", port_id}}},
+             {"exported", export_info.exported},
+             {"imported", false},
+             {"connected", export_info.exported},
+             {"status", export_info.exported ? "exported" : "available"},
+             {"peer_ids", peer_ids_json(export_info.peer_ids)},
+             {"share",
+              export_info.exported
+                  ? share_info_for_peer(control, export_info.network_peer_id)
+                  : json_t(nullptr)}});
+      });
     });
 
   if (want_local) {
@@ -364,7 +430,11 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
            {"imported", false},
            {"connected", export_info.exported},
            {"status", export_info.exported ? "exported" : "available"},
-           {"peer_ids", peer_ids_json(export_info.peer_ids)}});
+           {"peer_ids", peer_ids_json(export_info.peer_ids)},
+           {"share",
+            export_info.exported
+                ? share_info_for_peer(control, export_info.network_peer_id)
+                : json_t(nullptr)}});
     };
     for (const auto &raw : settings.rawmidi)
       add_rawmidi(raw);

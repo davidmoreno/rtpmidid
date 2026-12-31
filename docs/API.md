@@ -55,7 +55,7 @@ can be opened directly in a browser.
 
 ### `GET /api/v1/health`
 
-Returns `{"status":"ok"}`.
+Returns `{"status":"ok","version":"..."}`.
 
 ### `GET /api/v1/peers`
 
@@ -113,7 +113,10 @@ Removes one directed edge.
 `GET /api/v1/list` returns local (`location=local`) and network
 (`location=network`) device entries. Every entry includes `id`, `name`, `type`,
 `location`, `config`, `exported`, `imported`, `connected`, `status` and
-`peer_ids`.
+`peer_ids`. Exported local entries may include `share` (`{"addresses":[...],
+"port":N}`) with the local IP addresses and RTP-MIDI control port to share.
+Imported network entries include `local` (`{"type":"alsa-seq","name":"...",
+"address":"client:port",...}`) describing the local MIDI endpoint.
 
 Local `alsa-seq` and `rawmidi` devices can be exported or unexported:
 

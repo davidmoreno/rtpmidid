@@ -141,6 +141,7 @@ void test_web_routes() {
 
   auto health = web.route("GET", "/api/v1/health", "");
   ASSERT_TRUE(health.find("\"status\":\"ok\"") != std::string::npos);
+  ASSERT_TRUE(health.find("\"version\":\"TEST\"") != std::string::npos);
 
   auto peers = web.route("GET", "/api/v1/peers", "");
   ASSERT_TRUE(peers.find("[]") != std::string::npos);
@@ -192,6 +193,7 @@ void test_web_http_routes_through_poller() {
   ASSERT_TRUE(done.load());
   ASSERT_EQUAL(health.status, 200);
   ASSERT_TRUE(health.body.find("\"status\":\"ok\"") != std::string::npos);
+  ASSERT_TRUE(health.body.find("\"version\":\"TEST\"") != std::string::npos);
   ASSERT_EQUAL(peers.status, 200);
   ASSERT_TRUE(peers.body.find("[]") != std::string::npos);
   ASSERT_EQUAL(help.status, 200);

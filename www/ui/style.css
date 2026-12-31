@@ -17,6 +17,7 @@ body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 .topbar { display: flex; gap: 1rem; align-items: center; padding: .85rem 1.25rem; background: var(--ink); color: var(--bg); border-bottom: .25rem solid var(--accent); }
 .brand { font-size: 1.15rem; font-weight: 900; letter-spacing: .08em; }
 .brand span { color: var(--accent); }
+.brand .version { display: inline-block; margin-left: .45rem; padding: .1rem .35rem; background: var(--accent); color: var(--bg); font-size: .68rem; font-weight: bold; letter-spacing: .06em; vertical-align: middle; }
 nav { display: flex; gap: .5rem; margin-left: auto; }
 button, a.nav-link { font: inherit; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; border: .15rem solid var(--bg); padding: .55rem .8rem; background: transparent; color: var(--bg); text-decoration: none; }
 button:hover, a.nav-link:hover { background: var(--accent); }
@@ -28,6 +29,14 @@ main { width: min(1200px, 94vw); margin: 2.5rem auto; flex: 1; }
 h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8rem; letter-spacing: -.06em; }
 .muted { color: var(--muted); }
 .status-line { min-height: 1.5rem; color: var(--accent-2); margin-bottom: .8rem; }
+.status-line.error { color: var(--danger); font-weight: bold; }
+.error-panel { position: fixed; top: 1rem; left: 50%; transform: translateX(-50%); z-index: 100; width: min(1100px, 92vw); padding: 1rem; border: .3rem solid var(--danger); background: #2b0c12; color: var(--ink); box-shadow: .45rem .45rem 0 var(--danger); }
+.error-panel[hidden] { display: none; }
+.error-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.error-status { color: var(--danger); font-size: 1.05rem; font-weight: 900; letter-spacing: .08em; }
+.error-dismiss { background: var(--danger); color: var(--bg); border-color: var(--ink); padding: .35rem .55rem; font-size: .72rem; }
+.error-dismiss:hover { background: var(--ink); color: var(--bg); }
+.error-detail { margin-top: .65rem; color: var(--accent-2); overflow-wrap: anywhere; font-size: .85rem; }
 .panel { border: .2rem solid var(--line); background: var(--panel); padding: 1rem; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; border-bottom: .15rem solid var(--line); padding-bottom: .8rem; margin-bottom: 1rem; }
 .panel-title { color: var(--accent); font-weight: bold; letter-spacing: .1em; }
@@ -40,6 +49,7 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .device-id { color: var(--muted); font-size: .75rem; margin-top: .25rem; overflow-wrap: anywhere; }
 .device-type { color: var(--accent-2); font-size: .8rem; }
 .device-config { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.device-share { margin-top: .35rem; color: var(--accent-2); font-weight: bold; letter-spacing: .03em; }
 .badge { border: .12rem solid currentColor; padding: .35rem .55rem; font-size: .72rem; letter-spacing: .08em; white-space: nowrap; }
 .badge.yes { color: var(--ok); }
 .badge.available { color: var(--accent-2); }

@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">RTPMIDID<span>/</span>CONTROL</div>
+    <div class="brand">RTPMIDID<span>/</span>CONTROL <span id="version" class="version"></span></div>
     <nav>
       <button class="nav-button active" data-tab="export">EXPORT</button>
       <button class="nav-button" data-tab="import">IMPORT</button>
@@ -23,6 +23,13 @@
       <p id="subtitle" class="muted">Local devices can be exported and unexported; network endpoints can be discovered, available or connected.</p>
     </section>
     <section id="status-line" class="status-line" aria-live="polite"></section>
+    <section id="error-panel" class="error-panel" role="alert" hidden>
+      <div class="error-head">
+        <div class="error-status" id="error-status">ERROR</div>
+        <button id="error-dismiss" class="error-dismiss" type="button">DISMISS</button>
+      </div>
+      <div class="error-detail" id="error-detail"></div>
+    </section>
     <section class="panel">
       <div class="panel-head">
         <div class="panel-title" id="panel-title">EXPORT CANDIDATES</div>

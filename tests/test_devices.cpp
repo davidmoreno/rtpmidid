@@ -83,6 +83,9 @@ void test_rawmidi_export_unexport() {
   ASSERT_TRUE(after_export.value("exported", false));
   ASSERT_TRUE(after_export.value("status", "") == "exported");
   ASSERT_GT(after_export["peer_ids"].size(), 0u);
+  ASSERT_TRUE(after_export["share"].is_object());
+  ASSERT_GT(after_export["share"]["port"].get<int>(), 0);
+  ASSERT_GT(after_export["share"]["addresses"].size(), 0u);
 
   auto again =
       run_control_command(*control, "device.export", json_t{{"id", id}});
@@ -97,6 +100,7 @@ void test_rawmidi_export_unexport() {
   auto after_unexport = find_device(list(*control, "local"), id);
   ASSERT_FALSE(after_unexport.value("exported", true));
   ASSERT_TRUE(after_unexport.value("status", "") == "available");
+  ASSERT_TRUE(after_unexport["share"].is_null());
 
   // Can be exported again from the same configuration.
   auto reexported =
@@ -175,6 +179,8 @@ void test_alsa_export_unexport_and_internal_rejected() {
   auto after_export = find_device(list(*control, "local"), id);
   ASSERT_TRUE(after_export.value("exported", false));
   ASSERT_TRUE(after_export.value("status", "") == "exported");
+  ASSERT_TRUE(after_export["share"].is_object());
+  ASSERT_GT(after_export["share"]["port"].get<int>(), 0);
 
   // The daemon's own Network Export port must not be exportable.
   const std::string internal_id =
@@ -191,6 +197,7 @@ void test_alsa_export_unexport_and_internal_rejected() {
   auto after_unexport = find_device(list(*control, "local"), id);
   ASSERT_FALSE(after_unexport.value("exported", true));
   ASSERT_TRUE(after_unexport.value("status", "") == "available");
+  ASSERT_TRUE(after_unexport["share"].is_null());
   // Disconnect the external port cleanup.
   external->disconnect_port(external_port);
   poller_wait_for(20ms);
@@ -220,6 +227,7 @@ void test_network_import_states_and_disconnect() {
   const std::string id = "connect:127.0.0.1:5999";
   auto discovered = find_device(list(*control, "network"), id);
   ASSERT_TRUE(discovered.value("status", "") == "discovered");
+  ASSERT_TRUE(discovered["local"].is_null());
   ASSERT_FALSE(discovered.value("imported", true));
   ASSERT_FALSE(discovered.value("connected", true));
   auto network_export =
@@ -234,6 +242,9 @@ void test_network_import_states_and_disconnect() {
   ASSERT_TRUE(available.value("imported", false));
   ASSERT_FALSE(available.value("connected", true));
   ASSERT_EQUAL(available["peer_ids"].size(), 1u);
+  ASSERT_TRUE(available["local"].is_object());
+  ASSERT_TRUE(available["local"].value("name", "") == "Remote Synth");
+  ASSERT_TRUE(available["local"]["address"].is_string());
 
   // available -> discovered -> available again
   auto unimported =

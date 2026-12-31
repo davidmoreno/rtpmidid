@@ -25,6 +25,8 @@
 #include <thread>
 
 namespace rtpmididns {
+extern const char *VERSION;
+
 namespace {
 constexpr size_t MAX_REQUEST = 16 * 1024;
 
@@ -238,12 +240,22 @@ bool is_authorized(const httplib::Request &req) {
   return matched;
 }
 
+thread_local std::optional<std::chrono::steady_clock::time_point>
+    request_start_time;
+
 void log_request(const httplib::Request &req, const httplib::Response &res) {
   auto response_length = res.body.size();
   if (response_length == 0 && res.has_header("Content-Length"))
     response_length = res.get_header_value_u64("Content-Length");
-  INFO("HTTP {} {} -> {} bytes={} peer={}:{} user-agent=\"{}\"", req.method,
-       req.target, res.status, response_length,
+  const auto now = std::chrono::steady_clock::now();
+  const double duration_ms =
+      request_start_time
+          ? std::chrono::duration<double, std::milli>(now - *request_start_time)
+                .count()
+          : 0.0;
+  request_start_time.reset();
+  INFO("HTTP {} {} -> {} bytes={} time={:.2f}ms peer={}:{} user-agent=\"{}\"",
+       req.method, req.target, res.status, response_length, duration_ms,
        req.remote_addr.empty() ? "-" : req.remote_addr, req.remote_port,
        req.get_header_value("User-Agent"));
 }
@@ -252,7 +264,7 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
   web_api_t *web = &web_ref;
   svr.Get("/api/v1/health",
           [](const httplib::Request &, httplib::Response &res) {
-            set_json(res, 200, json_t{{"status", "ok"}});
+            set_json(res, 200, json_t{{"status", "ok"}, {"version", VERSION}});
           });
   svr.Get("/api/v1", [](const httplib::Request &, httplib::Response &res) {
     json_t commands = json_t::array();
@@ -515,6 +527,10 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
       });
   server->set_pre_routing_handler(
       [](const httplib::Request &req, httplib::Response &res) {
+        request_start_time = std::chrono::steady_clock::now();
+        // Prevent stale UI assets (index.html/app.js/style.css) and API
+        // responses from being served after the daemon is upgraded.
+        res.set_header("Cache-Control", "no-store");
         if (is_authorized(req))
           return httplib::Server::HandlerResponse::Unhandled;
         res.status = 401;
@@ -599,7 +615,7 @@ std::string web_api_t::route(const std::string &method,
     const std::string path =
         question == std::string::npos ? raw_path : raw_path.substr(0, question);
     if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
-      return {200, json_t{{"status", "ok"}}};
+      return {200, json_t{{"status", "ok"}, {"version", VERSION}}};
     auto control = control_snapshot();
     if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
         path.find("/api/v1/peers/") == std::string::npos) {

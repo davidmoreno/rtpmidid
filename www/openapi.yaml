@@ -211,3 +211,17 @@ components:
         connected: {type: boolean}
         status: {type: string, enum: [available, exported, discovered, connected]}
         peer_ids: {type: array, items: {type: integer}}
+        share:
+          type: [object, 'null']
+          properties:
+            addresses: {type: array, items: {type: string}}
+            port: {type: integer}
+        local:
+          type: [object, 'null']
+          properties:
+            type: {type: string}
+            name: {type: string}
+            client: {type: integer}
+            port: {type: integer}
+            address: {type: string}
+            connected_name: {type: string}
