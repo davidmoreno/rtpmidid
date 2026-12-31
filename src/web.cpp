@@ -75,11 +75,9 @@ public:
   }
 };
 
-std::shared_ptr<single_thread_task_queue_t> task_queue;
 std::unique_ptr<httplib::Server> server;
 std::unique_ptr<httplib::Server> test_server;
 std::atomic<uint16_t> bound_port{0};
-std::shared_ptr<control_socket_t> server_control;
 
 std::string url_path(const std::string &command) {
   std::string path = "/api/v1/";
@@ -113,15 +111,41 @@ int status_for_error(const std::string &error) {
   return 400;
 }
 
-void dispatch_command(const httplib::Request &req, httplib::Response &res,
+void set_queue_error(httplib::Response &res, const web_api_t::reply_t &reply) {
+  if (reply.timed_out)
+    return set_error(res, 504, "control command timed out");
+  if (reply.closed)
+    return set_error(res, 503,
+                     reply.error.empty() ? "web command queue closed"
+                                         : reply.error);
+  set_error(res, 500,
+            reply.error.empty() ? "control command failed" : reply.error);
+}
+
+void set_reply(httplib::Response &res, const web_api_t::reply_t &reply) {
+  if (!reply.ok)
+    return set_queue_error(res, reply);
+  set_json(res, reply.value.status, reply.value.body);
+}
+
+void dispatch_command(web_api_t &web, httplib::Response &res,
                       const std::string &command, json_t params) {
-  if (!server_control)
+  auto control = web.control_snapshot();
+  if (!control)
     return set_error(res, 500, "control socket unavailable");
-  auto result = run_control_command(*server_control, command, params);
-  if (result.is_object() && result.contains("error"))
-    return set_error(res, status_for_error(result["error"].get<std::string>()),
-                     result["error"].get<std::string>());
-  set_json(res, 200, result);
+  auto reply = web.run_on_poller([control, command,
+                                  params = std::move(params)]() -> web_reply_t {
+    try {
+      auto result = run_control_command(*control, command, params);
+      if (result.is_object() && result.contains("error") &&
+          result["error"].is_string())
+        return {status_for_error(result["error"].get<std::string>()), result};
+      return {200, result};
+    } catch (const std::exception &e) {
+      return {400, json_t{{"error", e.what()}}};
+    }
+  });
+  set_reply(res, reply);
 }
 
 std::string sha256_hex(const std::string &value) {
@@ -224,7 +248,8 @@ void log_request(const httplib::Request &req, const httplib::Response &res) {
        req.get_header_value("User-Agent"));
 }
 
-void install_routes(httplib::Server &svr) {
+void install_routes(httplib::Server &svr, web_api_t &web_ref) {
+  web_api_t *web = &web_ref;
   svr.Get("/api/v1/health",
           [](const httplib::Request &, httplib::Response &res) {
             set_json(res, 200, json_t{{"status", "ok"}});
@@ -250,23 +275,23 @@ void install_routes(httplib::Server &svr) {
   for (const auto &command : control_commands()) {
     const std::string path = url_path(command.name);
     const std::string command_name = command.name;
-    svr.Post(path, [command_name](const httplib::Request &req,
-                                  httplib::Response &res) {
+    svr.Post(path, [web, command_name](const httplib::Request &req,
+                                       httplib::Response &res) {
       try {
         auto params =
             req.body.empty() ? json_t::object() : parse_json_body(req);
-        dispatch_command(req, res, command_name, params);
+        dispatch_command(*web, res, command_name, std::move(params));
       } catch (const std::exception &e) {
         set_error(res, 400, e.what());
       }
     });
-    svr.Get(path, [command_name](const httplib::Request &req,
-                                 httplib::Response &res) {
+    svr.Get(path, [web, command_name](const httplib::Request &req,
+                                      httplib::Response &res) {
       try {
         auto params = json_t::object();
         for (const auto &[key, value] : req.params)
           params[key] = value;
-        dispatch_command(req, res, command_name, params);
+        dispatch_command(*web, res, command_name, std::move(params));
       } catch (const std::exception &e) {
         set_error(res, 400, e.what());
       }
@@ -274,111 +299,171 @@ void install_routes(httplib::Server &svr) {
   }
 
   svr.Get("/api/v1/peers",
-          [](const httplib::Request &, httplib::Response &res) {
-            if (!server_control)
+          [web](const httplib::Request &, httplib::Response &res) {
+            auto control = web->control_snapshot();
+            if (!control)
               return set_error(res, 500, "control socket unavailable");
-            set_json(res, 200, server_control->router->status());
+            auto reply = web->run_on_poller([control]() -> web_reply_t {
+              return {200, control->router->status()};
+            });
+            set_reply(res, reply);
           });
   svr.Get(R"(/api/v1/peers/(\d+))",
-          [](const httplib::Request &req, httplib::Response &res) {
-            if (!server_control)
+          [web](const httplib::Request &req, httplib::Response &res) {
+            auto control = web->control_snapshot();
+            if (!control)
               return set_error(res, 500, "control socket unavailable");
             const auto id = static_cast<peer_id_t>(std::stoul(req.matches[1]));
-            auto peer = server_control->router->get_peer_by_id(id);
-            if (!peer)
-              return set_error(res, 404, "peer not found");
-            set_json(res, 200, peer->status());
+            auto reply = web->run_on_poller([control, id]() -> web_reply_t {
+              auto peer = control->router->get_peer_by_id(id);
+              if (!peer)
+                return {404, json_t{{"error", "peer not found"}}};
+              return {200, peer->status()};
+            });
+            set_reply(res, reply);
           });
-  svr.Post("/api/v1/peers", [](const httplib::Request &req,
-                               httplib::Response &res) {
-    if (!server_control)
+  svr.Post("/api/v1/peers", [web](const httplib::Request &req,
+                                  httplib::Response &res) {
+    auto control = web->control_snapshot();
+    if (!control)
       return set_error(res, 500, "control socket unavailable");
     try {
       auto body = parse_json_body(req);
       if (!body.is_object() || !body.contains("type") || !body.contains("name"))
         return set_error(res, 400, "type and name are required");
-      auto result = run_control_command(*server_control, "router.create", body);
-      if (result.is_object() && result.contains("error"))
-        return set_error(res, 400, result["error"].get<std::string>());
-      set_json(res, 201, result);
+      auto reply = web->run_on_poller(
+          [control, body = std::move(body)]() -> web_reply_t {
+            try {
+              auto result =
+                  run_control_command(*control, "router.create", body);
+              if (result.is_object() && result.contains("error") &&
+                  result["error"].is_string())
+                return {400, result};
+              return {201, result};
+            } catch (const std::exception &e) {
+              return {400, json_t{{"error", e.what()}}};
+            }
+          });
+      set_reply(res, reply);
     } catch (const std::exception &e) {
       set_error(res, 400, e.what());
     }
   });
-  svr.Delete(R"(/api/v1/peers/(\d+))", [](const httplib::Request &req,
-                                          httplib::Response &res) {
-    if (!server_control)
+  svr.Delete(R"(/api/v1/peers/(\d+))", [web](const httplib::Request &req,
+                                             httplib::Response &res) {
+    auto control = web->control_snapshot();
+    if (!control)
       return set_error(res, 500, "control socket unavailable");
     const auto id = static_cast<peer_id_t>(std::stoul(req.matches[1]));
-    if (!server_control->router->get_peer_by_id(id))
-      return set_error(res, 404, "peer not found");
-    server_control->router->remove_peer(id);
-    set_json(res, 200, json_t{{"ok", true}});
+    auto reply = web->run_on_poller([control, id]() -> web_reply_t {
+      if (!control->router->get_peer_by_id(id))
+        return {404, json_t{{"error", "peer not found"}}};
+      control->router->remove_peer(id);
+      return {200, json_t{{"ok", true}}};
+    });
+    set_reply(res, reply);
   });
 
   svr.Get("/api/v1/connections",
-          [](const httplib::Request &, httplib::Response &res) {
-            if (!server_control)
+          [web](const httplib::Request &, httplib::Response &res) {
+            auto control = web->control_snapshot();
+            if (!control)
               return set_error(res, 500, "control socket unavailable");
-            json_t answer = json_t::array();
-            for (const auto &[id, data] : server_control->router->peers)
-              for (auto to : data.send_to)
-                answer.push_back({{"from", id}, {"to", to}});
-            set_json(res, 200, json_t{{"connections", answer}});
+            auto reply = web->run_on_poller([control]() -> web_reply_t {
+              json_t answer = json_t::array();
+              for (const auto &[id, data] : control->router->peers)
+                for (auto to : data.send_to)
+                  answer.push_back({{"from", id}, {"to", to}});
+              return {200, json_t{{"connections", answer}}};
+            });
+            set_reply(res, reply);
           });
-  svr.Post("/api/v1/connections",
-           [](const httplib::Request &req, httplib::Response &res) {
-             if (!server_control)
-               return set_error(res, 500, "control socket unavailable");
-             try {
-               auto body = parse_json_body(req);
-               auto result =
-                   run_control_command(*server_control, "router.connect", body);
-               if (result.is_object() && result.contains("error"))
-                 return set_error(res, 400, result["error"].get<std::string>());
-               set_json(res, 201, body);
-             } catch (const std::exception &e) {
-               set_error(res, 400, e.what());
-             }
-           });
+  svr.Post("/api/v1/connections", [web](const httplib::Request &req,
+                                        httplib::Response &res) {
+    auto control = web->control_snapshot();
+    if (!control)
+      return set_error(res, 500, "control socket unavailable");
+    try {
+      auto body = parse_json_body(req);
+      auto reply = web->run_on_poller(
+          [control, body = std::move(body)]() -> web_reply_t {
+            try {
+              auto result =
+                  run_control_command(*control, "router.connect", body);
+              if (result.is_object() && result.contains("error") &&
+                  result["error"].is_string())
+                return {400, result};
+              return {201, body};
+            } catch (const std::exception &e) {
+              return {400, json_t{{"error", e.what()}}};
+            }
+          });
+      set_reply(res, reply);
+    } catch (const std::exception &e) {
+      set_error(res, 400, e.what());
+    }
+  });
   svr.Delete(R"(/api/v1/connections/(\d+)/(\d+))",
-             [](const httplib::Request &req, httplib::Response &res) {
-               if (!server_control)
+             [web](const httplib::Request &req, httplib::Response &res) {
+               auto control = web->control_snapshot();
+               if (!control)
                  return set_error(res, 500, "control socket unavailable");
                json_t body{{"from", std::stoul(req.matches[1])},
                            {"to", std::stoul(req.matches[2])}};
-               auto result = run_control_command(*server_control,
-                                                 "router.disconnect", body);
-               if (result.is_object() && result.contains("error"))
-                 return set_error(res, 400, result["error"].get<std::string>());
-               set_json(res, 200, json_t{{"ok", true}});
+               auto reply = web->run_on_poller(
+                   [control, body = std::move(body)]() -> web_reply_t {
+                     auto result = run_control_command(
+                         *control, "router.disconnect", body);
+                     if (result.is_object() && result.contains("error") &&
+                         result["error"].is_string())
+                       return {400, result};
+                     return {200, json_t{{"ok", true}}};
+                   });
+               set_reply(res, reply);
              });
 
   svr.Get(R"(/api/v1/peer/(\d+)/([A-Za-z0-9_.-]+))",
-          [](const httplib::Request &req, httplib::Response &res) {
-            if (!server_control)
+          [web](const httplib::Request &req, httplib::Response &res) {
+            auto control = web->control_snapshot();
+            if (!control)
               return set_error(res, 500, "control socket unavailable");
-            auto peer = server_control->router->get_peer_by_id(
-                static_cast<peer_id_t>(std::stoul(req.matches[1])));
-            if (!peer)
-              return set_error(res, 404, "peer not found");
-            auto result = peer->command(req.matches[2].str(), json_t::object());
-            set_json(res, 200, result);
+            const auto id = static_cast<peer_id_t>(std::stoul(req.matches[1]));
+            const auto command = req.matches[2].str();
+            auto reply =
+                web->run_on_poller([control, id, command]() -> web_reply_t {
+                  auto peer = control->router->get_peer_by_id(id);
+                  if (!peer)
+                    return {404, json_t{{"error", "peer not found"}}};
+                  return {200, peer->command(command, json_t::object())};
+                });
+            set_reply(res, reply);
           });
   svr.Post(R"(/api/v1/peer/(\d+)/([A-Za-z0-9_.-]+))",
-           [](const httplib::Request &req, httplib::Response &res) {
-             if (!server_control)
+           [web](const httplib::Request &req, httplib::Response &res) {
+             auto control = web->control_snapshot();
+             if (!control)
                return set_error(res, 500, "control socket unavailable");
-             auto peer = server_control->router->get_peer_by_id(
-                 static_cast<peer_id_t>(std::stoul(req.matches[1])));
-             if (!peer)
-               return set_error(res, 404, "peer not found");
+             const auto id = static_cast<peer_id_t>(std::stoul(req.matches[1]));
+             const auto command = req.matches[2].str();
              try {
-               auto result =
-                   peer->command(req.matches[2].str(), parse_json_body(req));
-               if (result.is_object() && result.contains("error"))
-                 return set_error(res, 400, result["error"].get<std::string>());
-               set_json(res, 200, result);
+               auto params = parse_json_body(req);
+               auto reply = web->run_on_poller(
+                   [control, id, command,
+                    params = std::move(params)]() -> web_reply_t {
+                     auto peer = control->router->get_peer_by_id(id);
+                     if (!peer)
+                       return {404, json_t{{"error", "peer not found"}}};
+                     try {
+                       auto result = peer->command(command, params);
+                       if (result.is_object() && result.contains("error") &&
+                           result["error"].is_string())
+                         return {400, result};
+                       return {200, result};
+                     } catch (const std::exception &e) {
+                       return {400, json_t{{"error", e.what()}}};
+                     }
+                   });
+               set_reply(res, reply);
              } catch (const std::exception &e) {
                set_error(res, 400, e.what());
              }
@@ -407,13 +492,17 @@ void install_routes(httplib::Server &svr) {
 
 web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
                      const std::string &bind_address) {
-  control_ = std::move(control);
-  server_control = control_;
+  {
+    std::lock_guard lock(control_mutex_);
+    control_ = std::move(control);
+  }
+  command_queue_ = std::make_unique<web_command_queue_t>(
+      [](const request_t &request) { return request(); });
 
   server = std::make_unique<httplib::Server>();
-  auto queue = std::make_shared<single_thread_task_queue_t>();
-  task_queue = queue;
-  server->new_task_queue = [queue] { return queue.get(); };
+  // httplib takes ownership of the task queue returned by new_task_queue and
+  // deletes it after listen_internal() joins its worker.
+  server->new_task_queue = [] { return new single_thread_task_queue_t(); };
   server->set_read_timeout(std::chrono::seconds(5));
   server->set_write_timeout(std::chrono::seconds(5));
   server->set_payload_max_length(MAX_REQUEST);
@@ -444,7 +533,7 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
       set_error(res, 500, e.what());
     }
   });
-  install_routes(*server);
+  install_routes(*server, *this);
 
   if (port != 0) {
     const std::string host =
@@ -467,64 +556,98 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
 }
 
 web_api_t::~web_api_t() noexcept {
+  // Fail blocked HTTP handlers before joining them: a handler waiting in
+  // run_on_poller() must wake up when the polling loop is gone.
+  if (command_queue_)
+    command_queue_->close("web server shutting down");
   if (server) {
     server->stop();
   }
   if (server_thread.joinable())
     server_thread.join();
-  if (task_queue)
-    task_queue->shutdown();
   server.reset();
-  task_queue.reset();
+  command_queue_.reset();
 }
 
 void web_api_t::set_control(std::shared_ptr<control_socket_t> control) {
+  std::lock_guard lock(control_mutex_);
   control_ = std::move(control);
-  server_control = control_;
+}
+
+std::shared_ptr<control_socket_t> web_api_t::control_snapshot() const {
+  std::lock_guard lock(control_mutex_);
+  return control_;
+}
+
+web_api_t::reply_t
+web_api_t::run_on_poller(request_t request,
+                         std::optional<std::chrono::milliseconds> timeout) {
+  if (!command_queue_) {
+    reply_t result;
+    result.closed = true;
+    result.error = "web command queue unavailable";
+    return result;
+  }
+  return command_queue_->send_and_wait(std::move(request), timeout);
 }
 
 std::string web_api_t::route(const std::string &method,
                              const std::string &raw_path,
                              const std::string &body) {
-  const auto question = raw_path.find('?');
-  const std::string path =
-      question == std::string::npos ? raw_path : raw_path.substr(0, question);
-  if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
-    return json_t{{"status", "ok"}}.dump();
-  if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
-      path.find("/api/v1/peers/") == std::string::npos && control_)
-    return control_->router->status().dump();
-  if (method == "GET" && path == "/api/v1/list") {
-    json_t params = json_t::object();
-    if (question != std::string::npos) {
-      std::istringstream query(raw_path.substr(question + 1));
-      std::string part;
-      while (std::getline(query, part, '&')) {
-        auto eq = part.find('=');
-        if (eq != std::string::npos)
-          params[part.substr(0, eq)] = part.substr(eq + 1);
+  auto reply = run_on_poller([this, method, raw_path, body]() -> web_reply_t {
+    const auto question = raw_path.find('?');
+    const std::string path =
+        question == std::string::npos ? raw_path : raw_path.substr(0, question);
+    if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
+      return {200, json_t{{"status", "ok"}}};
+    auto control = control_snapshot();
+    if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
+        path.find("/api/v1/peers/") == std::string::npos) {
+      if (!control)
+        return {500, json_t{{"error", "control socket unavailable"}}};
+      return {200, control->router->status()};
+    }
+    if (method == "GET" && path == "/api/v1/list") {
+      if (!control)
+        return {500, json_t{{"error", "control socket unavailable"}}};
+      json_t params = json_t::object();
+      if (question != std::string::npos) {
+        std::istringstream query(raw_path.substr(question + 1));
+        std::string part;
+        while (std::getline(query, part, '&')) {
+          auto eq = part.find('=');
+          if (eq != std::string::npos)
+            params[part.substr(0, eq)] = part.substr(eq + 1);
+        }
+      }
+      return {200, run_control_command(*control, "list", params)};
+    }
+    if (method == "GET") {
+      if (!control)
+        return {500, json_t{{"error", "control socket unavailable"}}};
+      for (const auto &command : control_commands()) {
+        if (path == url_path(command.name))
+          return {200, run_control_command(*control, command.name,
+                                           json_t::object())};
       }
     }
-    return run_control_command(*control_, "list", params).dump();
-  }
-  if (method == "GET") {
-    for (const auto &command : control_commands()) {
-      if (path == url_path(command.name)) {
-        auto result =
-            run_control_command(*control_, command.name, json_t::object());
-        return result.dump();
+    if (method == "POST") {
+      if (!control)
+        return {500, json_t{{"error", "control socket unavailable"}}};
+      for (const auto &command : control_commands()) {
+        if (path == url_path(command.name)) {
+          auto params = body.empty() ? json_t::object() : json_t::parse(body);
+          return {200, run_control_command(*control, command.name, params)};
+        }
       }
     }
-  }
-  if (method == "POST") {
-    for (const auto &command : control_commands()) {
-      if (path == url_path(command.name)) {
-        auto params = body.empty() ? json_t::object() : json_t::parse(body);
-        return run_control_command(*control_, command.name, params).dump();
-      }
-    }
-  }
-  return json_t{{"error", "not found"}}.dump();
+    return {404, json_t{{"error", "not found"}}};
+  });
+  if (!reply.ok)
+    return json_t{
+        {"error", reply.error.empty() ? "command queue error" : reply.error}}
+        .dump();
+  return reply.value.body.dump();
 }
 
 } // namespace rtpmididns

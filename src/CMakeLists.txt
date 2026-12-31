@@ -9,6 +9,7 @@ add_library(
   settings.cpp
   control_socket.cpp
   control_commands.cpp
+  command_queue.cpp
   web.cpp
   stringpp.cpp
   hwautoannounce.cpp

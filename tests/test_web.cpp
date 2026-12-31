@@ -5,8 +5,19 @@
 #include "../src/web.hpp"
 #include "../tests/test_case.hpp"
 #include "test_utils.hpp"
+#include <arpa/inet.h>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <functional>
 #include <memory>
+#include <netinet/in.h>
 #include <rtpmidid/mdns_rtpmidi.hpp>
+#include <sstream>
+#include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 
 namespace rtpmididns {
 // NOLINTNEXTLINE
@@ -16,6 +27,107 @@ std::shared_ptr<::rtpmidid::mdns_rtpmidi_t> mdns;
 // NOLINTNEXTLINE
 const char *VERSION = "TEST";
 } // namespace rtpmididns
+
+namespace {
+struct http_response_t {
+  int status = 0;
+  std::string body;
+};
+
+uint16_t find_free_port() {
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return 0;
+  struct sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  if (::bind(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) !=
+      0) {
+    ::close(fd);
+    return 0;
+  }
+  socklen_t len = sizeof(addr);
+  if (::getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len) !=
+      0) {
+    ::close(fd);
+    return 0;
+  }
+  uint16_t port = ntohs(addr.sin_port);
+  ::close(fd);
+  return port;
+}
+
+http_response_t
+http_request(uint16_t port, const std::string &method, const std::string &path,
+             const std::string &body = "",
+             const std::string &authorization = "Basic YWRtaW46cnRwbWlkaWQ=") {
+  http_response_t response;
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return response;
+  struct timeval timeout = {2, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  struct sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) !=
+      0) {
+    ::close(fd);
+    return response;
+  }
+
+  std::ostringstream request;
+  request << method << " " << path << " HTTP/1.1\r\n"
+          << "Host: 127.0.0.1:" << port << "\r\n"
+          << "Connection: close\r\n";
+  if (!authorization.empty())
+    request << "Authorization: " << authorization << "\r\n";
+  if (!body.empty())
+    request << "Content-Type: application/json\r\n"
+            << "Content-Length: " << body.size() << "\r\n";
+  request << "\r\n" << body;
+  auto data = request.str();
+  size_t sent = 0;
+  while (sent < data.size()) {
+    auto n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+    if (n <= 0)
+      break;
+    sent += static_cast<size_t>(n);
+  }
+
+  std::string raw;
+  char buffer[4096];
+  for (;;) {
+    auto n = ::recv(fd, buffer, sizeof(buffer), 0);
+    if (n <= 0)
+      break;
+    raw.append(buffer, static_cast<size_t>(n));
+  }
+  ::close(fd);
+
+  auto line_end = raw.find("\r\n");
+  if (line_end == std::string::npos)
+    return response;
+  std::istringstream status_line(raw.substr(0, line_end));
+  std::string version;
+  status_line >> version >> response.status;
+  auto headers_end = raw.find("\r\n\r\n");
+  if (headers_end != std::string::npos)
+    response.body = raw.substr(headers_end + 4);
+  return response;
+}
+
+void pump_until(const std::function<bool()> &condition,
+                std::chrono::milliseconds timeout = std::chrono::milliseconds{
+                    2000}) {
+  auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!condition() && std::chrono::steady_clock::now() < deadline)
+    rtpmidid::poller.wait(std::chrono::milliseconds{5});
+}
+} // namespace
 
 void test_web_routes() {
   rtpmididns::settings.control_filename = "/tmp/rtpmidid-test-web.sock";
@@ -53,9 +165,44 @@ void test_web_routes() {
   ASSERT_TRUE(missing.find("not found") != std::string::npos);
 }
 
+void test_web_http_routes_through_poller() {
+  rtpmididns::settings.control_filename = "/tmp/rtpmidid-test-web-http.sock";
+  auto port = find_free_port();
+  ASSERT_TRUE(port != 0);
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+  auto control = std::make_shared<rtpmididns::control_socket_t>();
+  control->router = router;
+  rtpmididns::web_api_t web(control, port, "127.0.0.1");
+
+  http_response_t health;
+  http_response_t peers;
+  http_response_t help;
+  http_response_t unauthorized;
+  std::atomic<bool> done{false};
+  std::thread client([&] {
+    health = http_request(port, "GET", "/api/v1/health");
+    peers = http_request(port, "GET", "/api/v1/peers");
+    help = http_request(port, "POST", "/api/v1/help", "{}");
+    unauthorized = http_request(port, "GET", "/api/v1/peers", "", "");
+    done = true;
+  });
+  pump_until([&] { return done.load(); });
+  client.join();
+
+  ASSERT_TRUE(done.load());
+  ASSERT_EQUAL(health.status, 200);
+  ASSERT_TRUE(health.body.find("\"status\":\"ok\"") != std::string::npos);
+  ASSERT_EQUAL(peers.status, 200);
+  ASSERT_TRUE(peers.body.find("[]") != std::string::npos);
+  ASSERT_EQUAL(help.status, 200);
+  ASSERT_TRUE(help.body.find("list") != std::string::npos);
+  ASSERT_EQUAL(unauthorized.status, 401);
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_web_routes),
+      TEST(test_web_http_routes_through_poller),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }
