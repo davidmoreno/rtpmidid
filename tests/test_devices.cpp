@@ -12,6 +12,7 @@
 #include "test_utils.hpp"
 #include <memory>
 #include <rtpmidid/mdns_rtpmidi.hpp>
+#include <rtpmidid/rtpclient.hpp>
 #include <string>
 
 using namespace std::chrono_literals;
@@ -181,6 +182,37 @@ void test_alsa_export_unexport_and_internal_rejected() {
   ASSERT_TRUE(after_export.value("status", "") == "exported");
   ASSERT_TRUE(after_export["share"].is_object());
   ASSERT_GT(after_export["share"]["port"].get<int>(), 0);
+  ASSERT_EQUAL(after_export["connections"].size(), 0u);
+
+  // Several remote clients on one exported peer produce one connection entry
+  // each, with latency/playout/journal info.
+  {
+    const auto port = after_export["share"]["port"].get<int>();
+    rtpmidid::rtpclient_t client1("Conn1");
+    client1.add_server_address("127.0.0.1", std::to_string(port));
+    rtpmidid::rtpclient_t client2("Conn2");
+    client2.add_server_address("127.0.0.1", std::to_string(port));
+    poller_wait_until(
+        [&] {
+          return client1.peer.status ==
+                     rtpmidid::rtppeer_t::status_e::CONNECTED &&
+                 client2.peer.status ==
+                     rtpmidid::rtppeer_t::status_e::CONNECTED;
+        },
+        3000ms);
+    ASSERT_TRUE(client1.peer.status ==
+                rtpmidid::rtppeer_t::status_e::CONNECTED);
+    ASSERT_TRUE(client2.peer.status ==
+                rtpmidid::rtppeer_t::status_e::CONNECTED);
+    auto with_connections = find_device(list(*control, "local"), id);
+    ASSERT_EQUAL(with_connections["connections"].size(), 2u);
+    for (const auto &connection : with_connections["connections"]) {
+      ASSERT_TRUE(connection.contains("latency_ms"));
+      ASSERT_TRUE(connection.contains("playout"));
+      ASSERT_TRUE(connection.contains("journal"));
+      ASSERT_TRUE(connection.contains("rtp_output"));
+    }
+  }
 
   // The daemon's own Network Export port must not be exportable.
   const std::string internal_id =
@@ -245,6 +277,8 @@ void test_network_import_states_and_disconnect() {
   ASSERT_TRUE(available["local"].is_object());
   ASSERT_TRUE(available["local"].value("name", "") == "Remote Synth");
   ASSERT_TRUE(available["local"]["address"].is_string());
+  ASSERT_TRUE(available["local"].contains("playout"));
+  ASSERT_EQUAL(available["connections"].size(), 0u);
 
   // available -> discovered -> available again
   auto unimported =
@@ -273,6 +307,10 @@ void test_network_import_states_and_disconnect() {
   ASSERT_TRUE(connected.value("status", "") == "connected");
   ASSERT_TRUE(connected.value("connected", false));
   ASSERT_GT(connected["peer_ids"].size(), 1u);
+  ASSERT_GT(connected["connections"].size(), 0u);
+  ASSERT_TRUE(connected["connections"][0].contains("latency_ms"));
+  ASSERT_TRUE(connected["connections"][0].contains("playout"));
+  ASSERT_TRUE(connected["connections"][0].contains("journal"));
 
   auto disconnected =
       run_control_command(*control, "device.disconnect", json_t{{"id", id}});

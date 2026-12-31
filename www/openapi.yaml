@@ -225,3 +225,7 @@ components:
             port: {type: integer}
             address: {type: string}
             connected_name: {type: string}
+            playout: {type: object, additionalProperties: true}
+        connections:
+          type: array
+          items: {type: object, additionalProperties: true}

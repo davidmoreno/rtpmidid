@@ -77,6 +77,49 @@ json_t peer_ids_json(const std::vector<peer_id_t> &ids) {
   return result;
 }
 
+json_t connection_info(const json_t &peer_info, peer_id_t peer_id,
+                       const std::string &peer_type,
+                       const std::string &owner_name) {
+  json_t connection = peer_info;
+  if (!connection.is_object())
+    return nullptr;
+  connection["peer_id"] = peer_id;
+  connection["peer_type"] = peer_type;
+  if (!owner_name.empty())
+    connection["owner_name"] = owner_name;
+  return connection;
+}
+
+json_t connections_for_peer_ids(control_socket_t &control,
+                                const std::vector<peer_id_t> &peer_ids) {
+  json_t connections = json_t::array();
+  std::set<peer_id_t> seen;
+  for (auto peer_id : peer_ids) {
+    if (!seen.insert(peer_id).second)
+      continue;
+    auto peer = control.router->get_peer_by_id(peer_id);
+    if (!peer)
+      continue;
+    try {
+      auto status = peer->status();
+      const std::string peer_type = peer->get_type();
+      const std::string owner_name = status.value("name", "");
+      if (status.contains("peer") && status["peer"].is_object()) {
+        connections.push_back(
+            connection_info(status["peer"], peer_id, peer_type, owner_name));
+      } else if (status.contains("peers") && status["peers"].is_array()) {
+        for (const auto &peer_info : status["peers"]) {
+          if (peer_info.is_object())
+            connections.push_back(
+                connection_info(peer_info, peer_id, peer_type, owner_name));
+        }
+      }
+    } catch (const std::exception &) {
+    }
+  }
+  return connections;
+}
+
 bool is_internal_alsa_client(const aseq_t *aseq, uint8_t client_id) {
   if (!aseq)
     return false;
@@ -266,6 +309,7 @@ void update_network_entry(control_socket_t &control, json_t &entry) {
       };
       if (!listener->local_name.empty())
         local_info["connected_name"] = listener->local_name;
+      local_info["playout"] = listener->aseq->playout_status();
     }
   }
   entry["imported"] = !listeners.empty();
@@ -274,6 +318,7 @@ void update_network_entry(control_socket_t &control, json_t &entry) {
                                       : (connected ? "connected" : "available");
   entry["peer_ids"] = peer_ids_json(peer_ids);
   entry["local"] = local_info;
+  entry["connections"] = connections_for_peer_ids(control, peer_ids);
 }
 
 bool network_entry_exists(const std::vector<json_t> &entries,
@@ -385,6 +430,8 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
           return;
         auto name = aseq_join_names(client_name, port_name);
         auto export_info = alsa_export_info(control, client_id, port_id);
+        auto connections =
+            connections_for_peer_ids(control, export_info.peer_ids);
         entries.push_back(
             {{"id", FMT::format("alsa-seq:{}:{}", client_id, port_id)},
              {"name", name},
@@ -399,7 +446,8 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
              {"share",
               export_info.exported
                   ? share_info_for_peer(control, export_info.network_peer_id)
-                  : json_t(nullptr)}});
+                  : json_t(nullptr)},
+             {"connections", connections}});
       });
     });
 
@@ -411,6 +459,8 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
       if (!seen_rawmidi.insert(raw.device).second)
         return;
       auto export_info = rawmidi_export_info(control, raw.device);
+      auto connections =
+          connections_for_peer_ids(control, export_info.peer_ids);
       json_t config{{"device", raw.device}};
       if (!raw.name.empty())
         config["name"] = raw.name;
@@ -434,7 +484,8 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
            {"share",
             export_info.exported
                 ? share_info_for_peer(control, export_info.network_peer_id)
-                : json_t(nullptr)}});
+                : json_t(nullptr)},
+           {"connections", connections}});
     };
     for (const auto &raw : settings.rawmidi)
       add_rawmidi(raw);

@@ -137,6 +137,86 @@ function importState(device) {
   }
 }
 
+function numeric(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function ms(value, digits = 1) {
+  const n = numeric(value);
+  return n === null ? '-' : n.toFixed(digits) + 'ms';
+}
+
+function percent(value, digits = 1) {
+  const n = numeric(value);
+  return n === null ? '-' : n.toFixed(digits) + '%';
+}
+
+function count(value) {
+  const n = numeric(value);
+  return n === null ? '-' : String(n);
+}
+
+function peerStatusLabel(status) {
+  const code = numeric(status);
+  if (code === 0) return 'NOT CONNECTED';
+  if (code === 1) return 'CONTROL CONNECTED';
+  if (code === 2) return 'MIDI CONNECTED';
+  if (code === 3) return 'CONNECTED';
+  if (code !== null && code >= 128) return 'DISCONNECTED';
+  return 'STATUS ' + status;
+}
+
+function metricRow(label, text, bad = false) {
+  return `<div class="connection-metric${bad ? ' bad' : ''}"><span class="metric-label">${escapeHtml(label)}</span> ${escapeHtml(text)}</div>`;
+}
+
+function renderConnection(connection, index, total) {
+  const remote = connection.remote || {};
+  const local = connection.local || {};
+  const latency = connection.latency_ms || {};
+  const playout = connection.playout || {};
+  const journal = connection.journal || {};
+  const rtpOutput = connection.rtp_output || {};
+  const remoteName = remote.name || connection.owner_name || connection.peer_type || 'connection';
+  const remoteEndpoint = remote.hostname ? `${remote.hostname}:${remote.port ?? ''}` : '';
+  const localEndpoint = local.hostname ? `${local.hostname}:${local.port ?? ''}` : '';
+  const journalBad = (numeric(journal.losses) || 0) > 0 ||
+    (numeric(journal.out_of_order) || 0) > 0 ||
+    (numeric(journal.malformed) || 0) > 0 ||
+    (numeric(journal.notes_unknown) || 0) > 0;
+  const playoutBad = (numeric(playout.late_events) || 0) > 0 ||
+    (numeric(playout.dropped_events) || 0) > 0;
+  const lines = [
+    metricRow('LATENCY',
+      `last ${ms(latency.last)} // avg ${ms(latency.average)} // sd ${ms(latency.stddev)}`),
+    metricRow('PLAYOUT',
+      `${playout.strategy || '-'} // buffer ${ms(playout.buffer_ms, 2)} // offset ${ms(playout.offset_ms, 2)} // excess ${ms(playout.excess_delay_ms, 2)} // playout p95 ${ms(playout.playout_latency_p95_ms, 2)} // late ${count(playout.late_events)} (${percent(playout.late_pct)}) // dropped ${count(playout.dropped_events)}`,
+      playoutBad),
+    metricRow('JOURNAL',
+      `${journal.enabled ? 'ON' : 'OFF'} // loss ${count(journal.losses)} // ooo ${count(journal.out_of_order)} // malformed ${count(journal.malformed)} // repairs N ${count(journal.notes_repaired_on)}/${count(journal.notes_repaired_off)} C ${count(journal.controllers_repaired)} W ${count(journal.pitch_bends_repaired)} P ${count(journal.program_changes_repaired)} // skipped ${count(journal.notes_skipped)} unknown ${count(journal.notes_unknown)} // journals ${count(journal.journals_received)}/${count(journal.journals_sent)} // guard ${count(journal.guard_packets)} // RS ${count(journal.feedback_sent)}/${count(journal.feedback_received)}`,
+      journalBad),
+    metricRow('RTP OUT',
+      `forwarded ${count(rtpOutput.forwarded_events)} // clamps ${count(rtpOutput.monotonic_clamps)} // max delay ${ms(rtpOutput.max_forwarded_delay_ms, 2)}`)
+  ];
+  const endpoints = [];
+  if (remoteEndpoint) endpoints.push('remote ' + remoteEndpoint);
+  if (localEndpoint) endpoints.push('local ' + localEndpoint);
+  return `<section class="connection">
+    <div class="connection-head">
+      <span class="connection-index">CONNECTION ${index + 1}/${total}</span>
+      <span class="connection-status">${escapeHtml(peerStatusLabel(connection.status))}</span>
+      <span class="connection-name">${escapeHtml(remoteName)}${endpoints.length ? ' // ' + escapeHtml(endpoints.join(' // ')) : ''}</span>
+    </div>
+    <div class="connection-metrics">${lines.join('')}</div>
+  </section>`;
+}
+
+function renderConnections(connections) {
+  if (!Array.isArray(connections) || !connections.length) return '';
+  return `<div class="device-connections">${connections.map((connection, index) => renderConnection(connection, index, connections.length)).join('')}</div>`;
+}
+
 function shareLine(device) {
   if (tab === 'export') {
     if (device.share && Array.isArray(device.share.addresses) &&
@@ -159,7 +239,12 @@ function shareLine(device) {
       : device.local.address;
     if (device.local.connected_name)
       local += ` // ${device.local.connected_name}`;
-    return `<div class="device-share">LOCAL ${escapeHtml(local)}</div>`;
+    let html = `<div class="device-share">LOCAL ${escapeHtml(local)}</div>`;
+    const lp = device.local.playout;
+    if (lp && typeof lp === 'object') {
+      html += `<div class="device-share">ALSA SINK exec ${count(lp.executed_events)} // missed ${count(lp.missed_deadlines)} // p95 ${ms(lp.execute_lateness_p95_ms, 2)} // dropped ${count(lp.dropped_events)}</div>`;
+    }
+    return html;
   }
   if (device.local && device.local.device)
     return `<div class="device-share">LOCAL ${escapeHtml(device.local.device)}</div>`;
@@ -182,6 +267,7 @@ function render() {
       : importState(device);
     const config = Object.entries(device.config || {}).map(([key, value]) => `${key}=${value}`).join(' ');
     const details = shareLine(device);
+    const connections = renderConnections(device.connections);
     const actions = state.actions.map((item) =>
       `<button class="action-button" data-action="${item.action}" data-id="${escapeHtml(device.id)}">${item.label}</button>`
     ).join('');
@@ -193,6 +279,7 @@ function render() {
         <span class="badge ${state.badgeClass}">${state.badge}</span>
         ${actions}
       </div>
+      ${connections}
     </article>`;
   }).join('');
 }

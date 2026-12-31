@@ -50,6 +50,17 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .device-type { color: var(--accent-2); font-size: .8rem; }
 .device-config { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .device-share { margin-top: .35rem; color: var(--accent-2); font-weight: bold; letter-spacing: .03em; }
+.device-connections { grid-column: 1 / -1; display: grid; gap: .45rem; }
+.connection { border: .12rem solid var(--line); background: var(--bg); padding: .65rem; }
+.connection-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; margin-bottom: .45rem; }
+.connection-index { color: var(--accent); font-weight: bold; letter-spacing: .08em; }
+.connection-status { color: var(--ok); font-weight: bold; font-size: .75rem; letter-spacing: .06em; }
+.connection-name { color: var(--ink); font-size: .78rem; overflow-wrap: anywhere; }
+.connection-metrics { display: grid; gap: .22rem; }
+.connection-metric { color: var(--muted); font-size: .74rem; overflow-wrap: anywhere; }
+.connection-metric.bad { color: var(--danger); }
+.metric-label { color: var(--accent-2); font-weight: bold; margin-right: .35rem; }
+.connection-metric.bad .metric-label { color: var(--danger); }
 .badge { border: .12rem solid currentColor; padding: .35rem .55rem; font-size: .72rem; letter-spacing: .08em; white-space: nowrap; }
 .badge.yes { color: var(--ok); }
 .badge.available { color: var(--accent-2); }
