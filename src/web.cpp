@@ -455,7 +455,10 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
       return;
     }
     bound_port = port;
-    std::thread([srv = server.get()]() { srv->listen_after_bind(); }).detach();
+    // keep the listening thread joinable so shutdown never destroys the
+    // httplib::Server while its thread is still using it.
+    server_thread =
+        std::thread([srv = server.get()]() { srv->listen_after_bind(); });
   }
   const auto url_address =
       bind_address == "0.0.0.0" ? "127.0.0.1" : bind_address;
@@ -467,6 +470,8 @@ web_api_t::~web_api_t() noexcept {
   if (server) {
     server->stop();
   }
+  if (server_thread.joinable())
+    server_thread.join();
   if (task_queue)
     task_queue->shutdown();
   server.reset();

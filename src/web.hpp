@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace rtpmididns {
@@ -12,6 +13,7 @@ class control_socket_t;
 class web_api_t {
   int socket = -1;
   rtpmidid::poller_t::listener_t listener;
+  std::thread server_thread;
   std::shared_ptr<control_socket_t> control_;
 
 public:
