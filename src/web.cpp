@@ -75,6 +75,10 @@ public:
     if (worker.joinable())
       worker.join();
   }
+  // This queue runs one task at a time. Reporting it lets httplib's keep-alive
+  // parking hand idle connections to its event loop instead of keeping the
+  // only worker blocked on a kept-alive connection until its read timeout.
+  size_t max_threads() const override { return 1; }
 };
 
 std::unique_ptr<httplib::Server> server;

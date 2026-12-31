@@ -7,6 +7,7 @@
 #include "test_utils.hpp"
 #include <arpa/inet.h>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -128,6 +129,85 @@ void pump_until(const std::function<bool()> &condition,
   auto deadline = std::chrono::steady_clock::now() + timeout;
   while (!condition() && std::chrono::steady_clock::now() < deadline)
     rtpmidid::poller.wait(std::chrono::milliseconds{5});
+}
+
+int connect_http_socket(uint16_t port) {
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return -1;
+  struct timeval timeout = {2, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  struct sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) !=
+      0) {
+    ::close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+bool send_keepalive_get(int fd, uint16_t port, const std::string &path) {
+  std::ostringstream request;
+  request << "GET " << path << " HTTP/1.1\r\n"
+          << "Host: 127.0.0.1:" << port << "\r\n"
+          << "Connection: keep-alive\r\n"
+          << "Authorization: Basic YWRtaW46cnRwbWlkaWQ=\r\n"
+          << "\r\n";
+  auto data = request.str();
+  size_t sent = 0;
+  while (sent < data.size()) {
+    auto n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+    if (n <= 0)
+      return false;
+    sent += static_cast<size_t>(n);
+  }
+  return true;
+}
+
+bool read_http_response(int fd, int &status, std::string &body) {
+  std::string raw;
+  char buffer[4096];
+  size_t headers_end = std::string::npos;
+  while ((headers_end = raw.find("\r\n\r\n")) == std::string::npos) {
+    auto n = ::recv(fd, buffer, sizeof(buffer), 0);
+    if (n <= 0)
+      return false;
+    raw.append(buffer, static_cast<size_t>(n));
+  }
+  std::istringstream status_line(raw.substr(0, raw.find("\r\n")));
+  std::string version;
+  status_line >> version >> status;
+  size_t content_length = 0;
+  size_t line_start = raw.find("\r\n") + 2;
+  while (line_start < headers_end) {
+    auto line_end = raw.find("\r\n", line_start);
+    if (line_end == std::string::npos || line_end > headers_end)
+      break;
+    auto line = raw.substr(line_start, line_end - line_start);
+    auto colon = line.find(':');
+    if (colon != std::string::npos) {
+      auto key = line.substr(0, colon);
+      for (char &c : key)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (key == "content-length")
+        content_length =
+            static_cast<size_t>(std::stoul(line.substr(colon + 1)));
+    }
+    line_start = line_end + 2;
+  }
+  const size_t body_start = headers_end + 4;
+  while (raw.size() < body_start + content_length) {
+    auto n = ::recv(fd, buffer, sizeof(buffer), 0);
+    if (n <= 0)
+      return false;
+    raw.append(buffer, static_cast<size_t>(n));
+  }
+  body = raw.substr(body_start, content_length);
+  return true;
 }
 } // namespace
 
@@ -293,12 +373,50 @@ void test_web_static_assets_from_web_root() {
   ASSERT_EQUAL(unauthorized.status, 401);
 }
 
+void test_web_idle_keepalive_does_not_block_other_client() {
+  rtpmididns::settings.control_filename =
+      "/tmp/rtpmidid-test-web-keepalive.sock";
+  auto port = find_free_port();
+  ASSERT_TRUE(port != 0);
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+  auto control = std::make_shared<rtpmididns::control_socket_t>();
+  control->router = router;
+  rtpmididns::web_api_t web(control, port, "127.0.0.1");
+
+  // Keep two connections open and idle, as a browser does after loading a
+  // page and its parallel assets.
+  std::vector<int> keepalive_fds;
+  for (int i = 0; i < 2; i++) {
+    int fd = connect_http_socket(port);
+    ASSERT_TRUE(fd >= 0);
+    keepalive_fds.push_back(fd);
+    ASSERT_TRUE(send_keepalive_get(fd, port, "/api/v1/health"));
+    int status = 0;
+    std::string body;
+    ASSERT_TRUE(read_http_response(fd, status, body));
+    ASSERT_EQUAL(status, 200);
+    ASSERT_TRUE(body.find("\"status\":\"ok\"") != std::string::npos);
+  }
+
+  // The idle connections must not make a new client wait for the server's
+  // keep-alive read timeout on either of them.
+  auto start = std::chrono::steady_clock::now();
+  auto second = http_request(port, "GET", "/api/v1/health");
+  auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start);
+  ASSERT_EQUAL(second.status, 200);
+  ASSERT_LT(elapsed.count(), 1000);
+  for (auto fd : keepalive_fds)
+    ::close(fd);
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_web_routes),
       TEST(test_web_http_routes_through_poller),
       TEST(test_web_device_commands_http),
       TEST(test_web_static_assets_from_web_root),
+      TEST(test_web_idle_keepalive_does_not_block_other_client),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }
