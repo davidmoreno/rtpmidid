@@ -141,9 +141,10 @@ instead, so no name resolution is involved.
 
 ### Direct connection
 
-Also it can connect to other endpoints by ip and port. It's possible to create
-new connection via command line with `rtpmidid-cli connect NAME IP PORT`. There
-are variations to connect that skip the name and port.
+Also it can connect to other endpoints by IP and port. Use
+`rtpmidid-cli connect IP` or `rtpmidid-cli connect IP:PORT` (default port
+5004). This creates a local ALSA port for the remote endpoint; connecting an
+ALSA client to that port establishes the RTP-MIDI connection.
 
 ### `.ini` files
 

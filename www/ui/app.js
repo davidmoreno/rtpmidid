@@ -7,6 +7,8 @@ const raw = document.querySelector('#raw-json');
 const jsonToggle = document.querySelector('#json-toggle');
 const versionLabel = document.querySelector('#version');
 const apiDocsLink = document.querySelector('#api-docs-link');
+const manualImportForm = document.querySelector('#manual-import-form');
+const manualImportAddress = document.querySelector('#manual-import-address');
 let errorPanel = document.querySelector('#error-panel');
 let errorStatus = document.querySelector('#error-status');
 let errorDetail = document.querySelector('#error-detail');
@@ -303,6 +305,7 @@ async function refresh(manual = false) {
     ? 'Local ALSA and rawmidi devices. Click EXPORT to connect them to the Network Export peer, or UNEXPORT to remove the export.'
     : 'Network endpoints: DISCOVERED has no local peer, AVAILABLE can be connected locally, CONNECTED is routed through a local client.';
   panelTitle.textContent = tab === 'export' ? 'EXPORT CANDIDATES' : 'IMPORT CANDIDATES';
+  manualImportForm.hidden = tab !== 'import';
   statusLine.classList.remove('error');
   statusLine.textContent = 'FETCHING ' + url + ' ...';
   try {
@@ -347,6 +350,35 @@ list.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-action]');
   if (button)
     runAction(button);
+});
+manualImportForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const address = manualImportAddress.value.trim();
+  if (!address)
+    return;
+  const button = manualImportForm.querySelector('button[type="submit"]');
+  const context = 'POST /api/v1/connect // ' + address;
+  button.disabled = true;
+  statusLine.classList.remove('error');
+  statusLine.textContent = 'IMPORT ' + address + ' ...';
+  try {
+    await requestJson('/api/v1/connect', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({address})
+    }, context);
+    clearError();
+    manualImportAddress.value = '';
+    statusLine.textContent = 'IMPORT ' + address + ' OK';
+    await refresh(true);
+  } catch (error) {
+    showError(error, 'action');
+    statusLine.textContent = 'ERROR: ' + (error.status === 'NETWORK' ? 'NETWORK' : ('HTTP ' + error.status)) +
+      ' // ' + (error.detail || error.message);
+  } finally {
+    button.disabled = false;
+  }
 });
 document.querySelectorAll('.nav-button').forEach((button) => {
   button.addEventListener('click', () => {

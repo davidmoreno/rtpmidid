@@ -150,6 +150,21 @@ endpoints and existing `local_alsa_listener_t` peers:
 `device.unimport` to remove it, and `device.disconnect` to drop the client and
 remove the local listener, returning the entry to `discovered`.
 
+A peer that is not discovered via mDNS can be imported manually by address:
+
+```sh
+curl -u admin:rtpmidid -X POST http://127.0.0.1:5004/api/v1/connect \
+  -H 'Content-Type: application/json' -d '{"address":"192.168.1.20"}'
+curl -u admin:rtpmidid -X POST http://127.0.0.1:5004/api/v1/connect \
+  -H 'Content-Type: application/json' -d '{"address":"192.168.1.20:5004"}'
+```
+
+`connect` accepts an IPv4/hostname with optional port (default 5004) or a
+bracketed IPv6 address with optional port. Optional `name` and
+`local_udp_port` keys are accepted. It creates the same
+`local_alsa_listener_t` as `device.import` and the new entry appears at the end
+of the network device list as `available`.
+
 These commands are also available over the Unix control socket because they are
 part of the shared command registry.
 

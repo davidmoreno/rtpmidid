@@ -59,7 +59,7 @@ status          - show the status of the router
 router.connect  - connect two peers
 router.remove   - disconnect a peer
 router.kill     - kill a peer
-connect         - connects to a remote rtpmidi server
+connect         - imports a remote rtpmidi peer by IP or IP:port
 
 Each peer may have its own commands. Check with `[peer_id].help`.
 

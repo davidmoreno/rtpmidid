@@ -35,6 +35,12 @@
         <button id="json-toggle" class="small-button">RAW JSON</button>
       </div>
       <div id="device-list" class="device-list"><p class="muted">Loading...</p></div>
+      <form id="manual-import-form" class="manual-import" hidden>
+        <label class="manual-label" for="manual-import-address">IMPORT RTP-MIDI BY IP OR IP:PORT</label>
+        <input id="manual-import-address" class="manual-input" type="text"
+               placeholder="192.168.1.20 or 192.168.1.20:5004" autocomplete="off" spellcheck="false">
+        <button class="action-button" type="submit">IMPORT</button>
+      </form>
       <pre id="raw-json" class="raw-json" hidden></pre>
     </section>
   </main>

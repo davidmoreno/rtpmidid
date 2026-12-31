@@ -24,10 +24,11 @@ paths:
         '200': {description: Daemon status}
   /api/v1/connect:
     post:
-      summary: Connect to a remote peer
-      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      summary: Import a remote RTP-MIDI peer by IP or IP:port
+      requestBody: {$ref: '#/components/requestBodies/DeviceAddressBody'}
       responses:
-        '200': {description: Connection created}
+        '200': {description: Peer imported}
+        '400': {description: Invalid address}
   /api/v1/router/create:
     post:
       summary: Create a peer
@@ -196,6 +197,11 @@ components:
       content:
         application/json:
           schema: {type: object, required: [id], properties: {id: {type: string}}}
+    DeviceAddressBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [address], properties: {address: {type: string}}}
   schemas:
     Device:
       type: object

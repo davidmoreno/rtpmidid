@@ -325,12 +325,64 @@ void test_network_import_states_and_disconnect() {
   poller_wait_for(20ms);
 }
 
+void test_connect_by_address() {
+  settings.rawmidi.clear();
+  settings.connect_to.clear();
+  settings.control_filename = "/tmp/rtpmidid-test-devices-address.sock";
+  std::shared_ptr<midirouter_t> router;
+  std::shared_ptr<control_socket_t> control;
+  setup_control(router, control);
+
+  std::shared_ptr<aseq_t> internal;
+  try {
+    internal = std::make_shared<aseq_t>("rtpmidid-test-devices-addr");
+  } catch (alsa_connect_exception &exc) {
+    ERROR("ALSA CONNECT EXCEPTION: {}", exc.what());
+    INFO("Skipping test as ALSA is not available.");
+    return;
+  }
+  control->aseq = internal;
+
+  auto result = run_control_command(*control, "connect",
+                                    json_t{{"address", "127.0.0.1:5999"}});
+  ASSERT_TRUE(result.value("ok", false));
+  ASSERT_TRUE(result.value("hostname", "") == "127.0.0.1");
+  ASSERT_TRUE(result.value("port", "") == "5999");
+  auto entry = find_device(list(*control, "network"),
+                           "rtpmidi:127.0.0.1:5999:127.0.0.1:5999");
+  ASSERT_TRUE(entry.value("status", "") == "available");
+  ASSERT_TRUE(entry.value("imported", false));
+  ASSERT_TRUE(entry["local"].is_object());
+  ASSERT_TRUE(entry["local"].value("name", "") == "127.0.0.1:5999");
+  ASSERT_TRUE(entry["config"].value("hostname", "") == "127.0.0.1");
+  ASSERT_TRUE(entry["config"].value("port", "") == "5999");
+
+  // Default port is 5004.
+  auto default_port = run_control_command(*control, "connect",
+                                          json_t{{"address", "127.0.0.2"}});
+  ASSERT_TRUE(default_port.value("ok", false));
+  ASSERT_TRUE(default_port.value("port", "") == "5004");
+  auto default_entry = find_device(list(*control, "network"),
+                                   "rtpmidi:127.0.0.2:5004:127.0.0.2");
+  ASSERT_TRUE(default_entry.value("status", "") == "available");
+
+  auto repeated = run_control_command(*control, "connect",
+                                      json_t{{"address", "127.0.0.1:5999"}});
+  ASSERT_TRUE(repeated.value("ok", false));
+  ASSERT_TRUE(repeated.value("already", false));
+
+  auto invalid = run_control_command(*control, "connect",
+                                     json_t{{"address", "127.0.0.1:notaport"}});
+  ASSERT_TRUE(invalid.contains("error"));
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_rawmidi_export_unexport),
       TEST(test_rawmidi_runtime_export_command),
       TEST(test_alsa_export_unexport_and_internal_rejected),
       TEST(test_network_import_states_and_disconnect),
+      TEST(test_connect_by_address),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

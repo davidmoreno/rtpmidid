@@ -787,6 +787,76 @@ json_t device_import(control_socket_t &control, const json_t &params) {
   return json_t{{"ok", true}};
 }
 
+struct parsed_rtpmidi_address_t {
+  std::string hostname;
+  std::string port;
+};
+
+std::optional<parsed_rtpmidi_address_t>
+parse_rtpmidi_address(const std::string &input) {
+  const std::string raw = trim_copy(input);
+  if (raw.empty())
+    return std::nullopt;
+  std::string hostname;
+  std::string port = "5004";
+  if (raw.front() == '[') {
+    auto close = raw.find(']');
+    if (close == std::string::npos)
+      return std::nullopt;
+    hostname = raw.substr(1, close - 1);
+    if (close + 1 < raw.size()) {
+      if (raw[close + 1] != ':')
+        return std::nullopt;
+      port = raw.substr(close + 2);
+    }
+  } else {
+    auto last_colon = raw.rfind(':');
+    if (last_colon != std::string::npos && raw.find(':') == last_colon) {
+      hostname = raw.substr(0, last_colon);
+      port = raw.substr(last_colon + 1);
+    } else {
+      hostname = raw;
+    }
+  }
+  if (hostname.empty() || port.empty())
+    return std::nullopt;
+  for (char c : port) {
+    if (!std::isdigit(static_cast<unsigned char>(c)))
+      return std::nullopt;
+  }
+  try {
+    size_t consumed = 0;
+    const long parsed_port = std::stol(port, &consumed);
+    if (consumed != port.size() || parsed_port <= 0 || parsed_port > 65535)
+      return std::nullopt;
+    port = std::to_string(parsed_port);
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+  return parsed_rtpmidi_address_t{hostname, port};
+}
+
+/// Create (or reuse) the local ALSA listener that imports a remote RTP-MIDI
+/// endpoint.
+json_t connect_remote_peer(control_socket_t &control, const std::string &name,
+                           const std::string &hostname, const std::string &port,
+                           const std::string &local_udp_port) {
+  if (!control.aseq)
+    return json_t{{"error", "ALSA sequencer unavailable"}};
+  if (!matching_local_alsa_listeners(control, name, hostname, port).empty())
+    return json_t{{"ok", true}, {"already", true}};
+  try {
+    auto peer = make_local_alsa_listener(control.router, name, hostname, port,
+                                         control.aseq, local_udp_port);
+    if (!peer->peer_id)
+      control.router->add_peer(peer);
+  } catch (const std::exception &e) {
+    return json_t{{"error", e.what()}};
+  }
+  return json_t{
+      {"ok", true}, {"name", name}, {"hostname", hostname}, {"port", port}};
+}
+
 json_t device_remove_network_listener(control_socket_t &control,
                                       const json_t &params) {
   if (!params.is_object() || !params.contains("id") ||
@@ -869,42 +939,35 @@ const std::vector<control_command_t> &control_commands() {
          return json_t{{"ok", true}};
        }},
       {"connect",
-       "Connect to a peer. Params: hostname, port, name, hostname, port.",
+       "Import a remote RTP-MIDI peer by IP or IP:port. Params: address "
+       "(or single positional string), optional name, local_udp_port.",
        [](control_socket_t &control, const json_t &params) {
-         std::string name, hostname, port;
-         bool error = false;
-         if (params.is_array()) {
-           switch (params.size()) {
-           case 1:
-             name = hostname = params[0];
-             port = "5004";
-             break;
-           case 2:
-             name = hostname = params[0];
-             port = to_string(params[1]);
-             break;
-           case 3:
-             name = params[0];
-             hostname = params[1];
-             port = to_string(params[2]);
-             break;
-           default:
-             error = true;
-           }
+         std::string raw_address;
+         std::string name;
+         std::string local_udp_port = "0";
+         if (params.is_string()) {
+           raw_address = params.get<std::string>();
+         } else if (params.is_array()) {
+           if (params.size() != 1 || !params[0].is_string())
+             return json_t{{"error", "Need address as IP or IP:port"}};
+           raw_address = params[0].get<std::string>();
          } else if (params.is_object()) {
-           name = params.value("name", "");
-           hostname = params.value("hostname", name);
-           port = maybe_string(params, "port", "5004");
-           if (name.empty() || hostname.empty() || port.empty())
-             error = true;
+           if (!params.contains("address") || !params["address"].is_string())
+             return json_t{{"error", "Need address as IP or IP:port"}};
+           raw_address = params["address"].get<std::string>();
+           name = maybe_string(params, "name", "");
+           local_udp_port = maybe_string(params, "local_udp_port", "0");
          } else {
-           error = true;
+           return json_t{{"error", "Need address as IP or IP:port"}};
          }
-         if (error)
-           return json_t{{"error", "Need name, hostname and port"}};
-         control.router->add_peer(make_local_alsa_listener(
-             control.router, name, hostname, port, control.aseq, "0"));
-         return json_t{{"ok", true}};
+         auto parsed = parse_rtpmidi_address(raw_address);
+         if (!parsed)
+           return json_t{
+               {"error", "Invalid address; use IP, host, or IP:port"}};
+         if (name.empty())
+           name = trim_copy(raw_address);
+         return connect_remote_peer(control, name, parsed->hostname,
+                                    parsed->port, local_udp_port);
        }},
       {"router.create", "Create a new peer of the specified type and params",
        [](control_socket_t &control, const json_t &params) {

@@ -25,13 +25,13 @@ arguments and are sent as commands:
 ```shell
 cli/rtpmidid-cli.py help
 cli/rtpmidid-cli.py stats
-cli/rtpmidid-cli.py connect Synth 192.168.1.13 3000
+cli/rtpmidid-cli.py connect 192.168.1.13:3000
 ```
 
 or the three in one, separate them with a single `.`:
 
 ```shell
-cli/rtpmidid-cli.py help . stats . connect Synth 192.168.1.13 3000
+cli/rtpmidid-cli.py help . stats . connect 192.168.1.13:3000
 ```
 
 ## Line based protocol example:
@@ -69,14 +69,17 @@ Shows stats about the current connections.
 
 Stops rtpmidid
 
-## create host | create host port | create name host port
+## connect ADDRESS
 
-Creates the ALSA PORT for this HOST:PORT
+Imports a remote RTP-MIDI peer by IP address or IP:port:
 
-PORT is 5004 by default.
+```shell
+cli/rtpmidid-cli.py connect 192.168.1.13
+cli/rtpmidid-cli.py connect 192.168.1.13:5004
+```
 
-Its possible to later connect something to this port so the real RTPMidi
-connection is created.
+Port 5004 is used by default. This creates the local ALSA port for that peer;
+connecting an ALSA client to it establishes the RTP-MIDI connection.
 
 # Events
 
