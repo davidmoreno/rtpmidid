@@ -487,12 +487,18 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
           });
   svr.Get("/swagger", [](const httplib::Request &, httplib::Response &res) {
     if (!settings.web_swagger)
-      return set_error(res, 404, "Swagger UI is disabled; use /openapi.yaml");
+      return set_error(res, 404,
+                       "Swagger UI is disabled; enable it with "
+                       "web_swagger=true in [general] or --web-swagger=true, "
+                       "or download /openapi.yaml");
     res.set_redirect("/swagger/", 302);
   });
   svr.Get("/swagger/", [](const httplib::Request &, httplib::Response &res) {
     if (!settings.web_swagger)
-      return set_error(res, 404, "Swagger UI is disabled; use /openapi.yaml");
+      return set_error(res, 404,
+                       "Swagger UI is disabled; enable it with "
+                       "web_swagger=true in [general] or --web-swagger=true, "
+                       "or download /openapi.yaml");
     res.set_file_content("www/swagger.html", "text/html");
   });
   svr.set_mount_point("/ui", "www/ui");

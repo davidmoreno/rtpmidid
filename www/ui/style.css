@@ -70,5 +70,9 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .action-button:hover { background: var(--accent); color: var(--bg); }
 .action-button:disabled { opacity: .5; cursor: wait; }
 .raw-json { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: .12rem solid var(--line); padding: 1rem; color: var(--accent-2); }
-footer { display: flex; gap: 1rem; flex-wrap: wrap; padding: 1rem 1.25rem; border-top: .15rem solid var(--line); color: var(--muted); font-size: .75rem; justify-content: space-between; }
+footer { display: flex; gap: 1rem; flex-wrap: wrap; padding: 1rem 1.25rem; border-top: .15rem solid var(--line); color: var(--muted); font-size: .75rem; justify-content: space-between; align-items: center; }
+footer a { color: var(--accent); text-decoration: none; border-bottom: .1rem solid var(--accent); }
+footer a:hover { background: var(--accent); color: var(--bg); }
+.footer-links { display: flex; gap: .8rem; flex-wrap: wrap; }
+.footer-links a[hidden] { display: none; }
 @media (max-width: 800px) { .topbar { align-items: flex-start; flex-wrap: wrap; } nav { margin-left: 0; } .device { grid-template-columns: 1fr; } .badge { justify-self: start; } }

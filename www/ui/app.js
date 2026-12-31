@@ -6,6 +6,7 @@ const panelTitle = document.querySelector('#panel-title');
 const raw = document.querySelector('#raw-json');
 const jsonToggle = document.querySelector('#json-toggle');
 const versionLabel = document.querySelector('#version');
+const apiDocsLink = document.querySelector('#api-docs-link');
 let errorPanel = document.querySelector('#error-panel');
 let errorStatus = document.querySelector('#error-status');
 let errorDetail = document.querySelector('#error-detail');
@@ -116,6 +117,16 @@ async function loadVersion() {
       versionLabel.textContent = 'v' + data.version;
   } catch (_) {
     // Header version is informational; do not replace the device view error.
+  }
+}
+
+async function loadApiDocsLink() {
+  try {
+    const data = await requestJson('/api/v1', {}, 'GET /api/v1');
+    if (apiDocsLink && data && data.swagger)
+      apiDocsLink.hidden = false;
+  } catch (_) {
+    // Keep the docs link hidden if discovery is unavailable.
   }
 }
 
@@ -352,5 +363,6 @@ jsonToggle.addEventListener('click', () => {
   jsonToggle.textContent = raw.hidden ? 'RAW JSON' : 'HIDE JSON';
 });
 loadVersion();
+loadApiDocsLink();
 refresh(true);
 setInterval(() => refresh(false), 10000);

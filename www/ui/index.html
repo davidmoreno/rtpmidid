@@ -12,7 +12,6 @@
     <nav>
       <button class="nav-button active" data-tab="export">EXPORT</button>
       <button class="nav-button" data-tab="import">IMPORT</button>
-      <a class="nav-link" href="/swagger/">API DOCS</a>
     </nav>
     <button id="refresh" class="refresh">REFRESH</button>
   </header>
@@ -39,7 +38,14 @@
       <pre id="raw-json" class="raw-json" hidden></pre>
     </section>
   </main>
-  <footer><span>API: /api/v1/*</span><span>OPENAPI: /openapi.yaml</span><span>RTP-MIDI // UNIX SOCKET // HTTP</span></footer>
+  <footer>
+    <span>API: /api/v1/*</span>
+    <span class="footer-links">
+      <a href="/openapi.yaml" download="openapi.yaml">OPENAPI: /openapi.yaml</a>
+      <a id="api-docs-link" href="/swagger/" target="_blank" rel="noopener noreferrer" hidden>API DOCS</a>
+    </span>
+    <span>RTP-MIDI // UNIX SOCKET // HTTP</span>
+  </footer>
   <script src="/ui/app.js"></script>
 </body>
 </html>
