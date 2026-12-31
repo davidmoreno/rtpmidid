@@ -75,6 +75,9 @@ local_alsa_multi_listener_t::new_alsa_connection(const aseq_t::port_t &port,
   if (networkpeer_id == MIDIPEER_ID_INVALID) {
     std::shared_ptr<midipeer_t> networkpeer =
         make_network_rtpmidi_listener(name, "");
+    if (auto *listener =
+            dynamic_cast<network_rtpmidi_listener_t *>(networkpeer.get()))
+      listener->use_count = 1;
     networkpeer_id = router->add_peer(networkpeer);
 
     aseqpeers[port] = networkpeer_id;

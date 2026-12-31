@@ -572,6 +572,26 @@ void aseq_t::disconnect(const port_t &from, const port_t &to) {
   }
 }
 
+bool aseq_t::disconnect_if_connected(const port_t &from, const port_t &to) {
+  if (from.client != client_id && to.client != client_id) {
+    return false;
+  }
+  bool disconnected = false;
+  if (from.client == client_id) {
+    if (snd_seq_disconnect_to(seq, from.port, to.client, to.port) >= 0) {
+      DEBUG("Disconnected {} -> {}", from.to_string(), to.to_string());
+      disconnected = true;
+    }
+  }
+  if (to.client == client_id) {
+    if (snd_seq_disconnect_from(seq, to.port, from.client, from.port) >= 0) {
+      DEBUG("Disconnected {} -> {}", to.to_string(), from.to_string());
+      disconnected = true;
+    }
+  }
+  return disconnected;
+}
+
 /// List all devices
 uint8_t aseq_t::find_device(const std::string &name) {
   snd_seq_client_info_t *cinfo = nullptr;

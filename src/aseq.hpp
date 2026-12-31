@@ -154,6 +154,9 @@ public:
   /// Connect two ports
   connection_t connect(const port_t &from, const port_t &to);
   void disconnect(const port_t &from, const port_t &to);
+  /// Disconnect @a from -> @a to if that subscription exists, without logging
+  /// an error when it does not. Returns true if a connection was removed.
+  bool disconnect_if_connected(const port_t &from, const port_t &to);
   /// Disconnects everything from this port
   void disconnect_port(uint8_t port);
 

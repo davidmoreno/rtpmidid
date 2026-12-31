@@ -199,10 +199,58 @@ void test_web_http_routes_through_poller() {
   ASSERT_EQUAL(unauthorized.status, 401);
 }
 
+void test_web_device_commands_http() {
+  rtpmididns::settings.control_filename = "/tmp/rtpmidid-test-web-device.sock";
+  rtpmididns::settings.rawmidi.clear();
+  rtpmididns::settings_t::rawmidi_t raw;
+  raw.device = "/dev/null";
+  raw.name = "Web Rawmidi";
+  raw.local_udp_port = "0";
+  raw.remote_udp_port = "0";
+  rtpmididns::settings.rawmidi.push_back(raw);
+  auto port = find_free_port();
+  ASSERT_TRUE(port != 0);
+  auto router = std::make_shared<rtpmididns::midirouter_t>();
+  auto control = std::make_shared<rtpmididns::control_socket_t>();
+  control->router = router;
+  rtpmididns::web_api_t web(control, port, "127.0.0.1");
+
+  http_response_t export_response;
+  http_response_t list_exported;
+  http_response_t unexport_response;
+  http_response_t list_unexported;
+  std::atomic<bool> done{false};
+  std::thread client([&] {
+    export_response = http_request(port, "POST", "/api/v1/device/export",
+                                   "{\"id\":\"rawmidi:/dev/null\"}");
+    list_exported = http_request(port, "GET", "/api/v1/list?location=local");
+    unexport_response = http_request(port, "POST", "/api/v1/device/unexport",
+                                     "{\"id\":\"rawmidi:/dev/null\"}");
+    list_unexported = http_request(port, "GET", "/api/v1/list?location=local");
+    done = true;
+  });
+  pump_until([&] { return done.load(); });
+  client.join();
+
+  ASSERT_TRUE(done.load());
+  ASSERT_EQUAL(export_response.status, 200);
+  ASSERT_TRUE(export_response.body.find("\"ok\":true") != std::string::npos);
+  ASSERT_EQUAL(list_exported.status, 200);
+  ASSERT_TRUE(list_exported.body.find("Web Rawmidi") != std::string::npos);
+  ASSERT_TRUE(list_exported.body.find("\"exported\":true") !=
+              std::string::npos);
+  ASSERT_EQUAL(unexport_response.status, 200);
+  ASSERT_EQUAL(list_unexported.status, 200);
+  ASSERT_TRUE(list_unexported.body.find("\"exported\":false") !=
+              std::string::npos);
+  rtpmididns::settings.rawmidi.clear();
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_web_routes),
       TEST(test_web_http_routes_through_poller),
+      TEST(test_web_device_commands_http),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

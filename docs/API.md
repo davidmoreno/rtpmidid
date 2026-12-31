@@ -108,6 +108,44 @@ Both peers must exist. Returns `201` and the created edge.
 
 Removes one directed edge.
 
+### Device export/import
+
+`GET /api/v1/list` returns local (`location=local`) and network
+(`location=network`) device entries. Every entry includes `id`, `name`, `type`,
+`location`, `config`, `exported`, `imported`, `connected`, `status` and
+`peer_ids`.
+
+Local `alsa-seq` and `rawmidi` devices can be exported or unexported:
+
+```sh
+curl -u admin:rtpmidid -X POST http://127.0.0.1:5004/api/v1/device/export \
+  -H 'Content-Type: application/json' -d '{"id":"alsa-seq:128:0"}'
+curl -u admin:rtpmidid -X POST http://127.0.0.1:5004/api/v1/device/unexport \
+  -H 'Content-Type: application/json' -d '{"id":"alsa-seq:128:0"}'
+```
+
+`device.export` connects a local ALSA port to the configured Network Export
+peer (`local_alsa_multi_listener_t`) or creates the rawmidi + RTP-MIDI pair.
+`device.unexport` removes that connection/pair. Internal daemon ports, ALSA
+System ports, mDNS/rtpmidid servers and network entries are rejected.
+
+Network entries represent mDNS-discovered endpoints, configured `connect_to`
+endpoints and existing `local_alsa_listener_t` peers:
+
+- `discovered`: no matching local `local_alsa_listener_t` midipeer exists.
+- `available`: a local listener midipeer exists, but it has no router
+  connections.
+- `connected`: a local listener midipeer exists and has router connections
+  (normally a `network_rtpmidi_client_t` worker).
+
+`imported` is true for `available` and `connected`. The actions are
+`device.import` (`{"id":"..."}`) to create the local listener,
+`device.unimport` to remove it, and `device.disconnect` to drop the client and
+remove the local listener, returning the entry to `discovered`.
+
+These commands are also available over the Unix control socket because they are
+part of the shared command registry.
+
 ## Command routes / OpenAPI
 
 The control command catalogue is shared by the Unix socket and HTTP API. Each
@@ -123,9 +161,9 @@ used after enabling Swagger.
 
 The built-in minimal UI is served at `/ui/`. It shows the local **Export** tab
 (`location=local`) and network **Import** tab (`location=network`), with
-`/api/v1/list` entries including `id`, `name`, `type`, `location`, `config`,
-exported/imported state and connection status. The UI is vanilla HTML/CSS/JS
-and uses a dark navy, white and orange brutalist theme.
+buttons for export/unexport and import/unimport/disconnect backed by the
+`/api/v1/device/*` commands above. The UI is vanilla HTML/CSS/JS and uses a
+dark navy, white and orange brutalist theme.
 
 ## Scope
 

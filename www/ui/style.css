@@ -42,7 +42,12 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .device-config { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .badge { border: .12rem solid currentColor; padding: .35rem .55rem; font-size: .72rem; letter-spacing: .08em; white-space: nowrap; }
 .badge.yes { color: var(--ok); }
+.badge.available { color: var(--accent-2); }
 .badge.no { color: var(--muted); }
+.device-actions { display: flex; flex-direction: column; align-items: flex-end; gap: .45rem; }
+.action-button { background: var(--panel); color: var(--ink); border: .12rem solid var(--accent); padding: .35rem .55rem; font-size: .72rem; }
+.action-button:hover { background: var(--accent); color: var(--bg); }
+.action-button:disabled { opacity: .5; cursor: wait; }
 .raw-json { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: .12rem solid var(--line); padding: 1rem; color: var(--accent-2); }
 footer { display: flex; gap: 1rem; flex-wrap: wrap; padding: 1rem 1.25rem; border-top: .15rem solid var(--line); color: var(--muted); font-size: .75rem; justify-content: space-between; }
 @media (max-width: 800px) { .topbar { align-items: flex-start; flex-wrap: wrap; } nav { margin-left: 0; } .device { grid-template-columns: 1fr; } .badge { justify-self: start; } }

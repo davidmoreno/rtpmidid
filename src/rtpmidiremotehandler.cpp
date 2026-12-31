@@ -22,6 +22,7 @@
 #include "midirouter.hpp"
 #include "rtpmidid/mdns_rtpmidi.hpp"
 #include "settings.hpp"
+#include <algorithm>
 
 // Do nothing or redefine DEBUG0 to DEBUG
 #define DEBUG0(...)
@@ -114,6 +115,14 @@ void rtpmidi_remote_handler_t::remove_peer(const std::string &name,
     peers.erase(I);
     return;
   }
+}
+
+void rtpmidi_remote_handler_t::forget_peer(const midipeer_t *peer) {
+  peers.erase(std::remove_if(peers.begin(), peers.end(),
+                             [peer](const known_remote_peer_t &known) {
+                               return known.alsawaiter.get() == peer;
+                             }),
+              peers.end());
 }
 
 bool rtpmidi_remote_handler_t::check_if_add_peer(const std::string &name,

@@ -64,6 +64,41 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/CommandBody'}
       responses:
         '200': {description: Export created}
+  /api/v1/device/export:
+    post:
+      summary: Export a local alsa-seq or rawmidi device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device exported}
+        '404': {description: Unknown device}
+  /api/v1/device/unexport:
+    post:
+      summary: Unexport a local device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device unexported}
+        '404': {description: Unknown device}
+  /api/v1/device/import:
+    post:
+      summary: Import a discovered network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device imported}
+        '404': {description: Unknown device}
+  /api/v1/device/unimport:
+    post:
+      summary: Remove an imported available network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device unimported}
+        '404': {description: Unknown device}
+  /api/v1/device/disconnect:
+    post:
+      summary: Disconnect and remove an imported network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device disconnected}
+        '404': {description: Unknown device}
   /api/v1/help:
     post:
       summary: List control commands
@@ -156,6 +191,11 @@ components:
       content:
         application/json:
           schema: {type: object, required: [from, to], properties: {from: {type: integer}, to: {type: integer}}}
+    DeviceIdBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [id], properties: {id: {type: string}}}
   schemas:
     Device:
       type: object
@@ -169,4 +209,5 @@ components:
         exported: {type: boolean}
         imported: {type: boolean}
         connected: {type: boolean}
-        status: {type: string}
+        status: {type: string, enum: [available, exported, discovered, connected]}
+        peer_ids: {type: array, items: {type: integer}}

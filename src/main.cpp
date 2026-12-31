@@ -89,6 +89,7 @@ public:
           control, rtpmididns::settings.web_port,
           rtpmididns::settings.web_address);
     rtpmidi_remote_handler.emplace(router, aseq);
+    control->remote_handler = &*rtpmidi_remote_handler;
 
     setup_local_alsa_multilistener();
     setup_network_rtpmidi_multilistener();
