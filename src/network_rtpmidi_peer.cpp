@@ -17,7 +17,6 @@
  */
 
 #include "network_rtpmidi_peer.hpp"
-#include "json.hpp"
 #include "mididata.hpp"
 #include "midirouter.hpp"
 #include "rtpmidid/iobytes.hpp"
@@ -60,11 +59,11 @@ void network_rtpmidi_peer_t::send_midi(midipeer_id_t from,
   peer->send_midi(data, data.play_at);
 };
 
-json_t network_rtpmidi_peer_t::status() {
-  return json_t{
-      {"name", peer->remote_name}, //
-      {"peer", peer_status(*peer)},
-  };
+peer_status_t network_rtpmidi_peer_t::status() {
+  peer_status_t status;
+  status.name = peer->remote_name;
+  status.peer = peer_status(*peer);
+  return status;
 };
 
 } // namespace rtpmididns

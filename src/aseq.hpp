@@ -17,7 +17,7 @@
  */
 
 #pragma once
-#include "json_fwd.hpp"
+#include "peer_status_models.hpp"
 #include <alsa/asoundlib.h>
 #include <memory>
 #include <mididata.hpp>
@@ -149,7 +149,7 @@ public:
   void send_midi_to_port(uint8_t source_port, mididata_to_alsaevents_t &encoder,
                          const mididata_t &data, uint8_t dest_client,
                          uint8_t dest_port);
-  json_t playout_status();
+  playout_status_t playout_status();
 
 private:
   void send_midi_impl(uint8_t source_port, mididata_to_alsaevents_t &encoder,

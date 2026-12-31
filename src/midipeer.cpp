@@ -28,17 +28,18 @@ midipeer_t::~midipeer_t() {
     router->remove_peer(peer_id);
   }
 }
-json_t midipeer_t::command(const std::string &cmd, const json_t &data) {
+json::value_t midipeer_t::command(const std::string &cmd,
+                                  const json::value_t &data) {
   ERROR("Unknown command: {}", cmd);
   if (cmd == "help") {
-    return {json_t::object({})};
+    return json::value_t::object();
   }
   if (cmd == "status") {
-    return status();
+    return json::to_value(status());
   }
-  return json_t({
-      {"error", "Command not implemented"},
-  });
+  json::value_t result = json::value_t::object();
+  result["error"] = "Command not implemented";
+  return result;
 }
 } // namespace rtpmididns
 

@@ -18,11 +18,38 @@
 #pragma once
 
 #include "json.hpp"
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace rtpmididns {
 class control_socket_t;
+
+/// [[json]]
+struct connect_result_t {
+  std::optional<bool> ok;
+  std::optional<bool> already;
+  std::optional<std::string> name;
+  std::optional<std::string> hostname;
+  std::optional<std::string> port;
+  std::optional<std::string> error;
+};
+
+/// [[json]]
+struct export_help_t {
+  std::optional<std::string> device;
+  std::optional<std::string> name;
+  std::optional<std::string> local_udp_port;
+  std::optional<std::string> remote_udp_port;
+  std::optional<std::string> hostname;
+};
+
+/// [[json]]
+struct export_error_t {
+  std::string error;
+  export_help_t params;
+};
 
 struct parsed_rtpmidi_address_t {
   std::string hostname;
@@ -35,18 +62,27 @@ std::optional<parsed_rtpmidi_address_t>
 parse_rtpmidi_address(const std::string &input);
 
 /// Export/unexport local devices and import/disconnect network devices.
-json_t device_export(control_socket_t &control, const json_t &params);
-json_t device_unexport(control_socket_t &control, const json_t &params);
-json_t device_import(control_socket_t &control, const json_t &params);
-json_t device_remove_network_listener(control_socket_t &control,
-                                      const json_t &params);
+json::value_t device_export(control_socket_t &control,
+                            const json::value_t &params);
+json::value_t device_unexport(control_socket_t &control,
+                              const json::value_t &params);
+json::value_t device_import(control_socket_t &control,
+                            const json::value_t &params);
+json::value_t device_remove_network_listener(control_socket_t &control,
+                                             const json::value_t &params);
 
 /// Create (or reuse) the local ALSA listener that imports a remote RTP-MIDI
 /// endpoint.
-json_t connect_remote_peer(control_socket_t &control, const std::string &name,
-                           const std::string &hostname, const std::string &port,
-                           const std::string &local_udp_port);
+json::value_t connect_remote_peer(control_socket_t &control,
+                                  const std::string &name,
+                                  const std::string &hostname,
+                                  const std::string &port,
+                                  const std::string &local_udp_port);
 
 /// Implementation of the `export.rawmidi` command.
-json_t export_rawmidi(control_socket_t &control, const json_t &params);
+json::value_t export_rawmidi(control_socket_t &control,
+                             const json::value_t &params);
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "device_commands_json.hpp"

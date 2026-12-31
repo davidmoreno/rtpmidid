@@ -237,3 +237,25 @@ if (NOT LIBS_ONLY)
     target_include_directories(test_command_queue PUBLIC ${ALSA_INCLUDE_DIRS})
     target_compile_options(test_command_queue PUBLIC ${ALSA_CFLAGS_OTHER})
 endif (NOT LIBS_ONLY)
+
+add_executable(test_json
+    test_json.cpp test_utils.cpp
+)
+target_link_libraries(test_json -pthread rtpmidid-shared rtpmidid2-static)
+add_test(NAME test_json COMMAND test_json)
+target_link_libraries(test_json ${ALSA_LIBRARIES})
+target_link_libraries(test_json ${FMT_LIBRARIES})
+target_include_directories(test_json PUBLIC ${ALSA_INCLUDE_DIRS})
+target_compile_options(test_json PUBLIC ${ALSA_CFLAGS_OTHER})
+
+add_test(NAME test_json_generator
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/test_json_generator.py)
+
+get_directory_property(JSON_TEST_TARGETS DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                       BUILDSYSTEM_TARGETS)
+foreach(json_test_target IN LISTS JSON_TEST_TARGETS)
+  if(TARGET ${json_test_target})
+    add_dependencies(${json_test_target} rtpmidid_json_generated)
+  endif()
+endforeach()

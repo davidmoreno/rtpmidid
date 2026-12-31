@@ -12,13 +12,48 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace rtpmididns {
 class control_socket_t;
 
+/// [[json]]
+struct health_t {
+  std::string status;
+  std::string version;
+};
+
+/// [[json]]
+struct api_command_info_t {
+  std::string name;
+  std::string method;
+  std::string path;
+  std::string description;
+};
+
+/// [[json]]
+struct api_discovery_t {
+  std::string name;
+  std::vector<api_command_info_t> commands;
+  std::string openapi;
+  std::string ui;
+  std::optional<std::string> swagger;
+};
+
+/// [[json]]
+struct connections_entry_t {
+  uint32_t from = 0;
+  uint32_t to = 0;
+};
+
+/// [[json]]
+struct connections_response_t {
+  std::vector<connections_entry_t> connections;
+};
+
 struct web_reply_t {
   int status = 200;
-  json_t body;
+  json::value_t body;
 };
 
 class web_api_t {
@@ -54,6 +89,9 @@ public:
                     const std::string &body);
 
 private:
-  json_t connections() const;
+  json::value_t connections() const;
 };
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "web_json.hpp"

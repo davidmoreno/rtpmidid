@@ -19,7 +19,6 @@
 
 #include "aseq.hpp"
 #include "control_socket.hpp"
-#include "json_helpers.hpp"
 #include "local_alsa_listener.hpp"
 #include "local_alsa_multi_listener.hpp"
 #include "local_rawmidi_peer.hpp"
@@ -44,8 +43,8 @@ namespace rtpmididns {
 
 namespace {
 
-json_t peer_ids_json(const std::vector<peer_id_t> &ids) {
-  json_t result = json_t::array();
+std::vector<peer_id_t> peer_ids_vector(const std::vector<peer_id_t> &ids) {
+  std::vector<peer_id_t> result;
   std::set<peer_id_t> seen;
   for (auto id : ids) {
     if (seen.insert(id).second)
@@ -54,22 +53,28 @@ json_t peer_ids_json(const std::vector<peer_id_t> &ids) {
   return result;
 }
 
-json_t connection_info(const json_t &peer_info, peer_id_t peer_id,
-                       const std::string &peer_type,
-                       const std::string &owner_name) {
-  json_t connection = peer_info;
-  if (!connection.is_object())
-    return nullptr;
-  connection["peer_id"] = peer_id;
-  connection["peer_type"] = peer_type;
+peer_status_t connection_info(const rtp_peer_detail_t &detail,
+                              peer_id_t peer_id, const std::string &peer_type,
+                              const std::string &owner_name) {
+  peer_status_t connection;
+  connection.latency_ms = detail.latency_ms;
+  connection.status = detail.status;
+  connection.playout = detail.playout;
+  connection.rtp_output = detail.rtp_output;
+  connection.journal = detail.journal;
+  connection.local = detail.local;
+  connection.remote = detail.remote;
+  connection.peer_id = peer_id;
+  connection.peer_type = peer_type;
   if (!owner_name.empty())
-    connection["owner_name"] = owner_name;
+    connection.owner_name = owner_name;
   return connection;
 }
 
-json_t connections_for_peer_ids(control_socket_t &control,
-                                const std::vector<peer_id_t> &peer_ids) {
-  json_t connections = json_t::array();
+std::vector<peer_status_t>
+connections_for_peer_ids(control_socket_t &control,
+                         const std::vector<peer_id_t> &peer_ids) {
+  std::vector<peer_status_t> connections;
   std::set<peer_id_t> seen;
   for (auto peer_id : peer_ids) {
     if (!seen.insert(peer_id).second)
@@ -80,16 +85,14 @@ json_t connections_for_peer_ids(control_socket_t &control,
     try {
       auto status = peer->status();
       const std::string peer_type = peer->get_type();
-      const std::string owner_name = status.value("name", "");
-      if (status.contains("peer") && status["peer"].is_object()) {
+      const std::string owner_name = status.name.value_or("");
+      if (status.peer) {
         connections.push_back(
-            connection_info(status["peer"], peer_id, peer_type, owner_name));
-      } else if (status.contains("peers") && status["peers"].is_array()) {
-        for (const auto &peer_info : status["peers"]) {
-          if (peer_info.is_object())
-            connections.push_back(
-                connection_info(peer_info, peer_id, peer_type, owner_name));
-        }
+            connection_info(*status.peer, peer_id, peer_type, owner_name));
+      } else if (status.peers) {
+        for (const auto &peer_info : *status.peers)
+          connections.push_back(
+              connection_info(peer_info, peer_id, peer_type, owner_name));
       }
     } catch (const std::exception &) {
     }
@@ -112,16 +115,14 @@ bool is_exportable_alsa_client(const aseq_t *aseq, uint8_t client_id,
     return false;
   if (client_type == aseq_t::client_type_e::TYPE_SYSTEM)
     return false;
-  // Exclude ALSA clients created by rtpmidid itself (including announced
-  // RTP-MIDI / mDNS servers and other daemon instances).
   if (client_name.rfind("rtpmidid", 0) == 0 ||
       client_name.rfind("devel", 0) == 0)
     return false;
   return true;
 }
 
-json_t local_ip_addresses_json() {
-  json_t addresses = json_t::array();
+std::vector<std::string> local_ip_addresses() {
+  std::vector<std::string> addresses;
   struct ifaddrs *ifaddr = nullptr;
   if (getifaddrs(&ifaddr) == 0) {
     for (auto *ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
@@ -145,13 +146,13 @@ json_t local_ip_addresses_json() {
   return addresses;
 }
 
-json_t share_info_for_peer(control_socket_t &control, peer_id_t peer_id) {
+std::optional<share_info_t> share_info_for_peer(control_socket_t &control,
+                                                peer_id_t peer_id) {
   auto peer = control.router->get_peer_by_id(peer_id);
   auto *listener = dynamic_cast<network_rtpmidi_listener_t *>(peer.get());
   if (!listener)
-    return nullptr;
-  return json_t{{"addresses", local_ip_addresses_json()},
-                {"port", listener->server.port()}};
+    return std::nullopt;
+  return share_info_t{local_ip_addresses(), listener->server.port()};
 }
 
 struct alsa_export_info_t {
@@ -204,8 +205,26 @@ rawmidi_export_info_t rawmidi_export_info(control_socket_t &control,
   return info;
 }
 
-void update_network_entry(control_socket_t &control, json_t &entry) {
-  const std::string name = entry.value("name", "");
+void set_share(device_entry_t &entry, control_socket_t &control,
+               const alsa_export_info_t &export_info) {
+  if (export_info.exported) {
+    auto share = share_info_for_peer(control, export_info.network_peer_id);
+    if (share)
+      entry.share = *share;
+  }
+}
+
+void set_share(device_entry_t &entry, control_socket_t &control,
+               const rawmidi_export_info_t &export_info) {
+  if (export_info.exported) {
+    auto share = share_info_for_peer(control, export_info.network_peer_id);
+    if (share)
+      entry.share = *share;
+  }
+}
+
+void update_network_entry(control_socket_t &control, device_entry_t &entry) {
+  const std::string name = entry.name;
   const std::string hostname = config_string(entry, "hostname");
   const std::string port = config_string(entry, "port");
   auto listeners = matching_local_alsa_listeners(control, name, hostname, port);
@@ -219,38 +238,39 @@ void update_network_entry(control_socket_t &control, json_t &entry) {
       connected = true;
     }
   }
-  json_t local_info = nullptr;
+  bool have_local = false;
+  local_device_info_t info;
   for (auto *listener : listeners) {
-    if (local_info.is_null() && listener->aseq) {
-      local_info = json_t{
-          {"type", "alsa-seq"},
-          {"name", listener->remote_name},
-          {"client", listener->aseq->client_id},
-          {"port", listener->alsaport},
-          {"address",
-           FMT::format("{}:{}", listener->aseq->client_id, listener->alsaport)},
-      };
+    if (!have_local && listener->aseq) {
+      info.type = "alsa-seq";
+      info.name = listener->remote_name;
+      info.client = listener->aseq->client_id;
+      info.port = listener->alsaport;
+      info.address =
+          FMT::format("{}:{}", listener->aseq->client_id, listener->alsaport);
       if (!listener->local_name.empty())
-        local_info["connected_name"] = listener->local_name;
-      local_info["playout"] = listener->aseq->playout_status();
+        info.connected_name = listener->local_name;
+      info.playout = listener->aseq->playout_status();
+      have_local = true;
     }
   }
-  entry["imported"] = !listeners.empty();
-  entry["connected"] = connected;
-  entry["status"] = listeners.empty() ? "discovered"
-                                      : (connected ? "connected" : "available");
-  entry["peer_ids"] = peer_ids_json(peer_ids);
-  entry["local"] = local_info;
-  entry["connections"] = connections_for_peer_ids(control, peer_ids);
+  if (have_local)
+    entry.local = std::move(info);
+  entry.imported = !listeners.empty();
+  entry.connected = connected;
+  entry.status = listeners.empty() ? "discovered"
+                                   : (connected ? "connected" : "available");
+  entry.peer_ids = peer_ids_vector(peer_ids);
+  entry.connections = connections_for_peer_ids(control, peer_ids);
 }
 
-bool network_entry_exists(const std::vector<json_t> &entries,
+bool network_entry_exists(const std::vector<device_entry_t> &entries,
                           const std::string &name, const std::string &hostname,
                           const std::string &port) {
   for (const auto &entry : entries) {
-    if (entry.value("location", "") != "network")
+    if (entry.location != "network")
       continue;
-    if (entry.value("name", "") != name)
+    if (entry.name != name)
       continue;
     if (config_string(entry, "hostname") == hostname &&
         config_string(entry, "port") == port)
@@ -261,15 +281,31 @@ bool network_entry_exists(const std::vector<json_t> &entries,
 
 } // namespace
 
-std::string config_string(const json_t &entry, const char *key) {
-  if (!entry.is_object() || !entry.contains("config") ||
-      !entry["config"].is_object())
+std::string config_string(const device_entry_t &entry, const char *key) {
+  const auto &config = entry.config;
+  const std::string k = key;
+  if (k == "client")
+    return config.client ? std::to_string(*config.client) : "";
+  if (k == "port") {
+    if (!config.port)
+      return "";
+    if (auto *integer = std::get_if<int>(&*config.port))
+      return std::to_string(*integer);
+    if (auto *text = std::get_if<std::string>(&*config.port))
+      return *text;
     return "";
-  const auto &config = entry["config"];
-  auto it = config.find(key);
-  if (it == config.end())
-    return "";
-  return json_to_string(*it);
+  }
+  if (k == "device")
+    return config.device.value_or("");
+  if (k == "name")
+    return config.name.value_or("");
+  if (k == "hostname")
+    return config.hostname.value_or("");
+  if (k == "local_udp_port")
+    return config.local_udp_port.value_or("");
+  if (k == "remote_udp_port")
+    return config.remote_udp_port.value_or("");
+  return "";
 }
 
 bool peer_is_network(const midipeer_t *peer) {
@@ -366,7 +402,8 @@ bool rawmidi_is_exported(control_socket_t &control, const std::string &device) {
   return rawmidi_export_info(control, device).exported;
 }
 
-json_t list_devices(control_socket_t &control, const json_t &params) {
+std::vector<device_entry_t> list_devices(control_socket_t &control,
+                                         const json::value_t &params) {
   const std::string location = params.is_object()
                                    ? params.value("location", "local,network")
                                    : "local,network";
@@ -379,7 +416,7 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
     return type.empty() || type.find(candidate) != std::string::npos;
   };
 
-  std::vector<json_t> entries;
+  std::vector<device_entry_t> entries;
   if (want_local && control.aseq)
     control.aseq->for_devices([&](uint8_t client_id,
                                   const std::string &client_name,
@@ -387,31 +424,29 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
       if (!is_exportable_alsa_client(control.aseq.get(), client_id, client_name,
                                      client_type))
         return;
-      control.aseq->for_ports(client_id, [&](uint8_t port_id,
-                                             const std::string &port_name) {
-        if (!matches_type("alsa-seq"))
-          return;
-        auto name = aseq_join_names(client_name, port_name);
-        auto export_info = alsa_export_info(control, client_id, port_id);
-        auto connections =
-            connections_for_peer_ids(control, export_info.peer_ids);
-        entries.push_back(
-            {{"id", FMT::format("alsa-seq:{}:{}", client_id, port_id)},
-             {"name", name},
-             {"type", "alsa-seq"},
-             {"location", "local"},
-             {"config", {{"client", client_id}, {"port", port_id}}},
-             {"exported", export_info.exported},
-             {"imported", false},
-             {"connected", export_info.exported},
-             {"status", export_info.exported ? "exported" : "available"},
-             {"peer_ids", peer_ids_json(export_info.peer_ids)},
-             {"share",
-              export_info.exported
-                  ? share_info_for_peer(control, export_info.network_peer_id)
-                  : json_t(nullptr)},
-             {"connections", connections}});
-      });
+      control.aseq->for_ports(
+          client_id, [&](uint8_t port_id, const std::string &port_name) {
+            if (!matches_type("alsa-seq"))
+              return;
+            auto name = aseq_join_names(client_name, port_name);
+            auto export_info = alsa_export_info(control, client_id, port_id);
+            device_entry_t entry;
+            entry.id = FMT::format("alsa-seq:{}:{}", client_id, port_id);
+            entry.name = name;
+            entry.type = "alsa-seq";
+            entry.location = "local";
+            entry.config.client = client_id;
+            entry.config.port = static_cast<int>(port_id);
+            entry.exported = export_info.exported;
+            entry.imported = false;
+            entry.connected = export_info.exported;
+            entry.status = export_info.exported ? "exported" : "available";
+            entry.peer_ids = peer_ids_vector(export_info.peer_ids);
+            set_share(entry, control, export_info);
+            entry.connections =
+                connections_for_peer_ids(control, export_info.peer_ids);
+            entries.push_back(std::move(entry));
+          });
     });
 
   if (want_local) {
@@ -422,33 +457,29 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
       if (!seen_rawmidi.insert(raw.device).second)
         return;
       auto export_info = rawmidi_export_info(control, raw.device);
-      auto connections =
-          connections_for_peer_ids(control, export_info.peer_ids);
-      json_t config{{"device", raw.device}};
+      device_entry_t entry;
+      entry.id = FMT::format("rawmidi:{}", raw.device);
+      entry.name = raw.name.empty() ? raw.device : raw.name;
+      entry.type = "rawmidi";
+      entry.location = "local";
+      entry.config.device = raw.device;
       if (!raw.name.empty())
-        config["name"] = raw.name;
+        entry.config.name = raw.name;
       if (!raw.hostname.empty())
-        config["hostname"] = raw.hostname;
+        entry.config.hostname = raw.hostname;
       if (!raw.local_udp_port.empty())
-        config["local_udp_port"] = raw.local_udp_port;
+        entry.config.local_udp_port = raw.local_udp_port;
       if (!raw.remote_udp_port.empty())
-        config["remote_udp_port"] = raw.remote_udp_port;
-      entries.push_back(
-          {{"id", FMT::format("rawmidi:{}", raw.device)},
-           {"name", raw.name.empty() ? raw.device : raw.name},
-           {"type", "rawmidi"},
-           {"location", "local"},
-           {"config", config},
-           {"exported", export_info.exported},
-           {"imported", false},
-           {"connected", export_info.exported},
-           {"status", export_info.exported ? "exported" : "available"},
-           {"peer_ids", peer_ids_json(export_info.peer_ids)},
-           {"share",
-            export_info.exported
-                ? share_info_for_peer(control, export_info.network_peer_id)
-                : json_t(nullptr)},
-           {"connections", connections}});
+        entry.config.remote_udp_port = raw.remote_udp_port;
+      entry.exported = export_info.exported;
+      entry.imported = false;
+      entry.connected = export_info.exported;
+      entry.status = export_info.exported ? "exported" : "available";
+      entry.peer_ids = peer_ids_vector(export_info.peer_ids);
+      set_share(entry, control, export_info);
+      entry.connections =
+          connections_for_peer_ids(control, export_info.peer_ids);
+      entries.push_back(std::move(entry));
     };
     for (const auto &raw : settings.rawmidi)
       add_rawmidi(raw);
@@ -465,96 +496,95 @@ json_t list_devices(control_socket_t &control, const json_t &params) {
                                          remote.port, remote.name);
       if (!seen.insert(remote_id).second)
         continue;
-      entries.push_back(
-          {{"id", remote_id},
-           {"name", remote.name},
-           {"type", "rtpmidi"},
-           {"location", "network"},
-           {"config", {{"hostname", remote.address}, {"port", remote.port}}},
-           {"exported", false},
-           {"imported", false},
-           {"connected", false},
-           {"status", "discovered"},
-           {"peer_ids", json_t::array()}});
+      device_entry_t entry;
+      entry.id = remote_id;
+      entry.name = remote.name;
+      entry.type = "rtpmidi";
+      entry.location = "network";
+      entry.config.hostname = remote.address;
+      entry.config.port = remote.port;
+      entry.exported = false;
+      entry.imported = false;
+      entry.connected = false;
+      entry.status = "discovered";
+      entries.push_back(std::move(entry));
     }
   }
 
   if (want_network && matches_type("rtpmidi")) {
     for (const auto &connect : settings.connect_to) {
-      json_t config{{"hostname", connect.hostname}, {"port", connect.port}};
+      device_entry_t entry;
+      entry.id = FMT::format("connect:{}:{}", connect.hostname, connect.port);
+      entry.name = connect.name;
+      entry.type = "rtpmidi";
+      entry.location = "network";
+      entry.config.hostname = connect.hostname;
+      entry.config.port = connect.port;
       if (!connect.local_udp_port.empty())
-        config["local_udp_port"] = connect.local_udp_port;
-      entries.push_back(
-          {{"id", FMT::format("connect:{}:{}", connect.hostname, connect.port)},
-           {"name", connect.name},
-           {"type", "rtpmidi"},
-           {"location", "network"},
-           {"config", config},
-           {"exported", false},
-           {"imported", false},
-           {"connected", false},
-           {"status", "discovered"},
-           {"peer_ids", json_t::array()}});
+        entry.config.local_udp_port = connect.local_udp_port;
+      entry.exported = false;
+      entry.imported = false;
+      entry.connected = false;
+      entry.status = "discovered";
+      entries.push_back(std::move(entry));
     }
-    // Existing local_alsa_listener_t peers can remain after their mDNS
-    // announcement disappears or when they were created by `connect`/import.
-    // List them too so they can be managed from the API/UI.
     control.router->for_each_peer<local_alsa_listener_t>(
         [&](local_alsa_listener_t *listener) {
           if (listener->endpoints.empty()) {
             if (network_entry_exists(entries, listener->remote_name, "", ""))
               return;
-            entries.push_back(
-                {{"id", FMT::format("rtpmidi:::{}", listener->remote_name)},
-                 {"name", listener->remote_name},
-                 {"type", "rtpmidi"},
-                 {"location", "network"},
-                 {"config", {{"hostname", ""}, {"port", ""}}},
-                 {"exported", false},
-                 {"imported", false},
-                 {"connected", false},
-                 {"status", "discovered"},
-                 {"peer_ids", json_t::array()}});
+            device_entry_t entry;
+            entry.id = FMT::format("rtpmidi:::{}", listener->remote_name);
+            entry.name = listener->remote_name;
+            entry.type = "rtpmidi";
+            entry.location = "network";
+            entry.config.hostname = "";
+            entry.config.port = std::string();
+            entry.exported = false;
+            entry.imported = false;
+            entry.connected = false;
+            entry.status = "discovered";
+            entries.push_back(std::move(entry));
             return;
           }
           for (const auto &endpoint : listener->endpoints) {
             if (network_entry_exists(entries, listener->remote_name,
                                      endpoint.hostname, endpoint.port))
               continue;
-            entries.push_back(
-                {{"id", FMT::format("rtpmidi:{}:{}:{}", endpoint.hostname,
-                                    endpoint.port, listener->remote_name)},
-                 {"name", listener->remote_name},
-                 {"type", "rtpmidi"},
-                 {"location", "network"},
-                 {"config",
-                  {{"hostname", endpoint.hostname}, {"port", endpoint.port}}},
-                 {"exported", false},
-                 {"imported", false},
-                 {"connected", false},
-                 {"status", "discovered"},
-                 {"peer_ids", json_t::array()}});
+            device_entry_t entry;
+            entry.id = FMT::format("rtpmidi:{}:{}:{}", endpoint.hostname,
+                                   endpoint.port, listener->remote_name);
+            entry.name = listener->remote_name;
+            entry.type = "rtpmidi";
+            entry.location = "network";
+            entry.config.hostname = endpoint.hostname;
+            entry.config.port = endpoint.port;
+            entry.exported = false;
+            entry.imported = false;
+            entry.connected = false;
+            entry.status = "discovered";
+            entries.push_back(std::move(entry));
           }
         });
   }
 
   if (want_network) {
     for (auto &entry : entries) {
-      if (entry.value("location", "") == "network")
+      if (entry.location == "network")
         update_network_entry(control, entry);
     }
   }
 
-  return json_t(entries);
+  return entries;
 }
 
-std::optional<json_t> find_device_entry(control_socket_t &control,
-                                        const std::string &id) {
-  auto entries = list_devices(control, json_t{{"location", "local,network"}});
-  if (!entries.is_array())
-    return std::nullopt;
+std::optional<device_entry_t> find_device_entry(control_socket_t &control,
+                                                const std::string &id) {
+  json::value_t params = json::value_t::object();
+  params["location"] = "local,network";
+  auto entries = list_devices(control, params);
   for (const auto &entry : entries) {
-    if (entry.value("id", "") == id)
+    if (entry.id == id)
       return entry;
   }
   return std::nullopt;

@@ -75,7 +75,7 @@ public:
   void open();
   void close();
 
-  json_t status() override;
+  peer_status_t status() override;
   void send_midi(midipeer_id_t from, const mididata_t &) override;
   /// Write as much of write_buffer as the device takes, and retry later for the
   /// rest.

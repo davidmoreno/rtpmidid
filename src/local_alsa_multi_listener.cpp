@@ -19,7 +19,6 @@
 #include "local_alsa_multi_listener.hpp"
 #include "aseq.hpp"
 #include "factory.hpp"
-#include "json.hpp"
 #include "local_alsa_peer.hpp"
 #include "mididata.hpp"
 #include "midipeer.hpp"
@@ -164,24 +163,18 @@ void local_alsa_multi_listener_t::send_midi(midipeer_id_t from,
     }
   }
 }
-json_t local_alsa_multi_listener_t::status() {
-  json_t connections{};
+peer_status_t local_alsa_multi_listener_t::status() {
+  std::vector<alsa_connection_t> connections;
   for (auto &peer : aseqpeers) {
     auto port = peer.first;
-    auto to = peer.second;
-    connections.push_back({
-        //
-        {"alsa", FMT::format("{}:{}", port.client, port.port)},
-        {"local", to} //
-    });
+    connections.push_back(
+        {FMT::format("{}:{}", port.client, port.port), peer.second});
   }
-
-  return json_t{
-      {"name", name}, //
-      {"connections", connections},
-      {"playout", seq->playout_status()}
-      //
-  };
+  peer_status_t status;
+  status.name = name;
+  status.connections = std::move(connections);
+  status.playout = seq->playout_status();
+  return status;
 }
 
 } // namespace rtpmididns

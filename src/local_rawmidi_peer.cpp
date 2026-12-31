@@ -28,7 +28,6 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include "json.hpp"
 #include "local_rawmidi_peer.hpp"
 #include "mididata.hpp"
 #include "midirouter.hpp"
@@ -98,35 +97,29 @@ void local_rawmidi_peer_t::close() {
 
 local_rawmidi_peer_t::~local_rawmidi_peer_t() { close(); }
 
-json_t local_rawmidi_peer_t::status() {
+peer_status_t local_rawmidi_peer_t::status() {
   const auto now = now_local();
   execute_lateness_samples.prune(now);
   internal_lateness_samples.prune(now);
-  json_t j{
-      {"name", name},
-      {"device", device},
-      {"status", fd >= 0 ? "open" : "closed"},
-      {"playout",
-       {
-           {"executed_events", executed_events},
-           {"missed_deadlines", missed_deadlines},
-           {"max_missed_ms", max_missed_ms},
-           {"execute_lateness_p95_ms",
-            execute_lateness_samples.percentile_ms(0.95)},
-           {"execute_lateness_p99_ms",
-            execute_lateness_samples.percentile_ms(0.99)},
-           {"max_execute_lateness_ms", max_execute_lateness_ms},
-           {"internal_lateness_p95_ms",
-            internal_lateness_samples.percentile_ms(0.95)},
-           {"internal_lateness_p99_ms",
-            internal_lateness_samples.percentile_ms(0.99)},
-           {"max_internal_overhead_ms", max_internal_overhead_ms},
-           {"queue_depth", timed_queue.size()},
-           {"retry_backlog", write_buffer.size() - write_position},
-           {"late_writes", late_writes},
-       }} //
-  };
-  return j;
+  peer_status_t status;
+  status.name = name;
+  status.device = device;
+  status.status = fd >= 0 ? "open" : "closed";
+  playout_status_t p;
+  p.executed_events = executed_events;
+  p.missed_deadlines = missed_deadlines;
+  p.max_missed_ms = max_missed_ms;
+  p.execute_lateness_p95_ms = execute_lateness_samples.percentile_ms(0.95);
+  p.execute_lateness_p99_ms = execute_lateness_samples.percentile_ms(0.99);
+  p.max_execute_lateness_ms = max_execute_lateness_ms;
+  p.internal_lateness_p95_ms = internal_lateness_samples.percentile_ms(0.95);
+  p.internal_lateness_p99_ms = internal_lateness_samples.percentile_ms(0.99);
+  p.max_internal_overhead_ms = max_internal_overhead_ms;
+  p.queue_depth = static_cast<int>(timed_queue.size());
+  p.retry_backlog = static_cast<int>(write_buffer.size() - write_position);
+  p.late_writes = late_writes;
+  status.playout = std::move(p);
+  return status;
 }
 
 void local_rawmidi_peer_t::record_execution(local_time_t now,

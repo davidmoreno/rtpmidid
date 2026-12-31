@@ -19,6 +19,7 @@
 using namespace std::chrono_literals;
 
 namespace rtpmididns {
+using json_t = json::value_t;
 // NOLINTNEXTLINE
 settings_t settings;
 // NOLINTNEXTLINE
@@ -294,7 +295,8 @@ void test_network_import_states_and_disconnect() {
   ASSERT_TRUE(available.value("status", "") == "available");
   ASSERT_EQUAL(available["peer_ids"].size(), 1u);
 
-  auto listener_peer = router->get_peer_by_id(available["peer_ids"][0]);
+  auto listener_peer =
+      router->get_peer_by_id(available["peer_ids"][0].get<peer_id_t>());
   auto *listener = dynamic_cast<local_alsa_listener_t *>(listener_peer.get());
   ASSERT_TRUE(listener != nullptr);
   auto external_port = external->create_port("Net Client");

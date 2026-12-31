@@ -17,7 +17,6 @@
  */
 
 #include "network_rtpmidi_listener.hpp"
-#include "json.hpp"
 #include "mididata.hpp"
 #include "midipeer.hpp"
 #include "midirouter.hpp"
@@ -70,18 +69,16 @@ void network_rtpmidi_listener_t::send_midi(midipeer_id_t from,
   server.send_midi_to_all_peers(mididata, mididata.play_at);
 }
 
-json_t network_rtpmidi_listener_t::status() {
-  std::vector<json_t> peers;
+peer_status_t network_rtpmidi_listener_t::status() {
+  std::vector<rtp_peer_detail_t> peers;
   for (auto &peer : server.peers) {
     auto &peerpeer = peer.peer;
     peers.push_back(peer_status(*peerpeer));
   }
-  return json_t{
-      {"name", name_},         //
-      {"port", server.port()}, //
-      {"peers",                //
-       peers}
-      //
-  };
+  peer_status_t status;
+  status.name = name_;
+  status.port = server.port();
+  status.peers = std::move(peers);
+  return status;
 }
 } // namespace rtpmididns

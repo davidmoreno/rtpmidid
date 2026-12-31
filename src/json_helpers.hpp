@@ -23,8 +23,8 @@
 namespace rtpmididns {
 /// Return the scalar at @p key as a string, or @p def when missing or not a
 /// scalar.
-std::string maybe_string(const json_t &j, const char *key,
+std::string maybe_string(const json::value_t &j, const char *key,
                          const char *def = "");
 /// Convert a JSON scalar to a string; other JSON types become an empty string.
-std::string json_to_string(const json_t &value);
+std::string json_to_string(const json::value_t &value);
 } // namespace rtpmididns

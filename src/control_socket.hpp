@@ -32,6 +32,20 @@ class mdns_rtpmidi_t;
 namespace rtpmididns {
 class rtpmidi_remote_handler_t;
 
+/// [[json]]
+struct control_request_t {
+  std::optional<std::string> method;
+  std::optional<json::value_t> params;
+  std::optional<json::value_t> id;
+};
+
+/// [[json]]
+struct control_response_t {
+  json::value_t id = nullptr;
+  std::optional<json::value_t> result;
+  std::optional<std::string> error;
+};
+
 class control_socket_t {
   NON_COPYABLE_NOR_MOVABLE(control_socket_t)
 
@@ -68,3 +82,6 @@ public:
   std::string parse_command(const std::string &command);
 };
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "control_socket_json.hpp"

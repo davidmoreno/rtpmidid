@@ -19,24 +19,24 @@
 
 namespace rtpmididns {
 
-std::string maybe_string(const json_t &j, const char *key, const char *def) {
+std::string maybe_string(const json::value_t &j, const char *key,
+                         const char *def) {
   if (j.is_object()) {
-    auto it = j.find(key);
-    if (it != j.end()) {
-      if (it->is_string())
-        return it->get<std::string>();
-      if (it->is_number_integer())
-        return std::to_string(it->get<int64_t>());
-      if (it->is_number_unsigned())
-        return std::to_string(it->get<uint64_t>());
-      if (it->is_number_float())
-        return std::to_string(it->get<double>());
+    if (const auto *found = j.find(key)) {
+      if (found->is_string())
+        return found->get<std::string>();
+      if (found->is_number_integer())
+        return std::to_string(found->get<int64_t>());
+      if (found->is_number_unsigned())
+        return std::to_string(found->get<uint64_t>());
+      if (found->is_number_float())
+        return std::to_string(found->get<double>());
     }
   }
   return def;
 }
 
-std::string json_to_string(const json_t &value) {
+std::string json_to_string(const json::value_t &value) {
   if (value.is_string())
     return value.get<std::string>();
   if (value.is_number_integer())

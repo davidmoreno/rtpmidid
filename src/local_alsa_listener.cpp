@@ -19,7 +19,6 @@
 #include "local_alsa_listener.hpp"
 #include "aseq.hpp"
 #include "factory.hpp"
-#include "json.hpp"
 #include "local_alsa_peer.hpp"
 #include "mididata.hpp"
 #include "rtpmidid/iobytes.hpp"
@@ -183,33 +182,23 @@ void local_alsa_listener_t::send_midi(midipeer_id_t from,
   aseq->send_midi_to_subs(alsaport, mididata_encoder, data);
 }
 
-json_t local_alsa_listener_t::status() {
-  json_t jendpoints;
+peer_status_t local_alsa_listener_t::status() {
+  std::vector<listener_endpoint_t> jendpoints;
   for (auto &endpoint : endpoints) {
-    jendpoints.push_back(
-        json_t{{"hostname", endpoint.hostname}, {"port", endpoint.port}});
+    jendpoints.push_back({endpoint.hostname, endpoint.port});
   }
-  std::string status;
-  if (connection_count > 0)
-    status = "CONNECTED";
-  else
-    status = "WAITING";
-
-  return json_t{
-      //
-      {"name",
-       FMT::format("{} <-> {}", local_name == "" ? "[WATING]" : local_name,
-                   remote_name)},
-      {"endpoints", jendpoints},
-      {"connection_count", connection_count},
-      {"status", status},
-      {"playout", aseq->playout_status()}
-      //
-  };
+  peer_status_t status;
+  status.name = FMT::format(
+      "{} <-> {}", local_name == "" ? "[WATING]" : local_name, remote_name);
+  status.endpoints = std::move(jendpoints);
+  status.connection_count = connection_count;
+  status.status = connection_count > 0 ? "CONNECTED" : "WAITING";
+  status.playout = aseq->playout_status();
+  return status;
 }
 
-json_t local_alsa_listener_t::command(const std::string &cmd,
-                                      const json_t &data) {
+json::value_t local_alsa_listener_t::command(const std::string &cmd,
+                                             const json::value_t &data) {
   auto endpoint_args =
       [&]() -> std::optional<std::pair<std::string, std::string>> {
     if (!data.is_object() || !data.contains("hostname") ||
@@ -229,33 +218,45 @@ json_t local_alsa_listener_t::command(const std::string &cmd,
   };
   if (cmd == "add_endpoint") {
     auto args = endpoint_args();
-    if (!args)
-      return json_t{{"error", "Need hostname and port"}};
+    if (!args) {
+      json::value_t result = json::value_t::object();
+      result["error"] = "Need hostname and port";
+      return result;
+    }
     add_endpoint(args->first, args->second);
-    return json_t{"ok"};
+    return json::value_t("ok");
   }
   if (cmd == "remove_endpoint") {
     auto args = endpoint_args();
-    if (!args)
-      return json_t{{"error", "Need hostname and port"}};
+    if (!args) {
+      json::value_t result = json::value_t::object();
+      result["error"] = "Need hostname and port";
+      return result;
+    }
     std::string hostname = args->first;
     std::string port = args->second;
     auto old_size = endpoints.size();
     remove_endpoint(hostname, port);
     if (endpoints.size() != old_size) {
       DEBUG("Removed endpoint {}:{} from {}", hostname, port, remote_name);
-      return json_t{"ok"};
+      return json::value_t("ok");
     }
     ERROR("Tried to remove endpoint {}:{} but not found", hostname, port);
-    return json_t{"error", "Endpoint not found"};
+    json::value_t result = json::value_t::object();
+    result["error"] = "Endpoint not found";
+    return result;
   }
   if (cmd == "help") {
-    return json_t{{
-        {{"name", "add_endpoint"},
-         {"description", "Add an endpoint to connect to"}},
-        {{"name", "remove_endpoint"},
-         {"description", "Remove an endpoint to connect to"}},
-    }};
+    json::value_t result = json::value_t::array();
+    json::value_t add = json::value_t::object();
+    add["name"] = "add_endpoint";
+    add["description"] = "Add an endpoint to connect to";
+    result.push_back(add);
+    json::value_t remove = json::value_t::object();
+    remove["name"] = "remove_endpoint";
+    remove["description"] = "Remove an endpoint to connect to";
+    result.push_back(remove);
+    return result;
   }
 
   return midipeer_t::command(cmd, data);

@@ -17,8 +17,9 @@
  */
 
 #pragma once
-#include "../third_party/nlohmann/json_fwd.hpp"
 
 namespace rtpmididns {
-using json_t = ::nlohmann::json;
+namespace json {
+class value_t;
+}
 } // namespace rtpmididns

@@ -191,8 +191,9 @@ void test_rawmidi_timed_queue() {
   ASSERT_TRUE(std::equal(received.begin() + note_b.size(), received.end(),
                          note_a.begin()));
   auto status = peer.status();
-  ASSERT_EQUAL(status["playout"]["executed_events"].get<uint64_t>(), 2u);
-  ASSERT_EQUAL(status["playout"]["queue_depth"].get<size_t>(), 0u);
+  ASSERT_TRUE(status.playout.has_value());
+  ASSERT_EQUAL(status.playout->executed_events.value_or(0), 2u);
+  ASSERT_EQUAL(status.playout->queue_depth.value_or(-1), 0);
 
   // Equal deadlines keep the insertion order (stable tie-breaker).
   const auto same_time = rtpmidid::now_local() + std::chrono::milliseconds(60);
@@ -310,7 +311,7 @@ void test_rawmidi_rejects_non_rawmidi_paths() {
   }
   // Well-formed rawmidi paths are accepted even if the device is absent.
   local_rawmidi_peer_t peer("test", "/dev/snd/midiC12D3");
-  ASSERT_TRUE(peer.status()["status"] == "closed");
+  ASSERT_TRUE(peer.status().status.value_or("") == "closed");
 }
 
 int main(int argc, char **argv) {
