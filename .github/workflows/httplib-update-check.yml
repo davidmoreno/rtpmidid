@@ -1,0 +1,66 @@
+name: cpp-httplib update check
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for a newer cpp-httplib release
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          result=$(python3 scripts/update-httplib.py check --json)
+          status=$?
+          set -e
+          if [ "$status" -ge 2 ] || [ -z "$result" ]; then
+            echo "cpp-httplib update check failed (exit $status)" >&2
+            exit 1
+          fi
+          echo "$result"
+          python3 - "$result" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          data = json.loads(sys.argv[1])
+          print(f"vendored={data['vendored']}")
+          print(f"latest={data['latest']}")
+          print(f"latest_tag={data['latest_tag']}")
+          print(f"update_available={'true' if data['update_available'] else 'false'}")
+          PY
+      - name: Open issue when an update is available
+        if: steps.check.outputs.update_available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="Update cpp-httplib to ${{ steps.check.outputs.latest }}"
+          existing=$(gh issue list --state open --limit 100 --json title,number \
+            | ISSUE_TITLE="$title" python3 -c 'import json, os, sys; issues = json.load(sys.stdin); print(next((str(i["number"]) for i in issues if i["title"] == os.environ["ISSUE_TITLE"]), ""))')
+          if [ -n "$existing" ]; then
+            echo "Existing issue #$existing already tracks $title"
+            exit 0
+          fi
+          cat > /tmp/httplib-issue.md <<EOF
+          Upstream [cpp-httplib](https://github.com/yhirose/cpp-httplib/releases/tag/${{ steps.check.outputs.latest_tag }}) has a newer release.
+
+          - Vendored: \`${{ steps.check.outputs.vendored }}\`
+          - Latest: \`${{ steps.check.outputs.latest }}\`
+
+          Update locally with:
+
+          \`\`\`sh
+          python3 scripts/update-httplib.py update --tag ${{ steps.check.outputs.latest_tag }}
+          \`\`\`
+
+          Then run the tests and review upstream release notes for breaking changes.
+          EOF
+          gh issue create --title "$title" --body-file /tmp/httplib-issue.md

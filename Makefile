@@ -47,6 +47,8 @@ help:
 	@echo " packages  -- Build main rtpmidid packages (DEB, RPM, MPC) in Docker containers"
 	@echo " packages-extras -- Build packages including libraries, dbgsyms and source RPMs"
 	@echo " test      -- Runs all test"
+	@echo " check-httplib-update -- Checks GitHub for a newer vendored cpp-httplib"
+	@echo " update-httplib -- Downloads and vendors the latest cpp-httplib"
 	@echo " test-no-journaling -- Runs tests with journaling compiled out"
 	@echo " fuzz      -- Alias for fuzz-libfuzzer"
 	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
@@ -141,6 +143,13 @@ openapi:
 	@if command -v xdg-open >/dev/null 2>&1; then \
 	  xdg-open "http://127.0.0.1:${PORT}/swagger/" >/dev/null 2>&1 || true; \
 	fi
+
+.PHONY: check-httplib-update update-httplib
+check-httplib-update:
+	python3 scripts/update-httplib.py check
+
+update-httplib:
+	python3 scripts/update-httplib.py update
 
 .PHONY: setup
 setup:
