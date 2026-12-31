@@ -1,0 +1,293 @@
+openapi: 3.1.0
+info:
+  title: rtpmidid management API
+  version: 1.0.0
+  description: REST/JSON management API for the rtpmidid daemon. Commands are derived from the shared control command registry.
+servers:
+  - url: http://127.0.0.1:5004
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check
+      responses:
+        '200': {description: Daemon is alive}
+  /api/v1:
+    get:
+      summary: API and command discovery
+      responses:
+        '200': {description: Available command routes}
+  /api/v1/status:
+    get:
+      summary: Return daemon status
+      responses:
+        '200': {description: Daemon status}
+  /api/v1/connect:
+    post:
+      summary: Import a remote RTP-MIDI peer by IP or IP:port
+      requestBody: {$ref: '#/components/requestBodies/DeviceAddressBody'}
+      responses:
+        '200': {description: Peer imported}
+        '400': {description: Invalid address}
+  /api/v1/router/create:
+    post:
+      summary: Create a peer
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Peer created}
+  /api/v1/router/connect:
+    post:
+      summary: Connect two router peers
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Connected}
+  /api/v1/router/disconnect:
+    post:
+      summary: Disconnect two router peers
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Disconnected}
+  /api/v1/router/remove:
+    post:
+      summary: Remove a router peer
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Removed}
+  /api/v1/mdns/remove:
+    post:
+      summary: Remove an mDNS announcement
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Removed}
+  /api/v1/export/rawmidi:
+    post:
+      summary: Export a rawmidi device
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Export created}
+  /api/v1/device/export:
+    post:
+      summary: Export a local alsa-seq or rawmidi device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device exported}
+        '404': {description: Unknown device}
+  /api/v1/device/unexport:
+    post:
+      summary: Unexport a local device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device unexported}
+        '404': {description: Unknown device}
+  /api/v1/device/import:
+    post:
+      summary: Import a discovered network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device imported}
+        '404': {description: Unknown device}
+  /api/v1/device/unimport:
+    post:
+      summary: Remove an imported available network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device unimported}
+        '404': {description: Unknown device}
+  /api/v1/device/disconnect:
+    post:
+      summary: Disconnect and remove an imported network device
+      requestBody: {$ref: '#/components/requestBodies/DeviceIdBody'}
+      responses:
+        '200': {description: Device disconnected}
+        '404': {description: Unknown device}
+  /api/v1/help:
+    get:
+      summary: List control commands
+      responses:
+        '200': {description: Command list}
+  /api/v1/list:
+    get:
+      summary: List local or network MIDI devices
+      parameters:
+        - {name: location, in: query, schema: {type: string, enum: [local, network, all]}}
+        - {name: type, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Device list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Device'}
+  /api/v1/peers:
+    get:
+      summary: List router peers
+      responses: {'200': {description: Peer status}}
+    post:
+      summary: Create a peer
+      requestBody: {$ref: '#/components/requestBodies/PeerBody'}
+      responses: {'201': {description: Peer created}}
+  /api/v1/peers/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    get:
+      summary: Get a peer
+      responses: {'200': {description: Peer status}, '404': {description: Not found}}
+    delete:
+      summary: Remove a peer
+      responses: {'200': {description: Removed}}
+  /api/v1/connections:
+    get:
+      summary: List router connections
+      responses: {'200': {description: Connections}}
+    post:
+      summary: Create a directed router connection
+      requestBody: {$ref: '#/components/requestBodies/ConnectionBody'}
+      responses: {'201': {description: Connected}}
+  /api/v1/connections/{from}/{to}:
+    parameters:
+      - {name: from, in: path, required: true, schema: {type: integer}}
+      - {name: to, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: Remove a directed router connection
+      responses: {'200': {description: Disconnected}}
+  /api/v1/peer/{id}/{command}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: command, in: path, required: true, schema: {type: string}}
+    post:
+      summary: Run a peer command
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses: {'200': {description: Peer command result}}
+  /api/v1/alsa/list:
+    get:
+      summary: List ALSA sequencer clients, ports, capabilities and connections
+      responses:
+        '200':
+          description: ALSA sequencer inventory
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlsaListing'}
+  /api/v1/alsa/connect:
+    post:
+      summary: Connect two ALSA sequencer ports
+      description: Connects from -> to and, when bidirectional is true (default), to -> from as well. Each direction is attempted independently and reported in results.
+      requestBody: {$ref: '#/components/requestBodies/AlsaConnectionBody'}
+      responses:
+        '200': {description: Connection result with per-direction results and optional warnings}
+        '400': {description: Invalid address or no direction could be connected}
+  /api/v1/alsa/disconnect:
+    post:
+      summary: Disconnect two ALSA sequencer ports
+      description: Disconnects from -> to and, when bidirectional is true (default), to -> from as well.
+      requestBody: {$ref: '#/components/requestBodies/AlsaConnectionBody'}
+      responses:
+        '200': {description: Disconnection result with per-direction results}
+        '400': {description: Invalid address or disconnection error}
+components:
+  requestBodies:
+    CommandBody:
+      required: false
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: true}
+    PeerBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: true}
+    ConnectionBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [from, to], properties: {from: {type: integer}, to: {type: integer}}}
+    DeviceIdBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [id], properties: {id: {type: string}}}
+    DeviceAddressBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [address], properties: {address: {type: string}}}
+    AlsaConnectionBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [from, to]
+            properties:
+              from: {type: string, description: "Source ALSA address CLIENT:PORT"}
+              to: {type: string, description: "Destination ALSA address CLIENT:PORT"}
+              bidirectional: {type: boolean, default: true, description: "Also connect the reverse direction"}
+  schemas:
+    AlsaPort:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        address: {type: string}
+        capabilities:
+          type: object
+          properties:
+            read: {type: boolean}
+            write: {type: boolean}
+            subs_read: {type: boolean}
+            subs_write: {type: boolean}
+        connections:
+          type: object
+          properties:
+            to: {type: array, items: {type: string}}
+            from: {type: array, items: {type: string}}
+        daemon: {type: boolean}
+        role: {type: string, enum: [network_export, remote_peer, remote_client, internal]}
+        role_name: {type: string}
+    AlsaListing:
+      type: object
+      properties:
+        daemon_client: {type: integer}
+        clients:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer}
+              name: {type: string}
+              type: {type: string}
+              daemon: {type: boolean}
+              ports:
+                type: array
+                items: {$ref: '#/components/schemas/AlsaPort'}
+    Device:
+      type: object
+      required: [id, name, type, location, config, exported, imported, connected, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {type: string, enum: [alsa-seq, rawmidi, rtpmidi]}
+        location: {type: string, enum: [local, network]}
+        config: {type: object, additionalProperties: true}
+        exported: {type: boolean}
+        imported: {type: boolean}
+        connected: {type: boolean}
+        status: {type: string, enum: [available, exported, discovered, connected]}
+        peer_ids: {type: array, items: {type: integer}}
+        share:
+          type: [object, 'null']
+          properties:
+            addresses: {type: array, items: {type: string}}
+            port: {type: integer}
+        local:
+          type: [object, 'null']
+          properties:
+            type: {type: string}
+            name: {type: string}
+            client: {type: integer}
+            port: {type: integer}
+            address: {type: string}
+            connected_name: {type: string}
+            playout: {type: object, additionalProperties: true}
+        connections:
+          type: array
+          items: {type: object, additionalProperties: true}

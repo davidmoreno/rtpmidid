@@ -17,7 +17,7 @@ Type=simple
 User=root
 Group=root
 Environment=LD_LIBRARY_PATH=@PREFIX@/lib
-ExecStart=@PREFIX@/bin/rtpmidid --ini=@PREFIX@/etc/rtpmidid.ini
+ExecStart=@PREFIX@/bin/rtpmidid --ini=@PREFIX@/etc/rtpmidid.ini --web-root=@PREFIX@/share/rtpmidid
 Restart=always
 RestartSec=2
 RuntimeDirectory=rtpmidid

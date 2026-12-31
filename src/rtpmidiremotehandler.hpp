@@ -60,5 +60,8 @@ public:
 
   bool check_if_add_peer(const std::string &name, const std::string &hostname,
                          const std::string &port);
+  /// Stop tracking a local_alsa_listener_t without touching the router. Used
+  /// when the user unimports/disconnects the peer manually.
+  void forget_peer(const midipeer_t *peer);
 };
 } // namespace rtpmididns

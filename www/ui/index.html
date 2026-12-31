@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rtpmidid // control</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">RTPMIDID<span>/</span>CONTROL <span id="version" class="version"></span></div>
+    <nav>
+      <button class="nav-button active" data-tab="export">EXPORT</button>
+      <button class="nav-button" data-tab="import">IMPORT</button>
+    </nav>
+    <button id="refresh" class="refresh">REFRESH</button>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="kicker">MIDI OVER NETWORK // DEVICE CONTROL</p>
+      <h1 id="title">LOCAL DEVICES</h1>
+      <p id="subtitle" class="muted">Local devices can be exported and unexported; network endpoints can be discovered, available or connected.</p>
+    </section>
+    <section id="status-line" class="status-line" aria-live="polite"></section>
+    <section id="error-panel" class="error-panel" role="alert" hidden>
+      <div class="error-head">
+        <div class="error-status" id="error-status">ERROR</div>
+        <button id="error-dismiss" class="error-dismiss" type="button">DISMISS</button>
+      </div>
+      <div class="error-detail" id="error-detail"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div class="panel-title" id="panel-title">EXPORT CANDIDATES</div>
+        <button id="json-toggle" class="small-button">RAW JSON</button>
+      </div>
+      <div id="device-list" class="device-list"><p class="muted">Loading...</p></div>
+      <form id="manual-import-form" class="manual-import" hidden>
+        <label class="manual-label" for="manual-import-address">IMPORT RTP-MIDI BY IP OR IP:PORT</label>
+        <input id="manual-import-address" class="manual-input" type="text"
+               placeholder="192.168.1.20 or 192.168.1.20:5004" autocomplete="off" spellcheck="false">
+        <button class="action-button" type="submit">IMPORT</button>
+      </form>
+      <pre id="raw-json" class="raw-json" hidden></pre>
+    </section>
+  </main>
+  <footer>
+    <span>API: /api/v1/*</span>
+    <span class="footer-links">
+      <a href="/openapi.yaml" download="openapi.yaml">OPENAPI: /openapi.yaml</a>
+      <a id="api-docs-link" href="/swagger/" target="_blank" rel="noopener noreferrer" hidden>API DOCS</a>
+    </span>
+    <span>RTP-MIDI // UNIX SOCKET // HTTP</span>
+  </footer>
+  <div id="alsa-modal" class="modal-backdrop" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="alsa-modal-title">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="alsa-modal-title">ALSA SEQUENCER CONNECTIONS</div>
+          <div class="modal-device" id="alsa-modal-device"></div>
+        </div>
+        <button id="alsa-modal-close" class="action-button" type="button">CLOSE</button>
+      </div>
+      <p class="modal-help">Connect the selected imported peer local ALSA port to another ALSA sequencer port, in both directions where the ports allow it (equivalent to <code>aconnect SRC DST; aconnect DST SRC</code>).</p>
+      <div id="alsa-modal-status" class="modal-status" aria-live="polite"></div>
+      <div id="alsa-ports" class="alsa-ports"><p class="muted">Loading ALSA sequencer ports...</p></div>
+    </div>
+  </div>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

@@ -206,4 +206,34 @@ if (NOT LIBS_ONLY)
     target_link_libraries(test_settings ${FMT_LIBRARIES})
     target_include_directories(test_settings PUBLIC ${ALSA_INCLUDE_DIRS})
     target_compile_options(test_settings PUBLIC ${ALSA_CFLAGS_OTHER})
+
+    add_executable(test_web
+        test_web.cpp
+    )
+    target_link_libraries(test_web -pthread rtpmidid-shared rtpmidid2-static)
+    add_test(NAME test_web COMMAND test_web)
+    target_link_libraries(test_web ${ALSA_LIBRARIES})
+    target_link_libraries(test_web ${FMT_LIBRARIES})
+    target_include_directories(test_web PUBLIC ${ALSA_INCLUDE_DIRS})
+    target_compile_options(test_web PUBLIC ${ALSA_CFLAGS_OTHER})
+
+    add_executable(test_devices
+        test_devices.cpp test_utils.cpp
+    )
+    target_link_libraries(test_devices -pthread rtpmidid-shared rtpmidid2-static)
+    add_test(NAME test_devices COMMAND test_devices)
+    target_link_libraries(test_devices ${ALSA_LIBRARIES})
+    target_link_libraries(test_devices ${FMT_LIBRARIES})
+    target_include_directories(test_devices PUBLIC ${ALSA_INCLUDE_DIRS})
+    target_compile_options(test_devices PUBLIC ${ALSA_CFLAGS_OTHER})
+
+    add_executable(test_command_queue
+        test_command_queue.cpp test_utils.cpp
+    )
+    target_link_libraries(test_command_queue -pthread rtpmidid-shared rtpmidid2-static)
+    add_test(NAME test_command_queue COMMAND test_command_queue)
+    target_link_libraries(test_command_queue ${ALSA_LIBRARIES})
+    target_link_libraries(test_command_queue ${FMT_LIBRARIES})
+    target_include_directories(test_command_queue PUBLIC ${ALSA_INCLUDE_DIRS})
+    target_compile_options(test_command_queue PUBLIC ${ALSA_CFLAGS_OTHER})
 endif (NOT LIBS_ONLY)

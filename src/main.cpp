@@ -29,6 +29,7 @@
 #include "rtpmidid/poller.hpp"
 #include "rtpmidiremotehandler.hpp"
 #include "settings.hpp"
+#include "web.hpp"
 #include <chrono>
 #include <signal.h>
 #include <unistd.h>
@@ -63,7 +64,8 @@ protected:
   std::shared_ptr<rtpmididns::midirouter_t> router;
   std::shared_ptr<rtpmididns::aseq_t> aseq;
   std::optional<rtpmididns::HwAutoAnnounce> hwautoannounce;
-  rtpmididns::control_socket_t control;
+  std::shared_ptr<rtpmididns::control_socket_t> control;
+  std::unique_ptr<rtpmididns::web_api_t> web;
   std::optional<rtpmididns::rtpmidi_remote_handler_t> rtpmidi_remote_handler;
 
 public:
@@ -78,10 +80,16 @@ public:
           rtpmididns::settings.rtpmidi_discover.address_from_mdns;
     }
     router = std::make_shared<rtpmididns::midirouter_t>();
-    control.router = router;
-    control.aseq = aseq;
-    control.mdns = rtpmididns::mdns;
+    control = std::make_shared<rtpmididns::control_socket_t>();
+    control->router = router;
+    control->aseq = aseq;
+    control->mdns = rtpmididns::mdns;
+    if (rtpmididns::settings.web_port != 0)
+      web = std::make_unique<rtpmididns::web_api_t>(
+          control, rtpmididns::settings.web_port,
+          rtpmididns::settings.web_address);
     rtpmidi_remote_handler.emplace(router, aseq);
+    control->remote_handler = &*rtpmidi_remote_handler;
 
     setup_local_alsa_multilistener();
     setup_network_rtpmidi_multilistener();

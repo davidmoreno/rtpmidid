@@ -1,6 +1,7 @@
 build
 .*
 !.gitignore
+!.github/
 dump.*
 !.clang-format
 packaging/dist/

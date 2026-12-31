@@ -91,7 +91,7 @@ source_key() {
     LC_ALL=C sort | tr '\n' ' ')
   {
     echo "$CACHE_VERSION $DEB_ARCH $dep_versions"
-    (cd "$SRC" && find CMakeLists.txt src lib include third_party -type f 2>/dev/null |
+    (cd "$SRC" && find CMakeLists.txt src lib include third_party www -type f 2>/dev/null |
       LC_ALL=C sort | xargs sha256sum)
   } | sha256sum | cut -c1-16
 }
@@ -171,7 +171,8 @@ build_payload() { # $1 = destination payload directory
   [ -x "$daemon" ] || die "the build did not produce $daemon"
 
   rm -rf "$dest"
-  mkdir -p "$dest/bin" "$dest/lib"
+  mkdir -p "$dest/bin" "$dest/lib" "$dest/share/rtpmidid"
+  cp -a "$SRC/www/." "$dest/share/rtpmidid/"
   install -m 755 "$daemon" "$dest/bin/rtpmidid"
   install -m 755 /usr/sbin/avahi-daemon "$dest/bin/avahi-daemon"
 
@@ -230,10 +231,11 @@ check_max GLIBCXX "$(max_version "$PAYLOAD" GLIBCXX_)" 3.4.32
 PKG=$OUT/rtpmidid-$VERSION-mpc-$MPC_ARCH
 rm -rf "$PKG"
 mkdir -p "$PKG/payload/bin" "$PKG/payload/lib" "$PKG/payload/etc" \
-  "$PKG/payload/services"
+  "$PKG/payload/services" "$PKG/payload/share"
 
 cp -a "$PAYLOAD/bin/." "$PKG/payload/bin/"
 cp -a "$PAYLOAD/lib/." "$PKG/payload/lib/"
+cp -a "$PAYLOAD/share/." "$PKG/payload/share/"
 install -m 644 "$MPC_SRC/rtpmidid.ini" "$PKG/payload/etc/rtpmidid.ini"
 install -m 644 "$MPC_SRC/avahi-daemon.conf" "$PKG/payload/etc/avahi-daemon.conf"
 cp -a "$MPC_SRC/services/." "$PKG/payload/services/"

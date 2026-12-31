@@ -21,6 +21,7 @@
 #include "formatterhelper.hpp"
 #include <array>
 #include <iostream>
+#include <mutex>
 #include <string>
 
 namespace rtpmidid {
@@ -42,21 +43,29 @@ class logger_t {
   buffer_t buffer;
   logger_level_t current_log_level = logger_level_t::INFO;
   bool logging_enabled = true;
+  // The daemon logs from both the poller and the HTTP worker thread; a shared
+  // preallocated buffer is not reentrant, so serialize whole log lines.
+  std::mutex log_mutex;
 
 public:
   buffer_t::iterator log_preamble(logger_level_t level, const char *filename,
                                   int lineno);
   void log_postamble(buffer_t::iterator it);
   void set_log_level(logger_level_t level) {
+    std::lock_guard lock(log_mutex);
     current_log_level = level;
     logging_enabled = true;
   }
   /// Silence all log output (used by fuzzers). set_log_level() re-enables it.
-  void disable() { logging_enabled = false; }
+  void disable() {
+    std::lock_guard lock(log_mutex);
+    logging_enabled = false;
+  }
 
   template <typename... Args>
-  constexpr void log(logger_level_t level, const char *filename, int lineno,
-                     FMT::format_string<Args...> message, Args... args) {
+  void log(logger_level_t level, const char *filename, int lineno,
+           FMT::format_string<Args...> message, Args... args) {
+    std::lock_guard lock(log_mutex);
     // Runtime filtering: only log if level is at or above current_log_level
     if (!logging_enabled || level < current_log_level) {
       return;

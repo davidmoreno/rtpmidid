@@ -1,6 +1,6 @@
 # Bounded-latency implementation contract
 
-Status: **implemented** (branch `bounded-latency`). This is the C++ design
+Status: **implemented** (on `master`). This is the C++ design
 contract that follows the experiments and the design notes in
 [`bounded-latency.md`](bounded-latency.md). Where the two documents differ,
 this one wins: scheduling deadlines are fixed at ingress and executed by the

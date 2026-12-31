@@ -74,6 +74,20 @@ static size_t parse_ini_size(const std::string &filename, int lineno,
   }
 }
 
+static uint16_t parse_ini_port(const std::string &filename, int lineno,
+                               const std::string &value) {
+  try {
+    size_t used = 0;
+    auto number = std::stoul(value, &used);
+    if (used != value.size() || number > 65535) {
+      throw std::invalid_argument("invalid port");
+    }
+    return static_cast<uint16_t>(number);
+  } catch (const std::exception &) {
+    throw rtpmidid::ini_exception(filename, lineno, "Invalid port: {}", value);
+  }
+}
+
 static size_t parse_ini_count(const std::string &filename, int lineno,
                               const std::string &value) {
   try {
@@ -158,6 +172,9 @@ void IniReader::parse_line(const std::string &origline) {
       } else if (section == "rawmidi") {
         settings->rawmidi.emplace_back();
         rawmidi = settings->rawmidi.data() + settings->rawmidi.size() - 1;
+      } else if (section == "web.user") {
+        settings->web_users.emplace_back();
+        web_user = settings->web_users.data() + settings->web_users.size() - 1;
       } else {
         throw rtpmidid::exception("Invalid section: {}", section);
       }
@@ -197,6 +214,16 @@ void IniReader::parse_line(const std::string &origline) {
       settings->alsa_name = value;
     } else if (key == "control") {
       settings->control_filename = value;
+    } else if (key == "control_group") {
+      settings->control_group = value;
+    } else if (key == "web_port") {
+      settings->web_port = parse_ini_port(filename, lineno, value);
+    } else if (key == "web_address") {
+      settings->web_address = value;
+    } else if (key == "web_root") {
+      settings->web_root = value;
+    } else if (key == "web_swagger") {
+      settings->web_swagger = value == "true" || value == "1";
     } else if (key == "log_level") {
       settings->log_level = rtpmidid::str_to_log_level(value);
     } else if (key == "max_sysex_bytes") {
@@ -337,6 +364,19 @@ void IniReader::parse_line(const std::string &origline) {
       rawmidi->remote_udp_port = value;
     } else if (key == "local_udp_port") {
       rawmidi->local_udp_port = value;
+    } else {
+      throw rtpmidid::ini_exception(filename, lineno, "Invalid key: {}", key);
+    }
+  } else if (section == "web.user") {
+    if (key == "username") {
+      web_user->username = value;
+    } else if (key == "password") {
+      if (value.rfind("sha256:", 0) != 0) {
+        WARNING("Web user '{}' uses a clear-text password in {}:{}; "
+                "use sha256:NONCE:SHACODE instead",
+                web_user->username, filename, lineno);
+      }
+      web_user->password = value;
     } else {
       throw rtpmidid::ini_exception(filename, lineno, "Invalid key: {}", key);
     }

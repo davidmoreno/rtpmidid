@@ -29,6 +29,35 @@ struct settings_t {
   std::string alsa_name = "rtpmidid";
   bool alsa_network = true;
   std::string control_filename = "/var/run/rtpmidid/control.sock";
+  /// Group that gets read/write access to the control socket. The socket is
+  /// mode 0660; the daemon owner always has access, and members of this group
+  /// can use the CLI/control protocol.
+  std::string control_group = "audio";
+  /// HTTP API listen port; 0 disables it. TCP can share the RTP-MIDI port
+  /// number, so 5004 is a safe default.
+  uint16_t web_port = 5004;
+  std::string web_address = "127.0.0.1";
+  /// Directory containing the web UI assets (ui/, openapi.yaml,
+  /// swagger.html). Default is relative to the current directory so running
+  /// from the source tree works; packages set an absolute path in default.ini.
+  std::string web_root = "www";
+  /// Whether to expose the optional Swagger UI page. OpenAPI remains available
+  /// even when disabled. Swagger UI assets are loaded from a CDN.
+  bool web_swagger = false;
+  struct web_user_t {
+    std::string username;
+    std::string password;
+  };
+  /// Basic-auth users. The first entry is the built-in default.
+  std::vector<web_user_t> web_users;
+
+  settings_t() {
+    // Generated as sha256("rtpmidid:" + password), with nonce "rtpmidid".
+    web_users.push_back(
+        {"admin",
+         "sha256:rtpmidid:"
+         "2003fa36687a1cf8f9c0dcca747cf745258d7110c69f6d84383e2f0ef0424f31"});
+  }
   rtpmidid::logger_level_t log_level = rtpmidid::logger_level_t::INFO;
   /// Maximum reassembled multi-packet SysEx size (default 4 MiB).
   size_t max_sysex_bytes = 4 * 1024 * 1024;
@@ -120,6 +149,8 @@ BASIC_FORMATTER(rtpmididns::settings_t::rawmidi_t, "rawmidi_t[{}, {}]",
                 v.device, v.name);
 BASIC_FORMATTER(rtpmididns::settings_t::connect_to_t,
                 "connect_to_t[{}, {}, {}]", v.hostname, v.port, v.name);
+BASIC_FORMATTER(rtpmididns::settings_t::web_user_t, "web_user_t[{}]",
+                v.username);
 BASIC_FORMATTER(rtpmididns::settings_t::alsa_hw_auto_export_t,
                 "alsa_hw_auto_export_t[{}, {}, {}]", v.name_positive,
                 v.name_negative, v.type);
@@ -135,6 +166,7 @@ BASIC_FORMATTER(rtpmididns::settings_t::rtpmidi_discover_t,
 VECTOR_FORMATTER(rtpmididns::settings_t::rtpmidi_announce_t);
 VECTOR_FORMATTER(rtpmididns::settings_t::alsa_announce_t);
 VECTOR_FORMATTER(rtpmididns::settings_t::connect_to_t);
+VECTOR_FORMATTER(rtpmididns::settings_t::web_user_t);
 
 BASIC_FORMATTER(rtpmididns::settings_t,
                 "settings_t[{}, {}, {}, {}, {}, {}, {}, {}, {}, {}]",

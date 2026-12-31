@@ -25,15 +25,31 @@
 void test_parse_ini(void) {
   rtpmididns::settings_t settings;
   INFO("Default settings={}", settings);
+  ASSERT_EQUAL(settings.web_root, "www");
+  ASSERT_EQUAL(settings.control_group, "audio");
 
   rtpmididns::IniReader reader(&settings);
 
   reader.parse_line("[general]");
   reader.parse_line("alsa_name=testrtpmidid");
   reader.parse_line("control=/tmp/control.sock");
+  reader.parse_line("control_group=midi");
+  reader.parse_line("web_port=5004");
+  reader.parse_line("web_address=0.0.0.0");
+  reader.parse_line("web_root=/usr/share/rtpmidid");
 
   ASSERT_EQUAL(settings.alsa_name, "testrtpmidid");
   ASSERT_EQUAL(settings.control_filename, "/tmp/control.sock");
+  ASSERT_EQUAL(settings.control_group, "midi");
+  ASSERT_EQUAL(settings.web_port, 5004);
+  ASSERT_EQUAL(settings.web_address, "0.0.0.0");
+  ASSERT_EQUAL(settings.web_root, "/usr/share/rtpmidid");
+  ASSERT_FALSE(settings.web_swagger);
+  reader.parse_line("web_swagger=true");
+  ASSERT_TRUE(settings.web_swagger);
+  ASSERT_EQUAL(settings.web_users.size(), 1);
+  ASSERT_EQUAL(settings.web_users[0].username, "admin");
+  ASSERT_TRUE(settings.web_users[0].password.find("sha256:") == 0);
   ASSERT_EQUAL(settings.max_sysex_bytes, 4u * 1024 * 1024);
   ASSERT_EQUAL(settings.max_peers, 64u);
   reader.parse_line("max_sysex_bytes=4MB");
@@ -170,6 +186,12 @@ void test_parse_ini(void) {
   ASSERT_EQUAL(settings.rawmidi[1].local_udp_port, "local_udp_port2");
   ASSERT_EQUAL(settings.rawmidi[1].remote_udp_port, "remote_udp_port2");
   ASSERT_EQUAL(settings.rawmidi[1].hostname, "hostname2");
+  reader.parse_line("[web.user]");
+  reader.parse_line("username=operator");
+  reader.parse_line("password=sha256:nonce:deadbeef");
+  ASSERT_EQUAL(settings.web_users.size(), 2);
+  ASSERT_EQUAL(settings.web_users[1].username, "operator");
+  ASSERT_EQUAL(settings.web_users[1].password, "sha256:nonce:deadbeef");
 }
 
 void test_argv(void) {
@@ -177,13 +199,22 @@ void test_argv(void) {
   rtpmididns::parse_argv(
       {
           "--control=test.ini",
+          "--control-group=midi",
           "--rtpmidi-discover=false",
+          "--web-port=5004",
+          "--web-address=0.0.0.0",
+          "--web-root=/tmp/rtpmidid-webroot",
           "--port",
           "1234",
       },
       &settings);
   INFO("settings={}", settings);
   ASSERT_EQUAL(settings.control_filename, "test.ini");
+  ASSERT_EQUAL(settings.control_group, "midi");
+  ASSERT_EQUAL(settings.web_port, 5004);
+  ASSERT_EQUAL(settings.web_address, "0.0.0.0");
+  ASSERT_EQUAL(settings.web_root, "/tmp/rtpmidid-webroot");
+  ASSERT_FALSE(settings.web_swagger);
   ASSERT_EQUAL(settings.rtpmidi_discover.enabled, false);
   ASSERT_EQUAL(settings.rtpmidi_announces.size(), 1);
   ASSERT_EQUAL(settings.rtpmidi_announces[0].port, "1234");

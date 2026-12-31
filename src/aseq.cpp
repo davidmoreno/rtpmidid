@@ -572,6 +572,26 @@ void aseq_t::disconnect(const port_t &from, const port_t &to) {
   }
 }
 
+bool aseq_t::disconnect_if_connected(const port_t &from, const port_t &to) {
+  if (from.client != client_id && to.client != client_id) {
+    return false;
+  }
+  bool disconnected = false;
+  if (from.client == client_id) {
+    if (snd_seq_disconnect_to(seq, from.port, to.client, to.port) >= 0) {
+      DEBUG("Disconnected {} -> {}", from.to_string(), to.to_string());
+      disconnected = true;
+    }
+  }
+  if (to.client == client_id) {
+    if (snd_seq_disconnect_from(seq, to.port, from.client, from.port) >= 0) {
+      DEBUG("Disconnected {} -> {}", to.to_string(), from.to_string());
+      disconnected = true;
+    }
+  }
+  return disconnected;
+}
+
 /// List all devices
 uint8_t aseq_t::find_device(const std::string &name) {
   snd_seq_client_info_t *cinfo = nullptr;
@@ -683,6 +703,98 @@ void aseq_t::for_ports(uint8_t device_id,
   }
 
   snd_seq_port_info_free(pinfo);
+}
+
+void aseq_t::for_port_infos(uint8_t device_id,
+                            std::function<void(const port_info_t &)> func) {
+  snd_seq_port_info_t *pinfo = nullptr;
+  if (snd_seq_port_info_malloc(&pinfo) != 0) {
+    throw rtpmidid::exception("Error allocating memory for alsa ports");
+  }
+
+  snd_seq_port_info_set_client(pinfo, device_id);
+  snd_seq_port_info_set_port(pinfo, -1);
+  while (snd_seq_query_next_port(seq, pinfo) >= 0) {
+    port_info_t info;
+    info.port = static_cast<uint8_t>(snd_seq_port_info_get_port(pinfo));
+    const char *pname = snd_seq_port_info_get_name(pinfo);
+    info.name = pname ? pname : "";
+    info.capability =
+        static_cast<unsigned int>(snd_seq_port_info_get_capability(pinfo));
+    func(info);
+  }
+
+  snd_seq_port_info_free(pinfo);
+}
+
+void aseq_t::for_connections_directed(
+    const port_t &port,
+    std::function<void(const port_t &other, bool outgoing)> func) {
+  snd_seq_query_subscribe_t *subs = nullptr;
+  if (snd_seq_query_subscribe_malloc(&subs) != 0) {
+    throw rtpmidid::exception("Error allocating memory for ALSA subscribers");
+  }
+
+  snd_seq_addr_t addr;
+  addr.client = port.client;
+  addr.port = port.port;
+  snd_seq_query_subscribe_set_root(subs, &addr);
+
+  // READ subscriptions rooted at this port are the ports it sends to
+  // ("Connecting To"); WRITE subscriptions are the ports sending to it
+  // ("Connected From").
+  for (auto [type, outgoing] : {std::pair{SND_SEQ_QUERY_SUBS_READ, true},
+                                std::pair{SND_SEQ_QUERY_SUBS_WRITE, false}}) {
+    snd_seq_query_subscribe_set_type(subs, type);
+    snd_seq_query_subscribe_set_index(subs, 0);
+    while (snd_seq_query_port_subscribers(seq, subs) >= 0) {
+      const snd_seq_addr_t *other = snd_seq_query_subscribe_get_addr(subs);
+      if (other)
+        func(port_t(other->client, other->port), outgoing);
+      snd_seq_query_subscribe_set_index(
+          subs, snd_seq_query_subscribe_get_index(subs) + 1);
+    }
+  }
+
+  snd_seq_query_subscribe_free(subs);
+}
+
+bool aseq_t::subscribe_ports(const port_t &from, const port_t &to) {
+  if (!seq)
+    throw rtpmidid::exception("ALSA sequencer not open");
+  snd_seq_addr_t sender{from.client, from.port};
+  snd_seq_addr_t dest{to.client, to.port};
+  snd_seq_port_subscribe_t *sub = nullptr;
+  snd_seq_port_subscribe_alloca(&sub);
+  snd_seq_port_subscribe_set_sender(sub, &sender);
+  snd_seq_port_subscribe_set_dest(sub, &dest);
+  if (snd_seq_get_port_subscription(seq, sub) >= 0)
+    return false;
+  int res = snd_seq_subscribe_port(seq, sub);
+  if (res < 0)
+    throw rtpmidid::exception("Failed ALSA connection {}:{} -> {}:{}: {} ({})",
+                              from.client, from.port, to.client, to.port,
+                              snd_strerror(res), res);
+  return true;
+}
+
+bool aseq_t::unsubscribe_ports(const port_t &from, const port_t &to) {
+  if (!seq)
+    throw rtpmidid::exception("ALSA sequencer not open");
+  snd_seq_addr_t sender{from.client, from.port};
+  snd_seq_addr_t dest{to.client, to.port};
+  snd_seq_port_subscribe_t *sub = nullptr;
+  snd_seq_port_subscribe_alloca(&sub);
+  snd_seq_port_subscribe_set_sender(sub, &sender);
+  snd_seq_port_subscribe_set_dest(sub, &dest);
+  if (snd_seq_get_port_subscription(seq, sub) < 0)
+    return false;
+  int res = snd_seq_unsubscribe_port(seq, sub);
+  if (res < 0)
+    throw rtpmidid::exception(
+        "Failed ALSA disconnection {}:{} -> {}:{}: {} ({})", from.client,
+        from.port, to.client, to.port, snd_strerror(res), res);
+  return true;
 }
 
 void aseq_t::for_connections(const port_t &port,

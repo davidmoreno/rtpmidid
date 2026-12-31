@@ -21,6 +21,7 @@
 #include "midirouter.hpp"
 #include "rtpmidid/poller.hpp"
 #include "rtpmidid/utils.hpp"
+#include "settings.hpp"
 #include <string>
 #include <vector>
 
@@ -29,6 +30,8 @@ class mdns_rtpmidi_t;
 }
 
 namespace rtpmididns {
+class rtpmidi_remote_handler_t;
+
 class control_socket_t {
   NON_COPYABLE_NOR_MOVABLE(control_socket_t)
 
@@ -49,6 +52,12 @@ public:
   std::shared_ptr<midirouter_t> router = nullptr;
   std::shared_ptr<aseq_t> aseq = nullptr;
   std::shared_ptr<rtpmidid::mdns_rtpmidi_t> mdns = nullptr;
+  /// Runtime rawmidi devices registered by export.rawmidi, so the device can
+  /// be listed and later unexported/re-exported.
+  std::vector<settings_t::rawmidi_t> runtime_rawmidi;
+  /// Optional remote mDNS handler, so unimporting a discovered peer can make
+  /// the handler forget its tracked local_alsa_listener_t.
+  rtpmidi_remote_handler_t *remote_handler = nullptr;
 
 public:
   control_socket_t();

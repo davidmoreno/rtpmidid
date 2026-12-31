@@ -25,6 +25,14 @@ ifeq ($(DESTDIR),)
     DESTDIR := ""
 endif
 
+# Runtime location of the installed web assets (without DESTDIR). Debian and
+# RPM pass PREFIX=usr or /usr; plain `make install` defaults to /usr/local.
+WEB_ROOT_PREFIX := $(PREFIX)
+ifeq ($(filter /%,$(PREFIX)),)
+    WEB_ROOT_PREFIX := /$(PREFIX)
+endif
+WEB_ROOT := $(WEB_ROOT_PREFIX)/share/rtpmidid
+
 
 .PHONY: help
 help:
@@ -39,6 +47,8 @@ help:
 	@echo " packages  -- Build main rtpmidid packages (DEB, RPM, MPC) in Docker containers"
 	@echo " packages-extras -- Build packages including libraries, dbgsyms and source RPMs"
 	@echo " test      -- Runs all test"
+	@echo " check-httplib-update -- Checks GitHub for a newer vendored cpp-httplib"
+	@echo " update-httplib -- Downloads and vendors the latest cpp-httplib"
 	@echo " test-no-journaling -- Runs tests with journaling compiled out"
 	@echo " fuzz      -- Alias for fuzz-libfuzzer"
 	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
@@ -99,7 +109,7 @@ clean:
 	rm -rf packaging/dist
 
 VALGRINDFLAGS := --leak-check=full --error-exitcode=1 --num-callers=30 --track-origins=yes
-RTPMIDID_ARGS := --ini default.ini --port ${PORT} --name devel --control /tmp/rtpmidid.sock --log-level debug
+RTPMIDID_ARGS := --ini default.ini --port ${PORT} --name devel --control /tmp/rtpmidid.sock --log-level debug --web-root www
 
 .PHONY: run run-valgrind run-gdb
 run: build-dev
@@ -125,6 +135,21 @@ capture:
 	@echo "\033[0m"
 	@echo
 	tcpdump -i any '(udp port ${PORT}) or (udp port ${PORT1})' -v -w /tmp/rtpmidid-${PORT}.dump
+
+.PHONY: openapi
+openapi:
+	@echo "OpenAPI: http://127.0.0.1:${PORT}/openapi.yaml"
+	@echo "Swagger UI (requires web_swagger=true): http://127.0.0.1:${PORT}/swagger/"
+	@if command -v xdg-open >/dev/null 2>&1; then \
+	  xdg-open "http://127.0.0.1:${PORT}/swagger/" >/dev/null 2>&1 || true; \
+	fi
+
+.PHONY: check-httplib-update update-httplib
+check-httplib-update:
+	python3 scripts/update-httplib.py check
+
+update-httplib:
+	python3 scripts/update-httplib.py update
 
 .PHONY: setup
 setup:
@@ -250,7 +275,9 @@ install-rtpmidid: man
 	mkdir -p $(ETC)/systemd/system/
 	cp debian/rtpmidid.service $(ETC)/systemd/system/
 	mkdir -p $(ETC)/rtpmidid/
-	cp default.ini $(ETC)/rtpmidid/
+	sed 's|^web_root=.*|web_root=$(WEB_ROOT)|' default.ini > $(ETC)/rtpmidid/default.ini
+	mkdir -p $(USR)/share/rtpmidid/
+	cp -a www/. $(USR)/share/rtpmidid/
 	mkdir -p $(USR)/share/doc/rtpmidid/
 	cp README.md $(USR)/share/doc/rtpmidid/
 	cp LICENSE-daemon.txt $(USR)/share/doc/rtpmidid/LICENSE.txt

@@ -19,6 +19,8 @@
 #include <alsa/asoundlib.h>
 #include <fcntl.h>
 #include <fstream>
+#include <regex>
+#include <rtpmidid/exceptions.hpp>
 #include <rtpmidid/logger.hpp>
 #include <rtpmidid/packet.hpp>
 #include <rtpmidid/poller.hpp>
@@ -41,6 +43,11 @@ static std::string get_rawmidi_name(const std::string &device);
 local_rawmidi_peer_t::local_rawmidi_peer_t(const std::string &name_,
                                            const std::string &device_)
     : device(device_), name(name_) {
+  static const std::regex rawmidi_device_path(
+      R"(^/dev/snd/midiC[0-9]+D[0-9]+$)");
+  if (!std::regex_match(device, rawmidi_device_path))
+    throw rtpmidid::exception(
+        "Rawmidi device must be /dev/snd/midiC<card>D<device>: {}", device);
   deadline_tolerance_ms = settings.playout.missed_deadline_tolerance_ms;
   execute_lateness_samples.set_window_ms(settings.playout.sample_window_ms);
   internal_lateness_samples.set_window_ms(settings.playout.sample_window_ms);
