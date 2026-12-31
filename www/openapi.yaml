@@ -17,9 +17,8 @@ paths:
       responses:
         '200': {description: Available command routes}
   /api/v1/status:
-    post:
+    get:
       summary: Return daemon status
-      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
       responses:
         '200': {description: Daemon status}
   /api/v1/connect:
@@ -101,11 +100,6 @@ paths:
         '200': {description: Device disconnected}
         '404': {description: Unknown device}
   /api/v1/help:
-    post:
-      summary: List control commands
-      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
-      responses:
-        '200': {description: Command list}
     get:
       summary: List control commands
       responses:
@@ -116,17 +110,6 @@ paths:
       parameters:
         - {name: location, in: query, schema: {type: string, enum: [local, network, all]}}
         - {name: type, in: query, schema: {type: string}}
-      responses:
-        '200':
-          description: Device list
-          content:
-            application/json:
-              schema:
-                type: array
-                items: {$ref: '#/components/schemas/Device'}
-    post:
-      summary: List devices using a JSON filter
-      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
       responses:
         '200':
           description: Device list
@@ -184,9 +167,6 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AlsaListing'}
-    post:
-      summary: List ALSA sequencer clients, ports, capabilities and connections
-      responses: {'200': {description: ALSA sequencer inventory}}
   /api/v1/alsa/connect:
     post:
       summary: Connect two ALSA sequencer ports

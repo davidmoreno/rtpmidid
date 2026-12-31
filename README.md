@@ -187,8 +187,9 @@ name=Network Export
 # # default port is 5004
 # name=midid
 
-# Direct raw-MIDI device (hardware, FIFO or snd-virmidi), bypassing the ALSA
-# sequencer. Leave hostname empty to announce it as a server, or set it to
+# Direct raw-MIDI device (hardware or snd-virmidi), bypassing the ALSA
+# sequencer. The device must be /dev/snd/midiC<card>D<device>. Leave hostname
+# empty to announce it as a server, or set it to
 # connect to a remote endpoint; see "Raw-MIDI devices and Bitwig" above.
 # [rawmidi]
 # name=My Device

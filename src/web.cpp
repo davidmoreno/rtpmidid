@@ -100,6 +100,14 @@ std::string url_path(const std::string &command) {
   return path;
 }
 
+const control_command_t *find_command_for_path(const std::string &path) {
+  for (const auto &command : control_commands()) {
+    if (path == url_path(command.name))
+      return &command;
+  }
+  return nullptr;
+}
+
 json_t parse_json_body(const httplib::Request &req) {
   if (req.body.empty())
     return json_t::object();
@@ -282,6 +290,7 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
     json_t commands = json_t::array();
     for (const auto &command : control_commands())
       commands.push_back({{"name", command.name},
+                          {"method", command.method},
                           {"path", url_path(command.name)},
                           {"description", command.description}});
     json_t discovery{{"name", "rtpmidid"},
@@ -299,27 +308,28 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
   for (const auto &command : control_commands()) {
     const std::string path = url_path(command.name);
     const std::string command_name = command.name;
-    svr.Post(path, [web, command_name](const httplib::Request &req,
-                                       httplib::Response &res) {
+    const std::string method = command.method;
+    auto handler = [web, command_name, method](const httplib::Request &req,
+                                               httplib::Response &res) {
       try {
-        auto params =
-            req.body.empty() ? json_t::object() : parse_json_body(req);
+        json_t params = json_t::object();
+        if (method == "POST") {
+          params = req.body.empty() ? json_t::object() : parse_json_body(req);
+        } else {
+          for (const auto &[key, value] : req.params)
+            params[key] = value;
+        }
         dispatch_command(*web, res, command_name, std::move(params));
       } catch (const std::exception &e) {
         set_error(res, 400, e.what());
       }
-    });
-    svr.Get(path, [web, command_name](const httplib::Request &req,
-                                      httplib::Response &res) {
-      try {
-        auto params = json_t::object();
-        for (const auto &[key, value] : req.params)
-          params[key] = value;
-        dispatch_command(*web, res, command_name, std::move(params));
-      } catch (const std::exception &e) {
-        set_error(res, 400, e.what());
-      }
-    });
+    };
+    if (method == "GET")
+      svr.Get(path, handler);
+    else if (method == "DELETE")
+      svr.Delete(path, handler);
+    else
+      svr.Post(path, handler);
   }
 
   svr.Get("/api/v1/peers",
@@ -446,22 +456,6 @@ void install_routes(httplib::Server &svr, web_api_t &web_ref) {
                set_reply(res, reply);
              });
 
-  svr.Get(R"(/api/v1/peer/(\d+)/([A-Za-z0-9_.-]+))",
-          [web](const httplib::Request &req, httplib::Response &res) {
-            auto control = web->control_snapshot();
-            if (!control)
-              return set_error(res, 500, "control socket unavailable");
-            const auto id = static_cast<peer_id_t>(std::stoul(req.matches[1]));
-            const auto command = req.matches[2].str();
-            auto reply =
-                web->run_on_poller([control, id, command]() -> web_reply_t {
-                  auto peer = control->router->get_peer_by_id(id);
-                  if (!peer)
-                    return {404, json_t{{"error", "peer not found"}}};
-                  return {200, peer->command(command, json_t::object())};
-                });
-            set_reply(res, reply);
-          });
   svr.Post(R"(/api/v1/peer/(\d+)/([A-Za-z0-9_.-]+))",
            [web](const httplib::Request &req, httplib::Response &res) {
              auto control = web->control_snapshot();
@@ -539,6 +533,18 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
       [](const request_t &request) { return request(); });
 
   server = std::make_unique<httplib::Server>();
+  // Bound the number of concurrent/kept-alive connections and give every
+  // connection a hard 5 s lifetime so slow or trickling clients cannot hold
+  // the server worker forever.
+  connection_tracker_ = std::make_shared<web_connection_tracker_t>(
+      web_connection_tracker_t::options_t{10, std::chrono::seconds(5)});
+  server->set_accept_handler([tracker = connection_tracker_](int sock) {
+    if (tracker->admit(sock))
+      return true;
+    WARNING_RATE_LIMIT(
+        30, "Web server connection limit reached; rejecting connection");
+    return false;
+  });
   // httplib takes ownership of the task queue returned by new_task_queue and
   // deletes it after listen_internal() joins its worker.
   server->new_task_queue = [] { return new single_thread_task_queue_t(); };
@@ -558,8 +564,23 @@ web_api_t::web_api_t(std::shared_ptr<control_socket_t> control, uint16_t port,
         // Prevent stale UI assets (index.html/app.js/style.css) and API
         // responses from being served after the daemon is upgraded.
         res.set_header("Cache-Control", "no-store");
-        if (is_authorized(req))
+        if (is_authorized(req)) {
+          const bool peer_route = req.path.rfind("/api/v1/peer/", 0) == 0;
+          if (peer_route && req.method != "POST") {
+            res.status = 405;
+            res.set_header("Allow", "POST");
+            set_error(res, 405, "method not allowed");
+            return httplib::Server::HandlerResponse::Handled;
+          }
+          if (const auto *command = find_command_for_path(req.path);
+              command && req.method != command->method) {
+            res.status = 405;
+            res.set_header("Allow", command->method);
+            set_error(res, 405, "method not allowed");
+            return httplib::Server::HandlerResponse::Handled;
+          }
           return httplib::Server::HandlerResponse::Unhandled;
+        }
         res.status = 401;
         res.set_header("WWW-Authenticate", "Basic realm=\"rtpmidid\"");
         res.set_content("{\"error\":\"authentication required\"}",
@@ -609,6 +630,7 @@ web_api_t::~web_api_t() noexcept {
   if (server_thread.joinable())
     server_thread.join();
   server.reset();
+  connection_tracker_.reset();
   command_queue_.reset();
 }
 
@@ -641,18 +663,7 @@ std::string web_api_t::route(const std::string &method,
     const auto question = raw_path.find('?');
     const std::string path =
         question == std::string::npos ? raw_path : raw_path.substr(0, question);
-    if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
-      return {200, json_t{{"status", "ok"}, {"version", VERSION}}};
-    auto control = control_snapshot();
-    if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
-        path.find("/api/v1/peers/") == std::string::npos) {
-      if (!control)
-        return {500, json_t{{"error", "control socket unavailable"}}};
-      return {200, control->router->status()};
-    }
-    if (method == "GET" && path == "/api/v1/list") {
-      if (!control)
-        return {500, json_t{{"error", "control socket unavailable"}}};
+    auto query_params = [&]() {
       json_t params = json_t::object();
       if (question != std::string::npos) {
         std::istringstream query(raw_path.substr(question + 1));
@@ -663,26 +674,29 @@ std::string web_api_t::route(const std::string &method,
             params[part.substr(0, eq)] = part.substr(eq + 1);
         }
       }
-      return {200, run_control_command(*control, "list", params)};
-    }
-    if (method == "GET") {
+      return params;
+    };
+
+    if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
+      return {200, json_t{{"status", "ok"}, {"version", VERSION}}};
+    auto control = control_snapshot();
+    if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
+        path.find("/api/v1/peers/") == std::string::npos) {
       if (!control)
         return {500, json_t{{"error", "control socket unavailable"}}};
-      for (const auto &command : control_commands()) {
-        if (path == url_path(command.name))
-          return {200, run_control_command(*control, command.name,
-                                           json_t::object())};
-      }
+      return {200, control->router->status()};
     }
-    if (method == "POST") {
+    if (const auto *command = find_command_for_path(path)) {
+      if (method != command->method)
+        return {405, json_t{{"error", "method not allowed"}}};
       if (!control)
         return {500, json_t{{"error", "control socket unavailable"}}};
-      for (const auto &command : control_commands()) {
-        if (path == url_path(command.name)) {
-          auto params = body.empty() ? json_t::object() : json_t::parse(body);
-          return {200, run_control_command(*control, command.name, params)};
-        }
+      if (method == "POST") {
+        auto params = body.empty() ? json_t::object() : json_t::parse(body);
+        return {200, run_control_command(*control, command->name, params)};
       }
+      return {200,
+              run_control_command(*control, command->name, query_params())};
     }
     return {404, json_t{{"error", "not found"}}};
   });

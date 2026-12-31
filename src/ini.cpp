@@ -214,6 +214,8 @@ void IniReader::parse_line(const std::string &origline) {
       settings->alsa_name = value;
     } else if (key == "control") {
       settings->control_filename = value;
+    } else if (key == "control_group") {
+      settings->control_group = value;
     } else if (key == "web_port") {
       settings->web_port = parse_ini_port(filename, lineno, value);
     } else if (key == "web_address") {

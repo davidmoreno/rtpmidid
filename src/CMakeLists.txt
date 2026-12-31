@@ -15,6 +15,7 @@ add_library(
   json_helpers.cpp
   command_queue.cpp
   web.cpp
+  web_connection_tracker.cpp
   stringpp.cpp
   hwautoannounce.cpp
 

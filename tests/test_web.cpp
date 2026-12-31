@@ -3,11 +3,13 @@
 #include "../src/midirouter.hpp"
 #include "../src/settings.hpp"
 #include "../src/web.hpp"
+#include "../src/web_connection_tracker.hpp"
 #include "../tests/test_case.hpp"
 #include "test_utils.hpp"
 #include <arpa/inet.h>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -228,8 +230,10 @@ void test_web_routes() {
   auto peers = web.route("GET", "/api/v1/peers", "");
   ASSERT_TRUE(peers.find("[]") != std::string::npos);
 
-  auto status = web.route("POST", "/api/v1/status", "{}");
+  auto status = web.route("GET", "/api/v1/status", "");
   ASSERT_TRUE(status.find("\"router\"") != std::string::npos);
+  auto wrong_status = web.route("POST", "/api/v1/status", "{}");
+  ASSERT_TRUE(wrong_status.find("method not allowed") != std::string::npos);
 
   auto help = web.route("GET", "/api/v1/help", "");
   ASSERT_TRUE(help.find("list") != std::string::npos);
@@ -238,8 +242,10 @@ void test_web_routes() {
   ASSERT_TRUE(list.find("[") != std::string::npos);
   ASSERT_TRUE(list.find("network") == std::string::npos);
 
-  auto dynamic = web.route("POST", "/api/v1/help", "{}");
+  auto dynamic = web.route("GET", "/api/v1/help", "");
   ASSERT_TRUE(dynamic.find("list") != std::string::npos);
+  auto wrong_help = web.route("POST", "/api/v1/help", "{}");
+  ASSERT_TRUE(wrong_help.find("method not allowed") != std::string::npos);
 
   auto swagger = web.route("GET", "/swagger/", "");
   ASSERT_TRUE(swagger.find("not found") != std::string::npos);
@@ -261,12 +267,25 @@ void test_web_http_routes_through_poller() {
   http_response_t peers;
   http_response_t help;
   http_response_t unauthorized;
+  http_response_t status_get;
+  http_response_t status_post;
+  http_response_t help_post;
+  http_response_t create_get;
+  http_response_t peers_after;
+  http_response_t discovery;
   std::atomic<bool> done{false};
   std::thread client([&] {
     health = http_request(port, "GET", "/api/v1/health");
     peers = http_request(port, "GET", "/api/v1/peers");
-    help = http_request(port, "POST", "/api/v1/help", "{}");
+    help = http_request(port, "GET", "/api/v1/help");
     unauthorized = http_request(port, "GET", "/api/v1/peers", "", "");
+    status_get = http_request(port, "GET", "/api/v1/status");
+    status_post = http_request(port, "POST", "/api/v1/status", "{}");
+    help_post = http_request(port, "POST", "/api/v1/help", "{}");
+    create_get = http_request(
+        port, "GET", "/api/v1/router/create?type=local_alsa_peer_t&name=csrf");
+    peers_after = http_request(port, "GET", "/api/v1/peers");
+    discovery = http_request(port, "GET", "/api/v1");
     done = true;
   });
   pump_until([&] { return done.load(); });
@@ -281,13 +300,22 @@ void test_web_http_routes_through_poller() {
   ASSERT_EQUAL(help.status, 200);
   ASSERT_TRUE(help.body.find("list") != std::string::npos);
   ASSERT_EQUAL(unauthorized.status, 401);
+  ASSERT_EQUAL(status_get.status, 200);
+  ASSERT_EQUAL(status_post.status, 405);
+  ASSERT_EQUAL(help_post.status, 405);
+  ASSERT_EQUAL(create_get.status, 405);
+  ASSERT_EQUAL(peers_after.status, 200);
+  ASSERT_TRUE(peers_after.body.find("csrf") == std::string::npos);
+  ASSERT_EQUAL(discovery.status, 200);
+  ASSERT_TRUE(discovery.body.find("\"method\":\"GET\"") != std::string::npos);
+  ASSERT_TRUE(discovery.body.find("\"method\":\"POST\"") != std::string::npos);
 }
 
 void test_web_device_commands_http() {
   rtpmididns::settings.control_filename = "/tmp/rtpmidid-test-web-device.sock";
   rtpmididns::settings.rawmidi.clear();
   rtpmididns::settings_t::rawmidi_t raw;
-  raw.device = "/dev/null";
+  raw.device = "/dev/snd/midiC0D0";
   raw.name = "Web Rawmidi";
   raw.local_udp_port = "0";
   raw.remote_udp_port = "0";
@@ -306,10 +334,10 @@ void test_web_device_commands_http() {
   std::atomic<bool> done{false};
   std::thread client([&] {
     export_response = http_request(port, "POST", "/api/v1/device/export",
-                                   "{\"id\":\"rawmidi:/dev/null\"}");
+                                   "{\"id\":\"rawmidi:/dev/snd/midiC0D0\"}");
     list_exported = http_request(port, "GET", "/api/v1/list?location=local");
     unexport_response = http_request(port, "POST", "/api/v1/device/unexport",
-                                     "{\"id\":\"rawmidi:/dev/null\"}");
+                                     "{\"id\":\"rawmidi:/dev/snd/midiC0D0\"}");
     list_unexported = http_request(port, "GET", "/api/v1/list?location=local");
     done = true;
   });
@@ -410,6 +438,53 @@ void test_web_idle_keepalive_does_not_block_other_client() {
     ::close(fd);
 }
 
+void test_web_connection_tracker_limit_and_ttl() {
+  int pairs[4][2];
+  for (auto &pair : pairs) {
+    ASSERT_EQUAL(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+  }
+
+  rtpmididns::web_connection_tracker_t tracker(
+      rtpmididns::web_connection_tracker_t::options_t{
+          2, std::chrono::milliseconds(150)});
+  ASSERT_EQUAL(tracker.size(), 0u);
+  ASSERT_TRUE(tracker.admit(pairs[0][0]));
+  ASSERT_TRUE(tracker.admit(pairs[1][0]));
+  ASSERT_FALSE(tracker.admit(pairs[2][0]));
+  ASSERT_EQUAL(tracker.size(), 2u);
+
+  // Once the HTTP server closes its fd the slot is released promptly.
+  ::close(pairs[0][0]);
+  pairs[0][0] = -1;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (tracker.size() != 1 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQUAL(tracker.size(), 1u);
+  ASSERT_TRUE(tracker.admit(pairs[2][0]));
+
+  // The hard TTL shuts down the connection even while the peer is idle.
+  deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (tracker.size() != 0 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQUAL(tracker.size(), 0u);
+  ASSERT_TRUE(tracker.admit(pairs[3][0]));
+  deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (tracker.size() != 0 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQUAL(tracker.size(), 0u);
+  char byte = 0;
+  auto received = ::recv(pairs[3][1], &byte, 1, MSG_DONTWAIT);
+  ASSERT_TRUE(received == 0 ||
+              (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK));
+
+  for (auto &pair : pairs) {
+    if (pair[0] >= 0)
+      ::close(pair[0]);
+    if (pair[1] >= 0)
+      ::close(pair[1]);
+  }
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_web_routes),
@@ -417,6 +492,7 @@ int main(int argc, char **argv) {
       TEST(test_web_device_commands_http),
       TEST(test_web_static_assets_from_web_root),
       TEST(test_web_idle_keepalive_does_not_block_other_client),
+      TEST(test_web_connection_tracker_limit_and_ttl),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

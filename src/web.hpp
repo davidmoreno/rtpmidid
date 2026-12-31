@@ -2,6 +2,7 @@
 #include "command_queue.hpp"
 #include "json.hpp"
 #include "rtpmidid/poller.hpp"
+#include "web_connection_tracker.hpp"
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -30,6 +31,7 @@ class web_api_t {
   using web_response_queue_t = response_queue_t<web_reply_t>;
   using web_command_queue_t = command_queue_t<web_request_t, web_reply_t>;
   std::unique_ptr<web_command_queue_t> command_queue_;
+  std::shared_ptr<web_connection_tracker_t> connection_tracker_;
 
 public:
   using reply_t = web_response_queue_t::result_t;

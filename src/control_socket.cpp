@@ -19,8 +19,12 @@
 #include "control_commands.hpp"
 #include "factory.hpp"
 #include "settings.hpp"
+#include <cerrno>
+#include <cstring>
+#include <grp.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <unistd.h>
 
 #include "json.hpp"
 #include "midipeer.hpp"
@@ -74,7 +78,25 @@ control_socket_t::control_socket_t() {
     socket = -1;
     return;
   }
-  ::chmod(socketfile.c_str(), 0777);
+  // Keep the control socket owner-readable/writable and allow members of the
+  // configured group (audio by default, matching the Debian/RPM systemd unit
+  // and container user) to use the CLI/control protocol.
+  if (!settings.control_group.empty()) {
+    struct group *group = ::getgrnam(settings.control_group.c_str());
+    if (!group) {
+      WARNING("Control socket group '{}' does not exist; keeping current "
+              "group",
+              settings.control_group);
+    } else if (::chown(socketfile.c_str(), static_cast<uid_t>(-1),
+                       group->gr_gid) < 0) {
+      WARNING("Could not set control socket group '{}' (gid {}): {}",
+              settings.control_group, group->gr_gid, strerror(errno));
+    }
+  }
+  if (::chmod(socketfile.c_str(), 0660) < 0) {
+    WARNING("Could not set control socket permissions to 0660: {}",
+            strerror(errno));
+  }
   connection_listener = rtpmidid::poller.add_fd_in(
       socket, [this](int fd) { this->connection_ready(); });
   INFO("Control socket ready at {}", socketfile);
@@ -167,12 +189,17 @@ std::string control_socket_t::parse_command(const std::string &command) {
   } catch (const std::exception &e) {
     return json_t{{"error", e.what()}}.dump();
   }
-  std::string method = js["method"];
-  json_t retdata = {{"id", js["id"]}};
+  json_t retdata = {{"id", nullptr}};
   try {
+    if (!js.is_object() || !js.contains("method") || !js["method"].is_string())
+      return json_t{{"error", "Need a JSON object with a string method"}}
+          .dump();
+    std::string method = js.at("method").get<std::string>();
+    json_t params = js.contains("params") ? js.at("params") : json_t::object();
+    retdata["id"] = js.contains("id") ? js.at("id") : json_t(nullptr);
     for (const auto &cmd : control_commands()) {
       if (cmd.name == method) {
-        retdata["result"] = cmd.func(*this, js["params"]);
+        retdata["result"] = cmd.func(*this, params);
         return retdata.dump();
       }
     }
@@ -184,7 +211,7 @@ std::string control_socket_t::parse_command(const std::string &command) {
       // DEBUG("Peer command: {} -> {}", peer_id, cmd.to_string());
       auto peer = router->get_peer_by_id(peer_id);
       if (peer) {
-        auto res = peer->command(cmd, js["params"]);
+        auto res = peer->command(cmd, params);
         if (res.contains("error")) {
           retdata["error"] = res["error"];
         } else {

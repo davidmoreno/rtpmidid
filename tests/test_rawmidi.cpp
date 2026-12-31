@@ -99,7 +99,7 @@ void test_rawmidi_long_sysex_is_written_completely() {
   const auto sysex = make_sysex(128 * 1024);
   pipe_t pipe;
 
-  local_rawmidi_peer_t peer("test", "/dev/null");
+  local_rawmidi_peer_t peer("test", "/dev/snd/midiC0D0");
   // The peer is not opened: use the pipe as the device.
   peer.fd = pipe.write_fd;
 
@@ -127,7 +127,7 @@ void test_rawmidi_long_sysex_is_written_completely() {
 /// A short message still goes out on the first write, without any timer.
 void test_rawmidi_short_message() {
   pipe_t pipe;
-  local_rawmidi_peer_t peer("test", "/dev/null");
+  local_rawmidi_peer_t peer("test", "/dev/snd/midiC0D0");
   peer.fd = pipe.write_fd;
 
   auto note_on_bin = hex_to_bin("90 40 40");
@@ -148,7 +148,7 @@ void test_rawmidi_short_message() {
 /// an already queued future event, and equal deadlines keep insertion order.
 void test_rawmidi_timed_queue() {
   pipe_t pipe;
-  local_rawmidi_peer_t peer("test", "/dev/null");
+  local_rawmidi_peer_t peer("test", "/dev/snd/midiC0D0");
   peer.fd = pipe.write_fd;
 
   auto send = [&peer](const bytes_t &bytes, rtpmidid::local_time_t play_at) {
@@ -220,7 +220,7 @@ void test_rawmidi_timed_queue() {
 /// (ghost/stuck-note risk).
 void test_no_cancellation_queued_future_event_still_plays() {
   pipe_t pipe;
-  local_rawmidi_peer_t sink("test", "/dev/null");
+  local_rawmidi_peer_t sink("test", "/dev/snd/midiC0D0");
   sink.fd = pipe.write_fd;
 
   rtpmidid::rtppeer_t peer("test");
@@ -296,12 +296,30 @@ void test_no_cancellation_queued_future_event_still_plays() {
   pipe.write_fd = -1;
 }
 
+void test_rawmidi_rejects_non_rawmidi_paths() {
+  for (const char *path :
+       {"/dev/null", "/tmp/midiC0D0", "/dev/snd/midiC0D0/../../etc/passwd",
+        "/dev/snd/midiC", "/dev/snd/midiC0", "/dev/snd/midiC0D"}) {
+    bool rejected = false;
+    try {
+      local_rawmidi_peer_t peer("test", path);
+    } catch (const std::exception &) {
+      rejected = true;
+    }
+    ASSERT_TRUE(rejected);
+  }
+  // Well-formed rawmidi paths are accepted even if the device is absent.
+  local_rawmidi_peer_t peer("test", "/dev/snd/midiC12D3");
+  ASSERT_TRUE(peer.status()["status"] == "closed");
+}
+
 int main(int argc, char **argv) {
   test_case_t testcase{
       TEST(test_rawmidi_long_sysex_is_written_completely),
       TEST(test_rawmidi_short_message),
       TEST(test_rawmidi_timed_queue),
       TEST(test_no_cancellation_queued_future_event_still_plays),
+      TEST(test_rawmidi_rejects_non_rawmidi_paths),
   };
 
   testcase.run(argc, argv);

@@ -88,7 +88,8 @@ types are the same peer factories used by the control socket:
 {"type":"local_alsa_peer_t","name":"Local"}
 ```
 
-`name` and `type` are required.
+`name` and `type` are required. For `local_rawmidi_t`, `device` must be a
+rawmidi device path of the form `/dev/snd/midiC<card>D<device>`.
 
 ### `DELETE /api/v1/peers/{id}`
 
@@ -207,9 +208,11 @@ part of the shared command registry.
 ## Command routes / OpenAPI
 
 The control command catalogue is shared by the Unix socket and HTTP API. Each
-command is available at `POST /api/v1/<name with dots replaced by />`, using a
-JSON body as parameters. A read-only `GET` form is available for `status`,
-`help`, `list`, and other non-mutating commands. `GET /api/v1` lists the routes.
+command is available at exactly one method `/api/v1/<name with dots replaced
+by />`: read-only commands (`status`, `help`, `list`, `alsa.list`) use `GET`
+(query parameters), and mutating commands use `POST` with a JSON body. `GET
+/api/v1` lists every route with its `method`; calling a command path with the
+wrong HTTP method returns `405 Method Not Allowed` with an `Allow` header.
 
 OpenAPI is always served at `/openapi.yaml`. The optional Swagger UI at
 `/swagger/` is disabled by default (`web_swagger=false`) and loads its assets

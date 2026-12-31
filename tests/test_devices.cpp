@@ -14,6 +14,7 @@
 #include <rtpmidid/mdns_rtpmidi.hpp>
 #include <rtpmidid/rtpclient.hpp>
 #include <string>
+#include <sys/stat.h>
 
 using namespace std::chrono_literals;
 
@@ -63,13 +64,13 @@ void test_rawmidi_export_unexport() {
   setup_control(router, control);
 
   settings_t::rawmidi_t raw;
-  raw.device = "/dev/null";
+  raw.device = "/dev/snd/midiC0D0";
   raw.name = "Test Rawmidi";
   raw.local_udp_port = "0";
   raw.remote_udp_port = "0";
   settings.rawmidi.push_back(raw);
 
-  const std::string id = "rawmidi:/dev/null";
+  const std::string id = "rawmidi:/dev/snd/midiC0D0";
   auto before = find_device(list(*control, "local"), id);
   ASSERT_TRUE(before.value("type", "") == "rawmidi");
   ASSERT_FALSE(before.value("exported", true));
@@ -122,11 +123,11 @@ void test_rawmidi_runtime_export_command() {
   setup_control(router, control);
 
   auto result = run_control_command(*control, "export.rawmidi",
-                                    json_t{{"device", "/dev/null"},
+                                    json_t{{"device", "/dev/snd/midiC0D0"},
                                            {"name", "Runtime Raw"},
                                            {"local_udp_port", "0"}});
   ASSERT_TRUE(result.value("ok", false));
-  const std::string id = "rawmidi:/dev/null";
+  const std::string id = "rawmidi:/dev/snd/midiC0D0";
   auto entry = find_device(list(*control, "local"), id);
   ASSERT_TRUE(entry.value("name", "") == "Runtime Raw");
   ASSERT_TRUE(entry.value("exported", false));
@@ -582,6 +583,108 @@ void test_alsa_list_connect_disconnect() {
   poller_wait_for(20ms);
 }
 
+void test_malformed_command_params_do_not_crash() {
+  settings.rawmidi.clear();
+  settings.connect_to.clear();
+  settings.control_filename = "/tmp/rtpmidid-test-devices-malformed.sock";
+  std::shared_ptr<midirouter_t> router;
+  std::shared_ptr<control_socket_t> control;
+  setup_control(router, control);
+
+  const std::vector<json_t> bad_payloads = {
+      json_t::array(), json_t::object(),        json_t("x"),
+      json_t(123),     json_t{{"id", nullptr}}, json_t{{"from", 1}},
+  };
+  for (const auto &payload : bad_payloads) {
+    for (const auto &command : control_commands()) {
+      // Must return an error/result or throw a handled exception, never abort
+      // on missing or malformed keys.
+      try {
+        auto result = run_control_command(*control, command.name, payload);
+        ASSERT_FALSE(result.is_null());
+      } catch (const std::exception &) {
+        // The HTTP and control-socket dispatchers convert exceptions to 400.
+      }
+    }
+  }
+  for (const auto &payload : bad_payloads) {
+    auto removed = run_control_command(*control, "router.remove", payload);
+    ASSERT_TRUE(removed.is_object());
+    auto connected = run_control_command(*control, "router.connect", payload);
+    ASSERT_TRUE(connected.is_object());
+    auto disconnected =
+        run_control_command(*control, "router.disconnect", payload);
+    ASSERT_TRUE(disconnected.is_object());
+  }
+
+  // Malformed control socket JSON must return an error, not crash.
+  for (const char *line :
+       {"{}", "[]", R"({"method":"router.remove","params":[]})",
+        R"({"method":"router.remove","params":{}})",
+        R"({"method":"router.connect","params":{}})",
+        R"({"method":"router.disconnect","params":{}})"}) {
+    auto response = json_t::parse(control->parse_command(line));
+    ASSERT_TRUE(response.is_object());
+    const bool has_error =
+        response.contains("error") ||
+        (response.contains("result") && response["result"].is_object() &&
+         response["result"].contains("error"));
+    ASSERT_TRUE(has_error);
+  }
+
+  // Peer commands with missing arguments must return an error, not crash.
+  std::shared_ptr<aseq_t> internal;
+  try {
+    internal = std::make_shared<aseq_t>("rtpmidid-test-devices-malformed");
+  } catch (alsa_connect_exception &exc) {
+    INFO("Skipping peer-command part as ALSA is not available.");
+    return;
+  }
+  control->aseq = internal;
+  auto listener = std::make_shared<local_alsa_listener_t>(
+      "Malformed Peer", "127.0.0.1", "5999", internal, "0");
+  for (const char *cmd : {"add_endpoint", "remove_endpoint"}) {
+    auto result = listener->command(cmd, json_t::object());
+    ASSERT_TRUE(result.is_object());
+    ASSERT_TRUE(result.contains("error"));
+  }
+  listener.reset();
+
+  // Rawmidi peers only accept real rawmidi device paths.
+  bool rawmidi_rejected = false;
+  try {
+    run_control_command(*control, "router.create",
+                        json_t{{"type", "local_rawmidi_t"},
+                               {"name", "evil"},
+                               {"device", "/tmp/not-a-rawmidi"}});
+  } catch (const std::exception &) {
+    rawmidi_rejected = true;
+  }
+  ASSERT_TRUE(rawmidi_rejected);
+  rawmidi_rejected = false;
+  try {
+    run_control_command(*control, "export.rawmidi",
+                        json_t{{"device", "/dev/null"}});
+  } catch (const std::exception &) {
+    rawmidi_rejected = true;
+  }
+  ASSERT_TRUE(rawmidi_rejected);
+}
+
+void test_control_socket_permissions() {
+  settings.rawmidi.clear();
+  settings.control_filename = "/tmp/rtpmidid-test-devices-perms.sock";
+  settings.control_group = "audio";
+  std::shared_ptr<midirouter_t> router;
+  std::shared_ptr<control_socket_t> control;
+  setup_control(router, control);
+  struct stat st = {};
+  ASSERT_EQUAL(::stat(settings.control_filename.c_str(), &st), 0);
+  ASSERT_EQUAL(static_cast<unsigned int>(st.st_mode & 0777), 0660u);
+  control.reset();
+  ::unlink(settings.control_filename.c_str());
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_rawmidi_export_unexport),
@@ -590,6 +693,8 @@ int main(int argc, char **argv) {
       TEST(test_network_import_states_and_disconnect),
       TEST(test_connect_by_address),
       TEST(test_alsa_list_connect_disconnect),
+      TEST(test_malformed_command_params_do_not_crash),
+      TEST(test_control_socket_permissions),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

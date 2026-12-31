@@ -26,18 +26,21 @@ void test_parse_ini(void) {
   rtpmididns::settings_t settings;
   INFO("Default settings={}", settings);
   ASSERT_EQUAL(settings.web_root, "www");
+  ASSERT_EQUAL(settings.control_group, "audio");
 
   rtpmididns::IniReader reader(&settings);
 
   reader.parse_line("[general]");
   reader.parse_line("alsa_name=testrtpmidid");
   reader.parse_line("control=/tmp/control.sock");
+  reader.parse_line("control_group=midi");
   reader.parse_line("web_port=5004");
   reader.parse_line("web_address=0.0.0.0");
   reader.parse_line("web_root=/usr/share/rtpmidid");
 
   ASSERT_EQUAL(settings.alsa_name, "testrtpmidid");
   ASSERT_EQUAL(settings.control_filename, "/tmp/control.sock");
+  ASSERT_EQUAL(settings.control_group, "midi");
   ASSERT_EQUAL(settings.web_port, 5004);
   ASSERT_EQUAL(settings.web_address, "0.0.0.0");
   ASSERT_EQUAL(settings.web_root, "/usr/share/rtpmidid");
@@ -196,6 +199,7 @@ void test_argv(void) {
   rtpmididns::parse_argv(
       {
           "--control=test.ini",
+          "--control-group=midi",
           "--rtpmidi-discover=false",
           "--web-port=5004",
           "--web-address=0.0.0.0",
@@ -206,6 +210,7 @@ void test_argv(void) {
       &settings);
   INFO("settings={}", settings);
   ASSERT_EQUAL(settings.control_filename, "test.ini");
+  ASSERT_EQUAL(settings.control_group, "midi");
   ASSERT_EQUAL(settings.web_port, 5004);
   ASSERT_EQUAL(settings.web_address, "0.0.0.0");
   ASSERT_EQUAL(settings.web_root, "/tmp/rtpmidid-webroot");

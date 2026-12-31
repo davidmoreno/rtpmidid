@@ -1,7 +1,11 @@
 # Control protocol
 
 rtpmidi can be controlled using a UNIX socket file. By default it is at
-`/var/run/rtpmidid/control.sock`.
+`/var/run/rtpmidid/control.sock` with mode `0660` and group `audio` (configure
+with `control_group=...` in `[general]` or `--control-group`). The daemon user
+and members of that group can use the control protocol; other users cannot.
+The Debian/RPM systemd unit runs the daemon as `rtpmidid` with `Group=audio`,
+so this matches the packaged setup.
 
 WARNING: This directory may not exist or not have proper permissions. The
 final location can be set at execution time with `./rtpmidid --control PATH`

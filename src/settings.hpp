@@ -29,6 +29,10 @@ struct settings_t {
   std::string alsa_name = "rtpmidid";
   bool alsa_network = true;
   std::string control_filename = "/var/run/rtpmidid/control.sock";
+  /// Group that gets read/write access to the control socket. The socket is
+  /// mode 0660; the daemon owner always has access, and members of this group
+  /// can use the CLI/control protocol.
+  std::string control_group = "audio";
   /// HTTP API listen port; 0 disables it. TCP can share the RTP-MIDI port
   /// number, so 5004 is a safe default.
   uint16_t web_port = 5004;

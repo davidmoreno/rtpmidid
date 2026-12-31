@@ -26,6 +26,7 @@
 #include "rtpmidid/rtpclient.hpp"
 #include "settings.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace rtpmididns {
 local_alsa_listener_t::local_alsa_listener_t(const std::string &name_,
@@ -209,25 +210,36 @@ json_t local_alsa_listener_t::status() {
 
 json_t local_alsa_listener_t::command(const std::string &cmd,
                                       const json_t &data) {
-  if (cmd == "add_endpoint") {
-    std::string hostname = data["hostname"];
+  auto endpoint_args =
+      [&]() -> std::optional<std::pair<std::string, std::string>> {
+    if (!data.is_object() || !data.contains("hostname") ||
+        !data["hostname"].is_string() || !data.contains("port"))
+      return std::nullopt;
+    const auto &hostname_json = data.at("hostname");
+    const auto &port_json = data.at("port");
+    std::string hostname = hostname_json.get<std::string>();
     std::string port;
-    if (data["port"].is_number()) {
-      port = std::to_string(data["port"].get<int>());
-    } else {
-      port = data["port"];
-    }
-    add_endpoint(hostname, port);
+    if (port_json.is_string())
+      port = port_json.get<std::string>();
+    else if (port_json.is_number())
+      port = std::to_string(port_json.get<int>());
+    else
+      return std::nullopt;
+    return std::make_pair(std::move(hostname), std::move(port));
+  };
+  if (cmd == "add_endpoint") {
+    auto args = endpoint_args();
+    if (!args)
+      return json_t{{"error", "Need hostname and port"}};
+    add_endpoint(args->first, args->second);
     return json_t{"ok"};
   }
   if (cmd == "remove_endpoint") {
-    std::string hostname = data["hostname"];
-    std::string port;
-    if (data["port"].is_number()) {
-      port = std::to_string(data["port"].get<int>());
-    } else {
-      port = data["port"];
-    }
+    auto args = endpoint_args();
+    if (!args)
+      return json_t{{"error", "Need hostname and port"}};
+    std::string hostname = args->first;
+    std::string port = args->second;
     auto old_size = endpoints.size();
     remove_endpoint(hostname, port);
     if (endpoints.size() != old_size) {

@@ -154,6 +154,13 @@ static std::vector<argument_t> setup_arguments(settings_t *settings) {
                          [settings](const std::string &value) {
                            settings->control_filename = value;
                          });
+  arguments.emplace_back(
+      "--control-group",
+      "UNIX group with read/write access to the control socket "
+      "(default: audio)",
+      [settings](const std::string &value) {
+        settings->control_group = value;
+      });
   arguments.emplace_back("--web-port",
                          "Enable the HTTP management API on this TCP port "
                          "(default 5004; 0 disables it; can share RTP-MIDI)",
