@@ -296,7 +296,7 @@ Development status / plan:
 - [x] JACK and PipeWire MIDI: no native backend, ALSA seq is bridged by
       PipeWire (`Midi-Bridge`) and JACK (`a2jmidid`); raw-MIDI apps such as
       Bitwig use the sequencer side of `snd-virmidi`.
-- [ ] Use rtp midi timestamps
+- [x] Use rtp midi timestamps
 - [x] Recovery journal for NoteOn / NoteOff (RFC 6295 Chapter N, both directions)
 - [x] Journal support for CC (Chapter C)
 - [x] Journal support for Program Change (Chapter P)
