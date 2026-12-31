@@ -36,6 +36,7 @@ class IniReader {
   settings_t::alsa_announce_t *alsa_announce = nullptr;
   settings_t::connect_to_t *connect_to = nullptr;
   settings_t::rawmidi_t *rawmidi = nullptr;
+  settings_t::web_user_t *web_user = nullptr;
 
 public:
   IniReader(settings_t *settings) : settings(settings) {}

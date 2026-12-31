@@ -154,6 +154,30 @@ static std::vector<argument_t> setup_arguments(settings_t *settings) {
                          [settings](const std::string &value) {
                            settings->control_filename = value;
                          });
+  arguments.emplace_back("--web-port",
+                         "Enable the HTTP management API on this TCP port "
+                         "(default 5004; 0 disables it; can share RTP-MIDI)",
+                         [settings](const std::string &value) {
+                           size_t used = 0;
+                           auto port = std::stoul(value, &used);
+                           if (used != value.size() || port > 65535) {
+                             throw rtpmidid::exception("Invalid web port: {}",
+                                                       value);
+                           }
+                           settings->web_port = static_cast<uint16_t>(port);
+                         });
+  arguments.emplace_back(
+      "--web-address",
+      "Address for the HTTP management API "
+      "(default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)",
+      [settings](const std::string &value) { settings->web_address = value; });
+  arguments.emplace_back(
+      "--web-swagger",
+      "Enable the optional Swagger UI page (disabled by default; "
+      "assets are loaded from a CDN)",
+      [settings](const std::string &value) {
+        settings->web_swagger = value == "true" || value == "1";
+      });
   arguments.emplace_back("--log-level",
                          "Set log level: debug, info, warning, error (or 0-3). "
                          "Default: info",

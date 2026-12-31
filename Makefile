@@ -126,6 +126,14 @@ capture:
 	@echo
 	tcpdump -i any '(udp port ${PORT}) or (udp port ${PORT1})' -v -w /tmp/rtpmidid-${PORT}.dump
 
+.PHONY: openapi
+openapi:
+	@echo "OpenAPI: http://127.0.0.1:${PORT}/openapi.yaml"
+	@echo "Swagger UI (requires web_swagger=true): http://127.0.0.1:${PORT}/swagger/"
+	@if command -v xdg-open >/dev/null 2>&1; then \
+	  xdg-open "http://127.0.0.1:${PORT}/swagger/" >/dev/null 2>&1 || true; \
+	fi
+
 .PHONY: setup
 setup:
 	sudo mkdir -p /var/run/rtpmidid

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rtpmidid // control</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">RTPMIDID<span>/</span>CONTROL</div>
+    <nav>
+      <button class="nav-button active" data-tab="export">EXPORT</button>
+      <button class="nav-button" data-tab="import">IMPORT</button>
+      <a class="nav-link" href="/swagger/">API DOCS</a>
+    </nav>
+    <button id="refresh" class="refresh">REFRESH</button>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="kicker">MIDI OVER NETWORK // DEVICE CONTROL</p>
+      <h1 id="title">LOCAL DEVICES</h1>
+      <p id="subtitle" class="muted">Listening on this machine. Exported devices are connected to an export RTP-MIDI peer.</p>
+    </section>
+    <section id="status-line" class="status-line" aria-live="polite"></section>
+    <section class="panel">
+      <div class="panel-head">
+        <div class="panel-title" id="panel-title">EXPORT CANDIDATES</div>
+        <button id="json-toggle" class="small-button">RAW JSON</button>
+      </div>
+      <div id="device-list" class="device-list"><p class="muted">Loading...</p></div>
+      <pre id="raw-json" class="raw-json" hidden></pre>
+    </section>
+  </main>
+  <footer><span>API: /api/v1/*</span><span>OPENAPI: /openapi.yaml</span><span>RTP-MIDI // UNIX SOCKET // HTTP</span></footer>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

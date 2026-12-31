@@ -206,4 +206,14 @@ if (NOT LIBS_ONLY)
     target_link_libraries(test_settings ${FMT_LIBRARIES})
     target_include_directories(test_settings PUBLIC ${ALSA_INCLUDE_DIRS})
     target_compile_options(test_settings PUBLIC ${ALSA_CFLAGS_OTHER})
+
+    add_executable(test_web
+        test_web.cpp
+    )
+    target_link_libraries(test_web -pthread rtpmidid-shared rtpmidid2-static)
+    add_test(NAME test_web COMMAND test_web)
+    target_link_libraries(test_web ${ALSA_LIBRARIES})
+    target_link_libraries(test_web ${FMT_LIBRARIES})
+    target_include_directories(test_web PUBLIC ${ALSA_INCLUDE_DIRS})
+    target_compile_options(test_web PUBLIC ${ALSA_CFLAGS_OTHER})
 endif (NOT LIBS_ONLY)

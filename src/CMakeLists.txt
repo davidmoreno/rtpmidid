@@ -8,6 +8,8 @@ add_library(
   ini.cpp
   settings.cpp
   control_socket.cpp
+  control_commands.cpp
+  web.cpp
   stringpp.cpp
   hwautoannounce.cpp
 
@@ -28,6 +30,8 @@ add_library(
   network_rtpmidi_peer.cpp
 )
 add_definitions(-D_REENTRANT)
+find_package(Threads REQUIRED)
+target_link_libraries(rtpmidid2-static PUBLIC Threads::Threads crypto)
 
 add_executable(
   rtpmidid2-daemon  

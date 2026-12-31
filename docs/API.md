@@ -1,0 +1,136 @@
+# HTTP management API
+
+The daemon exposes a small HTTP/JSON API for external management programs by
+default. It is identical to what the daemon does through the existing control
+socket and binds to `127.0.0.1:5004` unless configured otherwise. On startup
+the daemon logs the URL to open with an `INFO` message.
+
+All HTTP API requests and the web UI require HTTP Basic authentication.
+Users are configured with repeated `[web.user]` sections:
+
+```ini
+[general]
+web_port=5004
+
+[web.user]
+username=admin
+password=sha256:rtpmidid:2003fa36687a1cf8f9c0dcca747cf745258d7110c69f6d84383e2f0ef0424f31
+```
+
+The default account is `admin` / `rtpmidid`; the password hash above is
+`sha256("rtpmidid:" + password)`. A clear-text password is also accepted, but
+hashed passwords of the form `sha256:NONCE:SHACODE` are preferred.
+
+The port is configurable in the INI settings or with the `--web-port` and
+`--web-address` CLI options. Set `web_port=0` to disable the API:
+
+```ini
+[general]
+web_port=5004
+# web_address=127.0.0.1
+# use web_address=0.0.0.0 to listen on all interfaces
+```
+
+Or from the command line:
+
+```sh
+rtpmidid --web-port 5004
+# optionally:
+rtpmidid --web-port 5004 --web-address 0.0.0.0
+```
+
+TCP port 5004 can be used for HTTP even when RTP-MIDI is using UDP 5004;
+choose another port only if the TCP port is already occupied.
+
+This is intentionally a small management API, not a replacement for the
+RTP-MIDI protocol or for the control socket.
+
+## Endpoints
+
+All responses are JSON. Errors use an HTTP error status and a body such as
+`{"error": "peer not found"}`.
+
+The root URL is an endpoint overview (`GET /`), so the URL printed by the daemon
+can be opened directly in a browser.
+
+### `GET /api/v1/health`
+
+Returns `{"status":"ok"}`.
+
+### `GET /api/v1/peers`
+
+Returns the router peer list as a JSON array. Each item contains the existing
+peer status data, including `id`, `type`, `name`, `send_to`, `stats`, peer
+connection state, latency, playout and recovery-journal statistics when those
+are available.
+
+### `GET /api/v1/peers/{id}`
+
+Returns one peer's status object. Unknown IDs return `404`.
+
+### `POST /api/v1/peers`
+
+Creates a peer and returns `201` with `id` and the new peer status. Supported
+types are the same peer factories used by the control socket:
+
+```json
+{"type":"network_rtpmidi_client_t","name":"Synth","hostname":"192.168.1.20","port":5004}
+{"type":"network_rtpmidi_listener_t","name":"Studio","udp_port":5004}
+{"type":"local_rawmidi_t","name":"Keys","device":"/dev/snd/midiC1D0"}
+{"type":"local_alsa_peer_t","name":"Local"}
+```
+
+`name` and `type` are required.
+
+### `DELETE /api/v1/peers/{id}`
+
+Removes the peer. Unknown IDs return `404`.
+
+### `GET /api/v1/connections`
+
+Returns the current directed router edges:
+
+```json
+{"connections":[{"from":1,"to":2},{"from":2,"to":1}]}
+```
+
+### `POST /api/v1/connections`
+
+Creates one directed edge:
+
+```json
+{"from":1,"to":2}
+```
+
+Both peers must exist. Returns `201` and the created edge.
+
+### `DELETE /api/v1/connections/{from}/{to}`
+
+Removes one directed edge.
+
+## Command routes / OpenAPI
+
+The control command catalogue is shared by the Unix socket and HTTP API. Each
+command is available at `POST /api/v1/<name with dots replaced by />`, using a
+JSON body as parameters. A read-only `GET` form is available for `status`,
+`help`, `list`, and other non-mutating commands. `GET /api/v1` lists the routes.
+
+OpenAPI is always served at `/openapi.yaml`. The optional Swagger UI at
+`/swagger/` is disabled by default (`web_swagger=false`) and loads its assets
+from the unpkg CDN; enable it with `web_swagger=true` or `--web-swagger=true`.
+When disabled, `/openapi.yaml` remains available and `make openapi` can still be
+used after enabling Swagger.
+
+The built-in minimal UI is served at `/ui/`. It shows the local **Export** tab
+(`location=local`) and network **Import** tab (`location=network`), with
+`/api/v1/list` entries including `id`, `name`, `type`, `location`, `config`,
+exported/imported state and connection status. The UI is vanilla HTML/CSS/JS
+and uses a dark navy, white and orange brutalist theme.
+
+## Scope
+
+This is the minimum useful shared surface for external programs: inspect peers
+and their statistics, create/remove peers, and inspect/create/remove router
+connections. Authentication, TLS, live WebSocket notifications, MIDI
+streaming and bulk configuration are deliberately left to clients built on
+top of this API or to the existing control socket.

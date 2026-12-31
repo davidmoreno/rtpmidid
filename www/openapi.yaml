@@ -1,0 +1,172 @@
+openapi: 3.1.0
+info:
+  title: rtpmidid management API
+  version: 1.0.0
+  description: REST/JSON management API for the rtpmidid daemon. Commands are derived from the shared control command registry.
+servers:
+  - url: http://127.0.0.1:5004
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check
+      responses:
+        '200': {description: Daemon is alive}
+  /api/v1:
+    get:
+      summary: API and command discovery
+      responses:
+        '200': {description: Available command routes}
+  /api/v1/status:
+    post:
+      summary: Return daemon status
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Daemon status}
+  /api/v1/connect:
+    post:
+      summary: Connect to a remote peer
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Connection created}
+  /api/v1/router/create:
+    post:
+      summary: Create a peer
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Peer created}
+  /api/v1/router/connect:
+    post:
+      summary: Connect two router peers
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Connected}
+  /api/v1/router/disconnect:
+    post:
+      summary: Disconnect two router peers
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Disconnected}
+  /api/v1/router/remove:
+    post:
+      summary: Remove a router peer
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Removed}
+  /api/v1/mdns/remove:
+    post:
+      summary: Remove an mDNS announcement
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Removed}
+  /api/v1/export/rawmidi:
+    post:
+      summary: Export a rawmidi device
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Export created}
+  /api/v1/help:
+    post:
+      summary: List control commands
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200': {description: Command list}
+    get:
+      summary: List control commands
+      responses:
+        '200': {description: Command list}
+  /api/v1/list:
+    get:
+      summary: List local or network MIDI devices
+      parameters:
+        - {name: location, in: query, schema: {type: string, enum: [local, network, all]}}
+        - {name: type, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Device list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Device'}
+    post:
+      summary: List devices using a JSON filter
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses:
+        '200':
+          description: Device list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Device'}
+  /api/v1/peers:
+    get:
+      summary: List router peers
+      responses: {'200': {description: Peer status}}
+    post:
+      summary: Create a peer
+      requestBody: {$ref: '#/components/requestBodies/PeerBody'}
+      responses: {'201': {description: Peer created}}
+  /api/v1/peers/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    get:
+      summary: Get a peer
+      responses: {'200': {description: Peer status}, '404': {description: Not found}}
+    delete:
+      summary: Remove a peer
+      responses: {'200': {description: Removed}}
+  /api/v1/connections:
+    get:
+      summary: List router connections
+      responses: {'200': {description: Connections}}
+    post:
+      summary: Create a directed router connection
+      requestBody: {$ref: '#/components/requestBodies/ConnectionBody'}
+      responses: {'201': {description: Connected}}
+  /api/v1/connections/{from}/{to}:
+    parameters:
+      - {name: from, in: path, required: true, schema: {type: integer}}
+      - {name: to, in: path, required: true, schema: {type: integer}}
+    delete:
+      summary: Remove a directed router connection
+      responses: {'200': {description: Disconnected}}
+  /api/v1/peer/{id}/{command}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: command, in: path, required: true, schema: {type: string}}
+    post:
+      summary: Run a peer command
+      requestBody: {$ref: '#/components/requestBodies/CommandBody'}
+      responses: {'200': {description: Peer command result}}
+components:
+  requestBodies:
+    CommandBody:
+      required: false
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: true}
+    PeerBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: true}
+    ConnectionBody:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [from, to], properties: {from: {type: integer}, to: {type: integer}}}
+  schemas:
+    Device:
+      type: object
+      required: [id, name, type, location, config, exported, imported, connected, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {type: string, enum: [alsa-seq, rawmidi, rtpmidi]}
+        location: {type: string, enum: [local, network]}
+        config: {type: object, additionalProperties: true}
+        exported: {type: boolean}
+        imported: {type: boolean}
+        connected: {type: boolean}
+        status: {type: string}
