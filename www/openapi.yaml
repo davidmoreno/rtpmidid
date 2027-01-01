@@ -288,6 +288,13 @@ components:
             address: {type: string}
             connected_name: {type: string}
             playout: {type: object, additionalProperties: true}
+            alsa_connections:
+              type: array
+              items:
+                type: object
+                properties:
+                  address: {type: string}
+                  name: {type: string}
         connections:
           type: array
           items: {type: object, additionalProperties: true}

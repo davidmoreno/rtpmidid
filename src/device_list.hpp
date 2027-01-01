@@ -51,6 +51,12 @@ struct share_info_t {
 };
 
 /// [[json/wo]]
+struct local_alsa_connection_info_t {
+  std::string address;
+  std::optional<std::string> name;
+};
+
+/// [[json/wo]]
 struct local_device_info_t {
   std::string type;
   std::string name;
@@ -59,6 +65,7 @@ struct local_device_info_t {
   std::string address;
   std::optional<std::string> connected_name;
   std::optional<playout_status_t> playout;
+  std::vector<local_alsa_connection_info_t> alsa_connections;
 };
 
 /// [[json/wo]]

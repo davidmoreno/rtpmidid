@@ -158,15 +158,17 @@ shows its name, ID, type `rtpmidi`, location `network`, and configured
 | Status badge | Meaning | Actions shown |
 |---|---|---|
 | `DISCOVERED` | Known on the network, but no local listener exists yet. | **IMPORT** |
-| `AVAILABLE` | A local listener exists but is not routed to a remote peer. | **UNIMPORT**, **CONNECT ALSA...** |
-| `CONNECTED` | The listener is routed through an active remote client. | **DISCONNECT**, **CONNECT ALSA...** |
+| `AVAILABLE` | A local listener exists but is not connected to an ALSA target. | **UNIMPORT**, **CONNECT ALSA...** |
+| `CONNECTED` | The listener is connected to one or more ALSA targets and routed through a remote client. | **UNIMPORT**, **CONNECT ALSA...**, plus a **DISCONNECT** button per connected ALSA target |
 
 Actions map to:
 
 - **IMPORT** — `POST /api/v1/device/import`, creates the local ALSA listener.
 - **UNIMPORT** — `POST /api/v1/device/unimport`, removes that listener.
-- **DISCONNECT** — `POST /api/v1/device/disconnect`, drops the client and
-  removes the listener, returning the entry to `DISCOVERED`.
+- **DISCONNECT** (per ALSA target) — `POST /api/v1/alsa/disconnect` with that
+  target, removes only that ALSA sequencer connection and keeps the imported
+  listener. When the last target is disconnected the entry returns to
+  `AVAILABLE`.
 - **CONNECT ALSA...** — opens the ALSA sequencer modal for the imported peer's
   local port (shown when the entry has a local ALSA address).
 
@@ -174,6 +176,9 @@ Imported entries also display their local endpoint information:
 
 - `LOCAL <name> // <address>` (and the connected local name, when known), for
   example `LOCAL Office MacBook // 128:1 // Studio Keys // MIDI Out`;
+- an **ALSA SEQUENCER CONNECTIONS** block below the connection statistics,
+  with one row per connected target (name/address column and **DISCONNECT**
+  action column);
 - when an ALSA sink playout status is available, `ALSA SINK exec N // missed N
   // p95 Xms // dropped N`.
 
@@ -258,7 +263,9 @@ and port, like `aconnect -l`:
   `SRC -> TARGET` and `TARGET -> SRC` independently; directions the ports do
   not allow are skipped and reported as warnings. **DISCONNECT** calls
   `POST /api/v1/alsa/disconnect` with the same body and removes both
-  directions.
+  directions. The selected `THIS DEVICE` row also shows one **DISCONNECT
+  <target>** button per connected ALSA sequencer port, which removes only that
+  ALSA connection and keeps the imported listener.
 - Connecting the imported peer's local port to an ALSA port (a keyboard, DAW
   port, ...) also starts the RTP-MIDI connection to the remote end.
   Disconnecting it stops the client.

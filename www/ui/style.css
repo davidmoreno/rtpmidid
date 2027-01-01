@@ -50,6 +50,14 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .device-type { color: var(--accent-2); font-size: .8rem; }
 .device-config { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .device-share { margin-top: .35rem; color: var(--accent-2); font-weight: bold; letter-spacing: .03em; }
+.device-alsa-links { grid-column: 1 / -1; display: grid; gap: .3rem; padding: .65rem; border: .12rem solid var(--line); background: var(--bg); }
+.device-alsa-title { color: var(--accent); font-size: .72rem; font-weight: bold; letter-spacing: .08em; }
+.device-alsa-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: .08rem solid rgba(102, 129, 168, .35); }
+.device-alsa-row:last-child { border-bottom: 0; }
+.device-alsa-row.header { color: var(--muted); font-size: .66rem; font-weight: bold; letter-spacing: .08em; border-bottom-color: var(--line); }
+.device-alsa-name { color: var(--ink); font-size: .76rem; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; }
+.device-alsa-address { color: var(--accent-2); font-size: .7rem; }
+.device-alsa-action { display: flex; justify-content: flex-end; }
 .device-connections { grid-column: 1 / -1; display: grid; gap: .45rem; }
 .connection { border: .12rem solid var(--line); background: var(--bg); padding: .65rem; }
 .connection-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; margin-bottom: .45rem; }

@@ -408,8 +408,10 @@ void test_network_import_states_and_disconnect() {
   auto *listener = dynamic_cast<local_alsa_listener_t *>(listener_peer.get());
   ASSERT_TRUE(listener != nullptr);
   auto external_port = external->create_port("Net Client");
-  external->connect(aseq_t::port_t{external->client_id, external_port},
-                    aseq_t::port_t{internal->client_id, listener->alsaport});
+  const aseq_t::port_t external_address{external->client_id, external_port};
+  const aseq_t::port_t listener_address{internal->client_id,
+                                        listener->alsaport};
+  external->connect(external_address, listener_address);
   poller_wait_until([&] {
     return find_device(list(*control, "network"), id).status == "connected";
   });
@@ -421,6 +423,37 @@ void test_network_import_states_and_disconnect() {
   ASSERT_TRUE(connected.connections[0].latency_ms.has_value());
   ASSERT_TRUE(connected.connections[0].playout.has_value());
   ASSERT_TRUE(connected.connections[0].journal.has_value());
+  ASSERT_TRUE(std::holds_alternative<local_device_info_t>(connected.local));
+  auto connected_local = std::get<local_device_info_t>(connected.local);
+  ASSERT_EQUAL(connected_local.alsa_connections.size(), 1u);
+  ASSERT_TRUE(connected_local.alsa_connections[0].address ==
+              FMT::format("{}:{}", external->client_id, external_port));
+
+  // Disconnecting the ALSA target must keep the imported listener.
+  auto alsa_disconnected =
+      run_safe(*control, "alsa.disconnect",
+               FMT::format(R"({{"from":"{}","to":"{}","bidirectional":true}})",
+                           connected_local.address,
+                           connected_local.alsa_connections[0].address));
+  ASSERT_TRUE(is_ok(alsa_disconnected));
+  poller_wait_until([&] {
+    return find_device(list(*control, "network"), id).status == "available";
+  });
+  auto still_imported = find_device(list(*control, "network"), id);
+  ASSERT_TRUE(still_imported.status == "available");
+  ASSERT_TRUE(still_imported.imported);
+  ASSERT_FALSE(still_imported.connected);
+  ASSERT_TRUE(
+      std::holds_alternative<local_device_info_t>(still_imported.local));
+  ASSERT_EQUAL(std::get<local_device_info_t>(still_imported.local)
+                   .alsa_connections.size(),
+               0u);
+
+  external->connect(external_address, listener_address);
+  poller_wait_until([&] {
+    return find_device(list(*control, "network"), id).status == "connected";
+  });
+  ASSERT_TRUE(find_device(list(*control, "network"), id).status == "connected");
 
   auto disconnected = run_safe(*control, "device.disconnect",
                                FMT::format(R"({{"id":"{}"}})", id));

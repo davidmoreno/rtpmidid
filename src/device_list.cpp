@@ -36,6 +36,7 @@
 #include <optional>
 #include <set>
 #include <sys/socket.h>
+#include <unordered_map>
 
 #include <rtpmidid/mdns_rtpmidi.hpp>
 
@@ -223,6 +224,45 @@ void set_share(device_entry_t &entry, control_socket_t &control,
   }
 }
 
+std::unordered_map<std::string, std::string> alsa_port_names(aseq_t &aseq) {
+  std::unordered_map<std::string, std::string> names;
+  aseq.for_devices([&](uint8_t client_id, const std::string &client_name,
+                       aseq_t::client_type_e) {
+    aseq.for_port_infos(client_id, [&](const aseq_t::port_info_t &info) {
+      names[FMT::format("{}:{}", client_id, info.port)] =
+          aseq_join_names(client_name, info.name);
+    });
+  });
+  return names;
+}
+
+void add_listener_alsa_connections(
+    local_alsa_listener_t *listener,
+    const std::unordered_map<std::string, std::string> &port_names,
+    std::vector<local_alsa_connection_info_t> &out,
+    std::set<std::string> &seen) {
+  if (!listener->aseq)
+    return;
+  const aseq_t::port_t source{listener->aseq->client_id, listener->alsaport};
+  std::set<std::string> addresses;
+  listener->aseq->for_connections_directed(
+      source, [&](const aseq_t::port_t &other, bool) {
+        if (other == source)
+          return;
+        addresses.insert(FMT::format("{}:{}", other.client, other.port));
+      });
+  for (const auto &address : addresses) {
+    if (!seen.insert(address).second)
+      continue;
+    local_alsa_connection_info_t connection;
+    connection.address = address;
+    auto name = port_names.find(address);
+    if (name != port_names.end())
+      connection.name = name->second;
+    out.push_back(std::move(connection));
+  }
+}
+
 void update_network_entry(control_socket_t &control, device_entry_t &entry) {
   const std::string name = entry.name;
   const std::string hostname = config_string(entry, "hostname");
@@ -240,6 +280,8 @@ void update_network_entry(control_socket_t &control, device_entry_t &entry) {
   }
   bool have_local = false;
   local_device_info_t info;
+  std::unordered_map<std::string, std::string> port_names;
+  bool have_port_names = false;
   for (auto *listener : listeners) {
     if (!have_local && listener->aseq) {
       info.type = "alsa-seq";
@@ -252,6 +294,17 @@ void update_network_entry(control_socket_t &control, device_entry_t &entry) {
         info.connected_name = listener->local_name;
       info.playout = listener->aseq->playout_status();
       have_local = true;
+    }
+    if (listener->aseq && have_local) {
+      if (!have_port_names) {
+        port_names = alsa_port_names(*listener->aseq);
+        have_port_names = true;
+      }
+      std::set<std::string> seen;
+      for (const auto &existing : info.alsa_connections)
+        seen.insert(existing.address);
+      add_listener_alsa_connections(listener, port_names, info.alsa_connections,
+                                    seen);
     }
   }
   if (have_local)

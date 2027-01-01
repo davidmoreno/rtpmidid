@@ -150,7 +150,7 @@ function importState(device) {
   let state;
   switch (device.status) {
     case 'connected':
-      state = {badge: 'CONNECTED', badgeClass: 'yes', actions: [{action: 'disconnect', label: 'DISCONNECT'}]};
+      state = {badge: 'CONNECTED', badgeClass: 'yes', actions: [{action: 'unimport', label: 'UNIMPORT'}]};
       break;
     case 'available':
       state = {badge: 'AVAILABLE', badgeClass: 'available', actions: [{action: 'unimport', label: 'UNIMPORT'}]};
@@ -246,6 +246,38 @@ function renderConnections(connections) {
   return `<div class="device-connections">${connections.map((connection, index) => renderConnection(connection, index, connections.length)).join('')}</div>`;
 }
 
+function renderAlsaLinks(device) {
+  if (tab !== 'import') return '';
+  const local = device.local || {};
+  const links = Array.isArray(local.alsa_connections)
+    ? local.alsa_connections
+    : [];
+  if (!local.address || !links.length)
+    return '';
+  const rows = links.map((link) => {
+    const address = typeof link === 'string' ? link : (link && link.address) || '';
+    if (!address)
+      return '';
+    const name = (link && typeof link === 'object' && link.name) ? link.name : '';
+    return `<div class="device-alsa-row">
+      <div class="device-alsa-name">
+        <span>${escapeHtml(name || address)}</span>
+        ${name ? `<span class="device-alsa-address">${escapeHtml(address)}</span>` : ''}
+      </div>
+      <div class="device-alsa-action">
+        <button class="action-button" data-alsa-disconnect-from="${escapeHtml(local.address)}" data-alsa-disconnect-to="${escapeHtml(address)}">DISCONNECT</button>
+      </div>
+    </div>`;
+  }).join('');
+  if (!rows)
+    return '';
+  return `<section class="device-alsa-links">
+    <div class="device-alsa-title">ALSA SEQUENCER CONNECTIONS // ${escapeHtml(local.address)}</div>
+    <div class="device-alsa-row header"><span>NAME</span><span>ACTION</span></div>
+    ${rows}
+  </section>`;
+}
+
 function shareLine(device) {
   if (tab === 'export') {
     if (device.share && Array.isArray(device.share.addresses) &&
@@ -297,6 +329,7 @@ function render() {
     const config = Object.entries(device.config || {}).map(([key, value]) => `${key}=${value}`).join(' ');
     const details = shareLine(device);
     const connections = renderConnections(device.connections);
+    const alsaLinks = renderAlsaLinks(device);
     const actions = state.actions.map((item) =>
       `<button class="action-button" data-action="${item.action}" data-id="${escapeHtml(device.id)}">${item.label}</button>`
     ).join('');
@@ -309,6 +342,7 @@ function render() {
         ${actions}
       </div>
       ${connections}
+      ${alsaLinks}
     </article>`;
   }).join('');
 }
@@ -342,6 +376,7 @@ function renderAlsaPorts() {
   const sourcePort = sourceEntry.port;
   const sourceTo = new Set((sourcePort.connections && sourcePort.connections.to) || []);
   const sourceFrom = new Set((sourcePort.connections && sourcePort.connections.from) || []);
+  const sourceTargets = Array.from(new Set([...sourceTo, ...sourceFrom]));
   const allPorts = new Map();
   for (const client of alsaListing.clients || []) {
     for (const port of client.ports || [])
@@ -382,7 +417,12 @@ function renderAlsaPorts() {
       if (incoming)
         dirBadges.push('<span class="alsa-dir in">TARGET &rarr; SRC</span>');
       let action = '';
-      if (!isSource) {
+      if (isSource) {
+        action = sourceTargets.map((target) => {
+          const escaped = escapeHtml(target);
+          return `<button class="action-button" data-alsa-action="disconnect" data-target="${escaped}">DISCONNECT ${escaped}</button>`;
+        }).join('');
+      } else {
         const target = escapeHtml(port.address);
         if (outgoing && incoming) {
           action = `<button class="action-button" data-alsa-action="disconnect" data-target="${target}">DISCONNECT</button>`;
@@ -504,6 +544,35 @@ async function runAlsaAction(action, target, button) {
   }
 }
 
+async function runListAlsaDisconnect(from, to, button) {
+  const context = `POST /api/v1/alsa/disconnect // ${from} <-> ${to}`;
+  if (button)
+    button.disabled = true;
+  statusLine.classList.remove('error');
+  statusLine.textContent = `DISCONNECT ${from} <-> ${to} ...`;
+  try {
+    const data = await requestJson('/api/v1/alsa/disconnect', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({from, to, bidirectional: true})
+    }, context);
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    clearError();
+    await refresh(true);
+    if (warnings.length)
+      statusLine.textContent = `WARNING // ${warnings.join(' // ')}`;
+    else
+      statusLine.textContent = `DISCONNECT ${from} <-> ${to} OK`;
+  } catch (error) {
+    showError(error, 'action');
+    statusLine.textContent = 'ERROR: ' + (error.status === 'NETWORK' ? 'NETWORK' : ('HTTP ' + error.status)) +
+      ' // ' + (error.detail || error.message);
+    if (button)
+      button.disabled = false;
+  }
+}
+
 async function refresh(manual = false) {
   const location = tab === 'export' ? 'local' : 'network';
   const url = '/api/v1/list?location=' + location;
@@ -554,6 +623,12 @@ async function runAction(button) {
 }
 
 list.addEventListener('click', (event) => {
+  const linkButton = event.target.closest('button[data-alsa-disconnect-from]');
+  if (linkButton) {
+    runListAlsaDisconnect(linkButton.dataset.alsaDisconnectFrom,
+                          linkButton.dataset.alsaDisconnectTo, linkButton);
+    return;
+  }
   const button = event.target.closest('button[data-action]');
   if (!button)
     return;

@@ -156,8 +156,14 @@ endpoints and existing `local_alsa_listener_t` peers:
 
 `imported` is true for `available` and `connected`. The actions are
 `device.import` (`{"id":"..."}`) to create the local listener,
-`device.unimport` to remove it, and `device.disconnect` to drop the client and
-remove the local listener, returning the entry to `discovered`.
+`device.unimport` (or the equivalent `device.disconnect`) to drop the client
+and remove the local listener, returning the entry to `discovered`. To
+disconnect only an ALSA sequencer target and keep the imported listener, use
+`alsa.disconnect` with `local.address` and the target from
+`local.alsa_connections`; the entry then returns to `available`.
+`local.alsa_connections` is an array of `{"address":"CLIENT:PORT",
+"name":"..."}` entries, one per connected ALSA sequencer port. The web UI
+shows a **DISCONNECT** button for each entry and does not unimport the peer.
 
 A peer that is not discovered via mDNS can be imported manually by address:
 
