@@ -8,6 +8,7 @@ on:
 
 jobs:
   build:
+    name: Build & test (journaling ${{ matrix.journaling }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
