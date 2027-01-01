@@ -1406,10 +1406,10 @@ struct gui_t::impl_t {
       draw_text(cr, tx, ty, "STEPS", 9.5, true, kAccent2);
       ty += 14.0;
       const char *steps[] = {
-          "1. Put \"rtpmidid sink\" on the source track A.",
+          "1. Put \"rtpmidid bridge\" on the source track A.",
           "2. Create an empty instrument track B (no instrument needed).",
           "3. Set track B's Note/MIDI input to the output of track A's",
-          "   \"rtpmidid sink\" device (or a device after it).",
+          "   \"rtpmidid bridge\" device (or a device after it).",
           "   If your Bitwig only shows track outputs, use track A's Note",
           "   output \"Send MIDI Notes To\" and choose track B instead.",
           "4. Arm track B and record.",
@@ -1565,7 +1565,7 @@ bool gui_t::set_parent(unsigned long x11_parent) {
   if (!impl_->window) {
     return false;
   }
-  XStoreName(impl_->display, impl_->window, "rtpmidid sink");
+  XStoreName(impl_->display, impl_->window, "rtpmidid bridge");
   XSelectInput(impl_->display, impl_->window,
                ExposureMask | StructureNotifyMask | ButtonPressMask |
                    ButtonReleaseMask | PointerMotionMask | KeyPressMask);

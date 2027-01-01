@@ -488,16 +488,16 @@ public:
     static const clap_plugin_descriptor_t desc = []() {
       clap_plugin_descriptor_t d{};
       d.clap_version = CLAP_VERSION;
-      d.id = "org.rtpmidid.clap-midi-sink";
-      d.name = "rtpmidid sink";
-      d.vendor = "rtpmidid";
+      d.id = "com.coralbits.rtpmidid-bridge";
+      d.name = "rtpmidid bridge";
+      d.vendor = "Coralbits";
       d.url = "https://github.com/davidmoreno/rtpmidid";
       d.manual_url = "https://github.com/davidmoreno/rtpmidid";
       d.support_url = "https://github.com/davidmoreno/rtpmidid/issues";
       d.version = RTPMIDID_VERSION;
       d.description =
-          "Experimental CLAP MIDI sink: passes audio through and sends host "
-          "notes over RTP-MIDI.";
+          "Experimental CLAP MIDI bridge: passes audio through and exchanges "
+          "MIDI with an RTP-MIDI peer in both directions.";
       d.features = features;
       return d;
     }();
@@ -1555,7 +1555,7 @@ const clap_plugin_t *factory_create_plugin(const clap_plugin_factory_t *factory,
                                            const char *plugin_id) {
   (void)factory;
   if (!host || !plugin_id ||
-      std::strcmp(plugin_id, "org.rtpmidid.clap-midi-sink") != 0) {
+      std::strcmp(plugin_id, "com.coralbits.rtpmidid-bridge") != 0) {
     return nullptr;
   }
   auto *plugin = new clap_midi_sink_plugin_t(host);

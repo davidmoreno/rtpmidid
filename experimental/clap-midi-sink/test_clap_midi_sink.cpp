@@ -241,8 +241,8 @@ void test_clap_plugin_dso(const char *plugin_path) {
 
   const auto *desc = factory->get_plugin_descriptor(factory, 0);
   ASSERT_TRUE(desc != nullptr);
-  ASSERT_TRUE(std::strcmp(desc->id, "org.rtpmidid.clap-midi-sink") == 0);
-  ASSERT_TRUE(std::strcmp(desc->name, "rtpmidid sink") == 0);
+  ASSERT_TRUE(std::strcmp(desc->id, "com.coralbits.rtpmidid-bridge") == 0);
+  ASSERT_TRUE(std::strcmp(desc->name, "rtpmidid bridge") == 0);
 
   fake_host_t fake_host;
   fake_host.host.clap_version = CLAP_VERSION;
@@ -334,7 +334,7 @@ void test_clap_plugin_dso(const char *plugin_path) {
     Atom wm_protocols = None;
     Atom wm_delete = None;
     if (interactive) {
-      XStoreName(x_display, parent, "rtpmidid sink - interactive test");
+      XStoreName(x_display, parent, "rtpmidid bridge - interactive test");
       wm_protocols = XInternAtom(x_display, "WM_PROTOCOLS", False);
       wm_delete = XInternAtom(x_display, "WM_DELETE_WINDOW", False);
       XSetWMProtocols(x_display, parent, &wm_delete, 1);

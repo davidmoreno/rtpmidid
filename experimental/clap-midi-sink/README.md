@@ -131,7 +131,7 @@ Interactive commands: `list`, `status`, `connect HOST [PORT]`,
 ## Load in a CLAP host
 
 Copy `build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap` into
-`~/.clap/` (or add its directory to `CLAP_PATH`) and load `rtpmidid sink` as an
+`~/.clap/` (or add its directory to `CLAP_PATH`) and load `rtpmidid bridge` as an
 audio effect / note effect. With the GUI open, click a discovered endpoint or
 enter a manual `host:port`. You can also preselect a manual peer with:
 
@@ -153,9 +153,9 @@ Bitwig records a track's **input**, not the note output of a device in the
 track chain. The plugin already emits network notes on its `Notes Out` CLAP
 note port, so to record them:
 
-1. Put `rtpmidid sink` on a source track A (where the notes enter).
+1. Put `rtpmidid bridge` on a source track A (where the notes enter).
 2. Create an empty instrument track B (no instrument needed).
-3. Set track B's Note/MIDI input to the output of track A's `rtpmidid sink`
+3. Set track B's Note/MIDI input to the output of track A's `rtpmidid bridge`
    device (or a device after it). If your Bitwig version only lists track
    outputs, instead set track A's Track I/O note output to `Send MIDI Notes
    To` and choose track B.
@@ -177,7 +177,7 @@ done by the host. The general rule is the same everywhere: get the plugin's
 
 | Host | CLAP support on Linux | How to capture `Notes Out` |
 |---|---|---|
-| **Bitwig Studio** | Yes (native and Flatpak) | Set track B's input to track A's `rtpmidid sink` device output, or use track A's note output `Send MIDI Notes To` → track B; arm B and record. |
+| **Bitwig Studio** | Yes (native and Flatpak) | Set track B's input to track A's `rtpmidid bridge` device output, or use track A's note output `Send MIDI Notes To` → track B; arm B and record. |
 | **REAPER** | Yes | Right-click the track record-arm button and use `Record: output (MIDI)` (or route the track's MIDI to another track and record that). Depending on the REAPER version, the CLAP note output may need to be routed through the track bus first. |
 | **Qtractor** | Yes | Qtractor does not let MIDI generated inside a MIDI track/bus plugin chain leave that chain, so it cannot be recorded directly on another track. Use an external MIDI/ALSA loopback or a MIDI send/return plugin if available. |
 | **Zrythm** | Yes | Route the plugin's MIDI output/port to a MIDI or instrument track input, arm that track and record. If your version only records track input, use a MIDI loopback. |

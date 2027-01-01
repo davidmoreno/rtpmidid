@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the standalone rtpmidid sink CLAP plugin for the container architecture.
+# Build the standalone rtpmidid bridge CLAP plugin for the container architecture.
 # Runs inside packaging/docker/Dockerfile.clap; source is mounted at /source and
 # the artifact is written to /output/rtpmidid-<version>-clap-<arch>.clap.
 set -e
@@ -37,7 +37,7 @@ if [ -z "$VERSION" ]; then
   echo "ERROR: cannot determine version (pass RTPMIDID_VERSION)" >&2
   exit 1
 fi
-echo "Building rtpmidid sink CLAP version $VERSION"
+echo "Building rtpmidid bridge CLAP version $VERSION"
 
 ARCH=$(dpkg --print-architecture)
 case "$ARCH" in

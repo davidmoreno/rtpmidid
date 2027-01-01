@@ -210,7 +210,7 @@ and uninstall leaving units behind.
 
 ## Standalone CLAP plugin
 
-`make clap` builds the experimental `rtpmidid sink` CLAP plugin as one
+`make clap` builds the experimental `rtpmidid bridge` CLAP plugin as one
 self-contained `.clap` file per architecture (`amd64`, `armhf`, `arm64`). These
 are not distro packages: they are meant to be downloaded directly and copied to
 `~/.clap/` (or loaded from a path in `CLAP_PATH`).
