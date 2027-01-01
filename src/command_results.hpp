@@ -17,8 +17,40 @@
  */
 
 #pragma once
-#include "../third_party/nlohmann/json_fwd.hpp"
+
+#include "json.hpp"
+#include <optional>
+#include <string>
+#include <variant>
 
 namespace rtpmididns {
-using json_t = ::nlohmann::json;
+
+/// Generic result shapes shared by the control protocol, peer commands and
+/// HTTP replies.
+
+/// [[json/wo]]
+struct error_result_t {
+  std::string error;
+};
+
+/// [[json/wo]]
+struct ok_result_t {
+  bool ok = true;
+  std::optional<bool> already;
+};
+
+/// [[json/wo]]
+struct empty_result_t {};
+
+/// [[json/wo]]
+struct help_entry_t {
+  std::string name;
+  std::string description;
+};
+
+using status_result_t = std::variant<ok_result_t, error_result_t>;
+
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "command_results_json.hpp"

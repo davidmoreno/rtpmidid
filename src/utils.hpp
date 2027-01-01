@@ -17,9 +17,10 @@
  */
 #pragma once
 
-#include "json_fwd.hpp"
+#include "peer_status_models.hpp"
 #include "rtpmidid/rtppeer.hpp"
 
 namespace rtpmididns {
-json_t peer_status(rtpmidid::rtppeer_t &peer);
-}; // namespace rtpmididns
+/// Build the RTP peer detail payload (latency, playout, journal, endpoints).
+rtp_peer_detail_t peer_status(rtpmidid::rtppeer_t &peer);
+} // namespace rtpmididns

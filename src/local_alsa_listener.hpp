@@ -74,14 +74,15 @@ public:
 
   void send_midi(midipeer_id_t from, const mididata_t &) override;
   const char *get_type() const override { return "local_alsa_listener_t"; }
-  json_t status() override;
+  peer_status_t status() override;
 
   void add_endpoint(const std::string &hostname, const std::string &port);
   void remove_endpoint(const std::string &hostname, const std::string &port);
   void connect_to_remote_server(const std::string &portname);
   void disconnect_from_remote_server();
 
-  json_t command(const std::string &cmd, const json_t &data) override;
+  peer_command_result_t command(const std::string &cmd,
+                                const peer_command_params_t &data) override;
 };
 
 } // namespace rtpmididns

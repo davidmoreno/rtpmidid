@@ -170,23 +170,22 @@ void midirouter_t::disconnect(peer_id_t from, peer_id_t to) {
   INFO("Disconnect {} -> {}", from, to);
 }
 
-json_t midirouter_t::status() {
-  std::vector<json_t> routerdata;
-  for (auto peer : peers) {
+std::vector<peer_status_t> midirouter_t::status() {
+  std::vector<peer_status_t> routerdata;
+  for (auto &peer : peers) {
     try {
-      auto status = peer.second.peer->status();
-      status["id"] = peer.first;
-      status["send_to"] = peer.second.send_to;
-      status["stats"] = {
-          //
-          {"recv", peer.second.peer->packets_recv},
-          {"sent", peer.second.peer->packets_sent} //
-      };
-      status["type"] = peer.second.peer->get_type();
+      peer_status_t status = peer.second.peer->status();
+      status.id = peer.first;
+      status.send_to = peer.second.send_to;
+      status.stats = peer_stats_t{peer.second.peer->packets_recv,
+                                  peer.second.peer->packets_sent};
+      status.type = peer.second.peer->get_type();
 
-      routerdata.push_back(status);
+      routerdata.push_back(std::move(status));
     } catch (const std::exception &exc) {
-      routerdata.push_back(json_t{{"error", exc.what()}});
+      peer_status_t error;
+      error.error = exc.what();
+      routerdata.push_back(std::move(error));
     }
   }
   return routerdata;

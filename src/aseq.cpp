@@ -16,7 +16,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "./aseq.hpp"
-#include "json.hpp"
 #include "settings.hpp"
 #include <algorithm>
 #include <alsa/seq.h>
@@ -837,22 +836,22 @@ void aseq_t::for_connections(const port_t &port,
   snd_seq_query_subscribe_free(subs);
 }
 
-json_t aseq_t::playout_status() {
+playout_status_t aseq_t::playout_status() {
   const auto now = now_local();
   execute_lateness_samples.prune(now);
-  return json_t{
-      {"executed_events", executed_events},
-      {"missed_deadlines", missed_deadlines},
-      {"max_missed_ms", max_missed_ms},
-      {"execute_lateness_p95_ms", execute_lateness_samples.percentile_ms(0.95)},
-      {"execute_lateness_p99_ms", execute_lateness_samples.percentile_ms(0.99)},
-      {"max_execute_lateness_ms", max_execute_lateness_ms},
-      {"schedule_failures", schedule_failures},
-      {"pool_failures", pool_failures},
-      {"fallback_to_direct", fallback_to_direct},
-      {"dropped_events", dropped_events},
-      {"queue", queue},
-  };
+  playout_status_t status;
+  status.executed_events = executed_events;
+  status.missed_deadlines = missed_deadlines;
+  status.max_missed_ms = max_missed_ms;
+  status.execute_lateness_p95_ms = execute_lateness_samples.percentile_ms(0.95);
+  status.execute_lateness_p99_ms = execute_lateness_samples.percentile_ms(0.99);
+  status.max_execute_lateness_ms = max_execute_lateness_ms;
+  status.schedule_failures = schedule_failures;
+  status.pool_failures = pool_failures;
+  status.fallback_to_direct = fallback_to_direct;
+  status.dropped_events = dropped_events;
+  status.queue = queue;
+  return status;
 }
 
 void aseq_t::send_midi_to_subs(uint8_t source_port,

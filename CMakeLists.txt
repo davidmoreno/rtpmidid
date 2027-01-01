@@ -139,7 +139,42 @@ if(NOT LIBS_ONLY)
 endif(NOT LIBS_ONLY)
 
 
-include_directories(${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(JSON_GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
+set(JSON_MODEL_HEADERS
+    ${CMAKE_SOURCE_DIR}/src/command_results.hpp
+    ${CMAKE_SOURCE_DIR}/src/peer_status_models.hpp
+    ${CMAKE_SOURCE_DIR}/src/midipeer.hpp
+    ${CMAKE_SOURCE_DIR}/src/device_list.hpp
+    ${CMAKE_SOURCE_DIR}/src/alsa_commands.hpp
+    ${CMAKE_SOURCE_DIR}/src/device_commands.hpp
+    ${CMAKE_SOURCE_DIR}/src/control_commands.hpp
+    ${CMAKE_SOURCE_DIR}/src/control_socket.hpp
+    ${CMAKE_SOURCE_DIR}/src/web.hpp)
+set(JSON_GENERATED_OUTPUTS)
+set(JSON_GENERATED_SOURCES)
+foreach(json_model_header IN LISTS JSON_MODEL_HEADERS)
+  get_filename_component(json_model_stem ${json_model_header} NAME_WE)
+  list(APPEND JSON_GENERATED_OUTPUTS
+       ${JSON_GENERATED_DIR}/${json_model_stem}_json.hpp
+       ${JSON_GENERATED_DIR}/${json_model_stem}_json.cpp)
+  list(APPEND JSON_GENERATED_SOURCES
+       ${JSON_GENERATED_DIR}/${json_model_stem}_json.cpp)
+endforeach()
+add_custom_command(
+  OUTPUT ${JSON_GENERATED_OUTPUTS}
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/json_to_cpp.py
+          --input ${JSON_MODEL_HEADERS}
+          --header ${JSON_GENERATED_DIR}
+          --source ${JSON_GENERATED_DIR}
+  DEPENDS ${CMAKE_SOURCE_DIR}/scripts/json_to_cpp.py ${JSON_MODEL_HEADERS}
+  COMMENT "Generating typed JSON serializers"
+  VERBATIM)
+add_custom_target(rtpmidid_json_generated
+  DEPENDS ${JSON_GENERATED_OUTPUTS})
+
+include_directories(${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include
+                    ${JSON_GENERATED_DIR})
 enable_testing()
 
 # The version comes from git tags, but a package build passes it in the

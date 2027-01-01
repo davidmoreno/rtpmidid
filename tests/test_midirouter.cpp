@@ -48,7 +48,9 @@ public:
   }
   const char *get_type() const override { return "test_midiio_t"; }
 
-  rtpmididns::json_t status() override { return rtpmididns::json_t{}; }
+  rtpmididns::peer_status_t status() override {
+    return rtpmididns::peer_status_t{};
+  }
 };
 
 rtpmididns::network_rtpmidi_listener_t::network_rtpmidi_listener_t(
@@ -58,8 +60,8 @@ rtpmididns::network_rtpmidi_listener_t::~network_rtpmidi_listener_t() {}
 
 void rtpmididns::network_rtpmidi_listener_t::send_midi(midipeer_id_t from,
                                                        const mididata_t &) {}
-rtpmididns::json_t rtpmididns::network_rtpmidi_listener_t::status() {
-  return rtpmididns::json_t{};
+rtpmididns::peer_status_t rtpmididns::network_rtpmidi_listener_t::status() {
+  return rtpmididns::peer_status_t{};
 }
 
 // rtpmididns::alsapeer_t::alsapeer_t(const std::string &name,
@@ -199,7 +201,9 @@ public:
   void send_midi(rtpmididns::midipeer_id_t from,
                  const rtpmididns::mididata_t &) override {}
   const char *get_type() const override { return "test_signal_t"; }
-  rtpmididns::json_t status() override { return rtpmididns::json_t{}; }
+  rtpmididns::peer_status_t status() override {
+    return rtpmididns::peer_status_t{};
+  }
 
   void event(rtpmididns::midipeer_event_e event,
              rtpmididns::midipeer_id_t from) override {
@@ -261,17 +265,16 @@ void test_peer_status_includes_playout_stats() {
   cfg.fixed_buffer_ms = 250.0;
   peer.configure_playout(cfg);
   auto status = rtpmididns::peer_status(peer);
-  ASSERT_TRUE(status.contains("playout"));
-  ASSERT_EQUAL(status["playout"]["strategy"].get<std::string>(), "fixed");
-  ASSERT_TRUE(status["playout"].contains("buffer_ms"));
-  ASSERT_TRUE(status["playout"].contains("excess_delay_p95_ms"));
-  ASSERT_TRUE(status["playout"].contains("playout_latency_p99_ms"));
-  ASSERT_TRUE(status["playout"].contains("late_events"));
-  ASSERT_TRUE(status["playout"].contains("events_timed"));
-  ASSERT_TRUE(status.contains("rtp_output"));
-  ASSERT_TRUE(status["rtp_output"].contains("forwarded_events"));
-  ASSERT_TRUE(status["rtp_output"].contains("monotonic_clamps"));
-  ASSERT_TRUE(status["rtp_output"].contains("max_forwarded_delay_ms"));
+  ASSERT_TRUE(status.playout.strategy.has_value());
+  ASSERT_EQUAL(status.playout.strategy.value(), "fixed");
+  ASSERT_TRUE(status.playout.buffer_ms.has_value());
+  ASSERT_TRUE(status.playout.excess_delay_p95_ms.has_value());
+  ASSERT_TRUE(status.playout.playout_latency_p99_ms.has_value());
+  ASSERT_TRUE(status.playout.late_events.has_value());
+  ASSERT_TRUE(status.playout.events_timed.has_value());
+  ASSERT_EQUAL(status.rtp_output.forwarded_events, 0u);
+  ASSERT_EQUAL(status.rtp_output.monotonic_clamps, 0u);
+  ASSERT_EQUAL(status.rtp_output.max_forwarded_delay_ms, 0.0);
 
   auto &journal = peer.recovery_journal.stats;
   journal.journals_received = 3;
@@ -291,26 +294,25 @@ void test_peer_status_includes_playout_stats() {
   journal.feedback_sent = 13;
   journal.feedback_received = 14;
   status = rtpmididns::peer_status(peer);
-  ASSERT_TRUE(status.contains("journal"));
-  const auto &jstatus = status["journal"];
-  ASSERT_EQUAL(jstatus["enabled"].get<bool>(),
+  const auto &jstatus = status.journal;
+  ASSERT_EQUAL(jstatus.enabled,
                rtpmidid::recovery_journal_t::journaling_compiled_in);
-  ASSERT_EQUAL(jstatus["journals_received"].get<uint32_t>(), 3u);
-  ASSERT_EQUAL(jstatus["journals_sent"].get<uint32_t>(), 4u);
-  ASSERT_EQUAL(jstatus["losses"].get<uint32_t>(), 2u);
-  ASSERT_EQUAL(jstatus["out_of_order"].get<uint32_t>(), 1u);
-  ASSERT_EQUAL(jstatus["malformed"].get<uint32_t>(), 1u);
-  ASSERT_EQUAL(jstatus["notes_repaired_on"].get<uint32_t>(), 5u);
-  ASSERT_EQUAL(jstatus["notes_repaired_off"].get<uint32_t>(), 6u);
-  ASSERT_EQUAL(jstatus["notes_skipped"].get<uint32_t>(), 7u);
-  ASSERT_EQUAL(jstatus["notes_unknown"].get<uint32_t>(), 8u);
-  ASSERT_EQUAL(jstatus["notes_silenced"].get<uint32_t>(), 2u);
-  ASSERT_EQUAL(jstatus["controllers_repaired"].get<uint32_t>(), 9u);
-  ASSERT_EQUAL(jstatus["pitch_bends_repaired"].get<uint32_t>(), 10u);
-  ASSERT_EQUAL(jstatus["program_changes_repaired"].get<uint32_t>(), 11u);
-  ASSERT_EQUAL(jstatus["guard_packets"].get<uint32_t>(), 12u);
-  ASSERT_EQUAL(jstatus["feedback_sent"].get<uint32_t>(), 13u);
-  ASSERT_EQUAL(jstatus["feedback_received"].get<uint32_t>(), 14u);
+  ASSERT_EQUAL(jstatus.journals_received, 3u);
+  ASSERT_EQUAL(jstatus.journals_sent, 4u);
+  ASSERT_EQUAL(jstatus.losses, 2u);
+  ASSERT_EQUAL(jstatus.out_of_order, 1u);
+  ASSERT_EQUAL(jstatus.malformed, 1u);
+  ASSERT_EQUAL(jstatus.notes_repaired_on, 5u);
+  ASSERT_EQUAL(jstatus.notes_repaired_off, 6u);
+  ASSERT_EQUAL(jstatus.notes_skipped, 7u);
+  ASSERT_EQUAL(jstatus.notes_unknown, 8u);
+  ASSERT_EQUAL(jstatus.notes_silenced, 2u);
+  ASSERT_EQUAL(jstatus.controllers_repaired, 9u);
+  ASSERT_EQUAL(jstatus.pitch_bends_repaired, 10u);
+  ASSERT_EQUAL(jstatus.program_changes_repaired, 11u);
+  ASSERT_EQUAL(jstatus.guard_packets, 12u);
+  ASSERT_EQUAL(jstatus.feedback_sent, 13u);
+  ASSERT_EQUAL(jstatus.feedback_received, 14u);
 }
 
 int main(int argc, char **argv) {

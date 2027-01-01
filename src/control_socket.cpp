@@ -182,54 +182,68 @@ void control_socket_t::data_ready(int fd) {
 }
 
 std::string control_socket_t::parse_command(const std::string &command) {
-  // DEBUG("Parse command {}", command);
-  json_t js;
+  auto error_response = [](const std::string &message) {
+    return json::serialize(error_result_t{message});
+  };
+  struct raw_request_t {
+    std::optional<std::string> method;
+    request_id_t id = nullptr;
+    std::string_view params = "{}";
+  };
+  raw_request_t request;
   try {
-    js = json_t::parse(command);
-  } catch (const std::exception &e) {
-    return json_t{{"error", e.what()}}.dump();
-  }
-  json_t retdata = {{"id", nullptr}};
-  try {
-    if (!js.is_object() || !js.contains("method") || !js["method"].is_string())
-      return json_t{{"error", "Need a JSON object with a string method"}}
-          .dump();
-    std::string method = js.at("method").get<std::string>();
-    json_t params = js.contains("params") ? js.at("params") : json_t::object();
-    retdata["id"] = js.contains("id") ? js.at("id") : json_t(nullptr);
-    for (const auto &cmd : control_commands()) {
-      if (cmd.name == method) {
-        retdata["result"] = cmd.func(*this, params);
-        return retdata.dump();
-      }
-    }
-    // if matches the regex (^d*\..*), its a command to a peer
-    std::smatch match;
-    if (std::regex_match(method, match, PEER_COMMAND_RE)) {
-      auto peer_id = std::stoi(match[1]);
-      auto cmd = match[2];
-      // DEBUG("Peer command: {} -> {}", peer_id, cmd.to_string());
-      auto peer = router->get_peer_by_id(peer_id);
-      if (peer) {
-        auto res = peer->command(cmd, params);
-        if (res.contains("error")) {
-          retdata["error"] = res["error"];
-        } else {
-          retdata["result"] = res;
-        }
+    json::Reader reader(command);
+    reader.start_object();
+    std::string key;
+    while (reader.next_object_key(key)) {
+      if (key == "method") {
+        std::string method;
+        reader.read_string(method);
+        request.method = std::move(method);
+      } else if (key == "id") {
+        json::read(reader, request.id);
+      } else if (key == "params") {
+        request.params = reader.read_raw_value();
       } else {
-        retdata["error"] = FMT::format("Unknown peer '{}'", peer_id);
+        reader.skip_value();
       }
-      return retdata.dump();
     }
+    reader.end_object();
+    reader.finish();
+  } catch (const std::exception &e) {
+    return error_response(e.what());
+  }
+  if (!request.method)
+    return error_response("Need a JSON object with a string method");
 
-    retdata["error"] = FMT::format("Unknown method '{}'", method);
-    ERROR("Error running method: {}", std::string(retdata["error"]));
-    return retdata.dump();
+  control_call_t call;
+  try {
+    call = parse_control_call(*request.method, request.params);
+  } catch (const std::exception &e) {
+    control_response_t response;
+    response.id = request.id;
+    response.error = e.what();
+    return json::serialize(response);
+  }
+
+  control_response_t response;
+  response.id = request.id;
+  try {
+    api_result_t result = execute_control_call(*this, call);
+    if (std::holds_alternative<peer_command_call_t>(call)) {
+      if (auto *error = std::get_if<error_result_t>(&result)) {
+        response.error = error->error;
+      } else {
+        response.result = std::move(result);
+      }
+    } else {
+      response.result = std::move(result);
+    }
+    return json::serialize(response);
   } catch (const std::exception &e) {
     ERROR("Error running method: {}", e.what());
-    retdata["error"] = e.what();
-    return retdata.dump();
+    response.error = e.what();
+    return json::serialize(response);
   }
 }
 } // namespace rtpmididns

@@ -5,6 +5,8 @@ add_library(
 
   aseq.cpp
   argv.cpp
+  json.cpp
+  ${JSON_GENERATED_SOURCES}
   ini.cpp
   settings.cpp
   control_socket.cpp
@@ -12,7 +14,6 @@ add_library(
   alsa_commands.cpp
   device_commands.cpp
   device_list.cpp
-  json_helpers.cpp
   command_queue.cpp
   web.cpp
   web_connection_tracker.cpp
@@ -36,6 +37,7 @@ add_library(
   network_rtpmidi_peer.cpp
 )
 add_definitions(-D_REENTRANT)
+add_dependencies(rtpmidid2-static rtpmidid_json_generated)
 find_package(Threads REQUIRED)
 target_link_libraries(rtpmidid2-static PUBLIC Threads::Threads crypto)
 
@@ -45,6 +47,7 @@ add_executable(
 )
 
 target_link_libraries(rtpmidid2-daemon rtpmidid2-static)
+add_dependencies(rtpmidid2-daemon rtpmidid_json_generated)
 
 target_link_libraries(rtpmidid2-daemon ${FMT_LIBRARIES})
 target_include_directories(rtpmidid2-daemon PUBLIC ${FMT_INCLUDE_DIRS})

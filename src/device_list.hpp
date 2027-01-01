@@ -19,17 +19,70 @@
 
 #include "json.hpp"
 #include "midirouter.hpp"
+#include "peer_status_models.hpp"
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace rtpmididns {
 class control_socket_t;
+
+/// [[json/ro]]
+struct list_params_t {
+  std::optional<std::string> location;
+  std::optional<std::string> type;
+};
+
+/// [[json/wo]]
+struct device_config_t {
+  std::optional<int> client;
+  std::optional<std::variant<int, std::string>> port;
+  std::optional<std::string> device;
+  std::optional<std::string> name;
+  std::optional<std::string> hostname;
+  std::optional<std::string> local_udp_port;
+  std::optional<std::string> remote_udp_port;
+};
+
+/// [[json/wo]]
+struct share_info_t {
+  std::vector<std::string> addresses;
+  int port = 0;
+};
+
+/// [[json/wo]]
+struct local_device_info_t {
+  std::string type;
+  std::string name;
+  int client = 0;
+  int port = 0;
+  std::string address;
+  std::optional<std::string> connected_name;
+  std::optional<playout_status_t> playout;
+};
+
+/// [[json/wo]]
+struct device_entry_t {
+  std::string id;
+  std::string name;
+  std::string type;
+  std::string location;
+  device_config_t config;
+  bool exported = false;
+  bool imported = false;
+  bool connected = false;
+  std::string status;
+  std::vector<uint32_t> peer_ids;
+  std::variant<std::nullptr_t, share_info_t> share;
+  std::variant<std::nullptr_t, local_device_info_t> local;
+  std::vector<peer_status_t> connections;
+};
+
 class local_alsa_listener_t;
 class local_alsa_multi_listener_t;
 
-/// Read a string field from the "config" object of a device list entry.
-std::string config_string(const json_t &entry, const char *key);
+/// Read a string field from the typed config of a device list entry.
+std::string config_string(const device_entry_t &entry, const char *key);
 
 bool peer_is_network(const midipeer_t *peer);
 std::vector<peer_id_t> router_neighbors(const midirouter_t &router,
@@ -45,10 +98,14 @@ local_alsa_multi_listener_t *find_export_listener(control_socket_t &control,
                                                   const std::string &name);
 bool rawmidi_is_exported(control_socket_t &control, const std::string &device);
 
-std::optional<json_t> find_device_entry(control_socket_t &control,
-                                        const std::string &id);
+std::optional<device_entry_t> find_device_entry(control_socket_t &control,
+                                                const std::string &id);
 
 /// Build the local + network device list, optionally filtered by
 /// `location` and `type`.
-json_t list_devices(control_socket_t &control, const json_t &params);
+std::vector<device_entry_t> list_devices(control_socket_t &control,
+                                         const list_params_t &params);
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "device_list_json.hpp"

@@ -1,5 +1,6 @@
 #pragma once
 #include "command_queue.hpp"
+#include "control_commands.hpp"
 #include "json.hpp"
 #include "rtpmidid/poller.hpp"
 #include "web_connection_tracker.hpp"
@@ -12,13 +13,61 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace rtpmididns {
 class control_socket_t;
 
+/// [[json/wo]]
+struct health_t {
+  std::string status;
+  std::string version;
+};
+
+/// [[json/wo]]
+struct api_command_info_t {
+  std::string name;
+  std::string method;
+  std::string path;
+  std::string description;
+};
+
+/// [[json/wo]]
+struct api_discovery_t {
+  std::string name;
+  std::vector<api_command_info_t> commands;
+  std::string openapi;
+  std::string ui;
+  std::optional<std::string> swagger;
+};
+
+/// [[json/wo]]
+struct connections_entry_t {
+  uint32_t from = 0;
+  uint32_t to = 0;
+};
+
+/// [[json/wo]]
+struct connections_response_t {
+  std::vector<connections_entry_t> connections;
+};
+
+using web_body_t =
+    std::variant<error_result_t, empty_result_t, ok_result_t, daemon_status_t,
+                 connect_result_t, export_error_t, peer_status_t,
+                 router_create_help_t, std::vector<help_entry_t>,
+                 std::vector<device_entry_t>, alsa_list_t,
+                 alsa_operation_result_t, health_t, api_discovery_t,
+                 connections_response_t, std::vector<peer_status_t>>;
+
+inline web_body_t to_web_body(api_result_t result) {
+  return std::visit([](auto &&value) -> web_body_t { return std::move(value); },
+                    result);
+}
+
 struct web_reply_t {
   int status = 200;
-  json_t body;
+  web_body_t body;
 };
 
 class web_api_t {
@@ -52,8 +101,8 @@ public:
 
   std::string route(const std::string &method, const std::string &path,
                     const std::string &body);
-
-private:
-  json_t connections() const;
 };
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "web_json.hpp"

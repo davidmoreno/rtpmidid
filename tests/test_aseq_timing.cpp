@@ -86,9 +86,9 @@ void test_alsa_schedules_future_event() {
   ASSERT_LTE(elapsed_ms, 300.0);
 
   auto status = source->playout_status();
-  ASSERT_GTE(status["executed_events"].get<uint64_t>(), 1u);
-  ASSERT_EQUAL(status["schedule_failures"].get<uint64_t>(), 0u);
-  ASSERT_EQUAL(status["fallback_to_direct"].get<uint64_t>(), 0u);
+  ASSERT_GTE(status.executed_events.value_or(0), 1u);
+  ASSERT_EQUAL(status.schedule_failures.value_or(1), 0u);
+  ASSERT_EQUAL(status.fallback_to_direct.value_or(1), 0u);
 }
 
 void test_alsa_direct_event_is_immediate() {
@@ -126,7 +126,7 @@ void test_alsa_direct_event_is_immediate() {
       std::chrono::duration<double, std::milli>(received_at - start).count();
   ASSERT_LT(elapsed_ms, 80.0);
   auto status = source->playout_status();
-  ASSERT_GTE(status["executed_events"].get<uint64_t>(), 1u);
+  ASSERT_GTE(status.executed_events.value_or(0), 1u);
 }
 
 int main(int argc, char **argv) {

@@ -19,7 +19,6 @@
 #include "local_alsa_listener.hpp"
 #include "aseq.hpp"
 #include "factory.hpp"
-#include "json.hpp"
 #include "local_alsa_peer.hpp"
 #include "mididata.hpp"
 #include "rtpmidid/iobytes.hpp"
@@ -183,46 +182,35 @@ void local_alsa_listener_t::send_midi(midipeer_id_t from,
   aseq->send_midi_to_subs(alsaport, mididata_encoder, data);
 }
 
-json_t local_alsa_listener_t::status() {
-  json_t jendpoints;
+peer_status_t local_alsa_listener_t::status() {
+  std::vector<listener_endpoint_t> jendpoints;
   for (auto &endpoint : endpoints) {
-    jendpoints.push_back(
-        json_t{{"hostname", endpoint.hostname}, {"port", endpoint.port}});
+    jendpoints.push_back({endpoint.hostname, endpoint.port});
   }
-  std::string status;
-  if (connection_count > 0)
-    status = "CONNECTED";
-  else
-    status = "WAITING";
-
-  return json_t{
-      //
-      {"name",
-       FMT::format("{} <-> {}", local_name == "" ? "[WATING]" : local_name,
-                   remote_name)},
-      {"endpoints", jendpoints},
-      {"connection_count", connection_count},
-      {"status", status},
-      {"playout", aseq->playout_status()}
-      //
-  };
+  peer_status_t status;
+  status.name = FMT::format(
+      "{} <-> {}", local_name == "" ? "[WATING]" : local_name, remote_name);
+  status.endpoints = std::move(jendpoints);
+  status.connection_count = connection_count;
+  status.status = connection_count > 0 ? "CONNECTED" : "WAITING";
+  status.playout = aseq->playout_status();
+  return status;
 }
 
-json_t local_alsa_listener_t::command(const std::string &cmd,
-                                      const json_t &data) {
+peer_command_result_t
+local_alsa_listener_t::command(const std::string &cmd,
+                               const peer_command_params_t &data) {
   auto endpoint_args =
       [&]() -> std::optional<std::pair<std::string, std::string>> {
-    if (!data.is_object() || !data.contains("hostname") ||
-        !data["hostname"].is_string() || !data.contains("port"))
+    const auto *params = std::get_if<endpoint_command_params_t>(&data);
+    if (!params || !params->hostname || !params->port)
       return std::nullopt;
-    const auto &hostname_json = data.at("hostname");
-    const auto &port_json = data.at("port");
-    std::string hostname = hostname_json.get<std::string>();
+    std::string hostname = *params->hostname;
     std::string port;
-    if (port_json.is_string())
-      port = port_json.get<std::string>();
-    else if (port_json.is_number())
-      port = std::to_string(port_json.get<int>());
+    if (auto *text = std::get_if<std::string>(&*params->port))
+      port = *text;
+    else if (auto *number = std::get_if<int64_t>(&*params->port))
+      port = std::to_string(*number);
     else
       return std::nullopt;
     return std::make_pair(std::move(hostname), std::move(port));
@@ -230,32 +218,30 @@ json_t local_alsa_listener_t::command(const std::string &cmd,
   if (cmd == "add_endpoint") {
     auto args = endpoint_args();
     if (!args)
-      return json_t{{"error", "Need hostname and port"}};
+      return error_result_t{"Need hostname and port"};
     add_endpoint(args->first, args->second);
-    return json_t{"ok"};
+    return ok_result_t{true, std::nullopt};
   }
   if (cmd == "remove_endpoint") {
     auto args = endpoint_args();
     if (!args)
-      return json_t{{"error", "Need hostname and port"}};
+      return error_result_t{"Need hostname and port"};
     std::string hostname = args->first;
     std::string port = args->second;
     auto old_size = endpoints.size();
     remove_endpoint(hostname, port);
     if (endpoints.size() != old_size) {
       DEBUG("Removed endpoint {}:{} from {}", hostname, port, remote_name);
-      return json_t{"ok"};
+      return ok_result_t{true, std::nullopt};
     }
     ERROR("Tried to remove endpoint {}:{} but not found", hostname, port);
-    return json_t{"error", "Endpoint not found"};
+    return error_result_t{"Endpoint not found"};
   }
   if (cmd == "help") {
-    return json_t{{
-        {{"name", "add_endpoint"},
-         {"description", "Add an endpoint to connect to"}},
-        {{"name", "remove_endpoint"},
-         {"description", "Remove an endpoint to connect to"}},
-    }};
+    return std::vector<help_entry_t>{
+        {"add_endpoint", "Add an endpoint to connect to"},
+        {"remove_endpoint", "Remove an endpoint to connect to"},
+    };
   }
 
   return midipeer_t::command(cmd, data);

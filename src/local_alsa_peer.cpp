@@ -18,7 +18,6 @@
 
 #include "local_alsa_peer.hpp"
 #include "aseq.hpp"
-#include "json.hpp"
 #include "mididata.hpp"
 #include "midipeer.hpp"
 #include "midirouter.hpp"
@@ -50,11 +49,10 @@ void local_alsa_peer_t::send_midi(midipeer_id_t from, const mididata_t &data) {
   seq->send_midi_to_subs(port, mididata_encoder, data);
 }
 
-json_t local_alsa_peer_t::status() {
-  return json_t{
-      {"name", name},
-      {"port", port},
-      {"playout", seq->playout_status()},
-      //
-  };
+peer_status_t local_alsa_peer_t::status() {
+  peer_status_t status;
+  status.name = name;
+  status.port = port;
+  status.playout = seq->playout_status();
+  return status;
 }

@@ -119,8 +119,8 @@ void test_send_receive_messages() {
       rtpmididns::aseq_t::port_t{test_client_id, 0}); // Connect to network
   poller_wait_until([&router]() { return router->peers.size() == 3; });
 
-  rtpmididns::json_t status = router->status();
-  DEBUG("{}", status.dump(2));
+  auto status = router->status();
+  DEBUG("{}", rtpmididns::json::serialize(status));
 
   ASSERT_EQUAL(router->peers.size(), 3);
 
@@ -142,7 +142,7 @@ void test_send_receive_messages() {
   });
 
   status = router->status();
-  DEBUG("{}", status.dump(2));
+  DEBUG("{}", rtpmididns::json::serialize(status));
   ASSERT_EQUAL(router->peers.size(), 3);
 
   auto data = hex_to_bin("90 40 40");
@@ -171,7 +171,7 @@ void test_send_receive_messages() {
   DEBUG("Got ALSA seq for RTPPEER B at {}:{}", (int)device_id, (int)port_id_b);
 
   status = router->status();
-  DEBUG("{}", status.dump(2));
+  DEBUG("{}", rtpmididns::json::serialize(status));
   //// 2 more peers: the rtpmidi_worker and the alsa_worker.
   ASSERT_EQUAL(router->peers.size(), 5);
 
@@ -188,7 +188,7 @@ void test_send_receive_messages() {
 
   poller_wait_for(100ms);
   status = router->status();
-  DEBUG("{}", status.dump(2));
+  DEBUG("{}", rtpmididns::json::serialize(status));
   //// No more peers
   DEBUG("Found {} peers", router->peers.size());
   ASSERT_EQUAL(router->peers.size(), 5);
@@ -255,9 +255,9 @@ void test_send_receive_messages() {
   poller_wait_until([&]() { return midi_packets_alsa_a == 2; });
   ASSERT_EQUAL(midi_packets_alsa_a, 2);
 
-  DEBUG("Router: {}", router->status().dump(2));
+  DEBUG("Router: {}", rtpmididns::json::serialize(router->status()));
   router->clear();
-  DEBUG("Router: {}", router->status().dump(2));
+  DEBUG("Router: {}", rtpmididns::json::serialize(router->status()));
 
   DEBUG("END");
 }

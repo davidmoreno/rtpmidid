@@ -18,6 +18,7 @@
 
 #pragma once
 #include "aseq.hpp"
+#include "control_commands.hpp"
 #include "midirouter.hpp"
 #include "rtpmidid/poller.hpp"
 #include "rtpmidid/utils.hpp"
@@ -31,6 +32,13 @@ class mdns_rtpmidi_t;
 
 namespace rtpmididns {
 class rtpmidi_remote_handler_t;
+
+/// [[json/wo]]
+struct control_response_t {
+  request_id_t id = nullptr;
+  std::optional<api_result_t> result;
+  std::optional<std::string> error;
+};
 
 class control_socket_t {
   NON_COPYABLE_NOR_MOVABLE(control_socket_t)
@@ -68,3 +76,6 @@ public:
   std::string parse_command(const std::string &command);
 };
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "control_socket_json.hpp"

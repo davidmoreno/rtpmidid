@@ -39,6 +39,18 @@ namespace rtpmididns {
 
 namespace {
 
+bool params_bidirectional(const alsa_endpoint_params_t &params) {
+  if (!params.bidirectional)
+    return true;
+  if (auto *flag = std::get_if<bool>(&*params.bidirectional))
+    return *flag;
+  if (auto *number = std::get_if<int64_t>(&*params.bidirectional))
+    return *number != 0;
+  if (auto *text = std::get_if<std::string>(&*params.bidirectional))
+    return *text == "true" || *text == "1";
+  return true;
+}
+
 std::string port_address(const aseq_t::port_t &port) {
   return FMT::format("{}:{}", port.client, port.port);
 }
@@ -93,21 +105,6 @@ std::string client_type_string(aseq_t::client_type_e type) {
   default:
     return "software";
   }
-}
-
-bool json_bool(const json_t &params, const char *key, bool default_value) {
-  if (!params.is_object() || !params.contains(key))
-    return default_value;
-  const auto &value = params[key];
-  if (value.is_boolean())
-    return value.get<bool>();
-  if (value.is_number_integer())
-    return value.get<int64_t>() != 0;
-  if (value.is_string()) {
-    const auto text = value.get<std::string>();
-    return text == "true" || text == "1";
-  }
-  return default_value;
 }
 
 struct daemon_role_t {
@@ -190,13 +187,11 @@ struct endpoint_pair_t {
 };
 
 std::pair<std::optional<endpoint_pair_t>, std::string>
-parse_endpoint_pair(const json_t &params) {
-  if (!params.is_object() || !params.contains("from") ||
-      !params["from"].is_string() || !params.contains("to") ||
-      !params["to"].is_string())
+parse_endpoint_pair(const alsa_endpoint_params_t &params) {
+  if (!params.from || !params.to)
     return {std::nullopt, "Need 'from' and 'to' as ALSA addresses CLIENT:PORT"};
-  auto from = parse_port_address(params["from"].get<std::string>());
-  auto to = parse_port_address(params["to"].get<std::string>());
+  auto from = parse_port_address(*params.from);
+  auto to = parse_port_address(*params.to);
   if (!from || !to)
     return {std::nullopt,
             "Invalid ALSA address; use CLIENT:PORT (for example 24:0)"};
@@ -208,18 +203,23 @@ parse_endpoint_pair(const json_t &params) {
 
 } // namespace
 
-json_t alsa_list(control_socket_t &control, const json_t &) {
+alsa_list_result_t alsa_list(control_socket_t &control) {
   if (!control.aseq)
-    return json_t{{"error", "ALSA sequencer unavailable"}};
+    return error_result_t{"ALSA sequencer unavailable"};
 
   auto &aseq = *control.aseq;
   const auto roles = daemon_roles(control);
-  json_t clients = json_t::array();
+  alsa_list_t result;
+  result.daemon_client = aseq.client_id;
 
   aseq.for_devices([&](uint8_t client_id, const std::string &client_name,
                        aseq_t::client_type_e client_type) {
     const bool daemon_client = client_id == aseq.client_id;
-    json_t ports = json_t::array();
+    alsa_client_t client;
+    client.id = client_id;
+    client.name = client_name;
+    client.type = client_type_string(client_type);
+    client.daemon = daemon_client;
 
     aseq.for_port_infos(client_id, [&](const aseq_t::port_info_t &info) {
       const aseq_t::port_t address{client_id, info.port};
@@ -233,169 +233,161 @@ json_t alsa_list(control_socket_t &control, const json_t &) {
               from_addresses.insert(port_address(other));
           });
 
-      json_t to = json_t::array();
-      for (const auto &value : to_addresses)
-        to.push_back(value);
-      json_t from = json_t::array();
-      for (const auto &value : from_addresses)
-        from.push_back(value);
-
-      json_t port{
-          {"id", info.port},
-          {"name", info.name},
-          {"address", port_address(address)},
-          {"capabilities",
-           {{"read", (info.capability & SND_SEQ_PORT_CAP_READ) != 0},
-            {"write", (info.capability & SND_SEQ_PORT_CAP_WRITE) != 0},
-            {"subs_read", (info.capability & SND_SEQ_PORT_CAP_SUBS_READ) != 0},
-            {"subs_write",
-             (info.capability & SND_SEQ_PORT_CAP_SUBS_WRITE) != 0}}},
-          {"connections", {{"to", to}, {"from", from}}},
-      };
+      alsa_port_t port;
+      port.id = info.port;
+      port.name = info.name;
+      port.address = port_address(address);
+      port.capabilities.read = (info.capability & SND_SEQ_PORT_CAP_READ) != 0;
+      port.capabilities.write = (info.capability & SND_SEQ_PORT_CAP_WRITE) != 0;
+      port.capabilities.subs_read =
+          (info.capability & SND_SEQ_PORT_CAP_SUBS_READ) != 0;
+      port.capabilities.subs_write =
+          (info.capability & SND_SEQ_PORT_CAP_SUBS_WRITE) != 0;
+      port.connections.to.assign(to_addresses.begin(), to_addresses.end());
+      port.connections.from.assign(from_addresses.begin(),
+                                   from_addresses.end());
 
       if (daemon_client) {
-        port["daemon"] = true;
+        port.daemon = true;
         auto role = roles.find(port_key(address));
         if (role != roles.end()) {
-          port["role"] = role->second.role;
-          port["role_name"] = role->second.name;
+          port.role = role->second.role;
+          port.role_name = role->second.name;
         } else {
-          port["role"] = "internal";
-          port["role_name"] = info.name;
+          port.role = "internal";
+          port.role_name = info.name;
         }
       }
 
-      ports.push_back(std::move(port));
+      client.ports.push_back(std::move(port));
     });
 
-    clients.push_back({
-        {"id", client_id},
-        {"name", client_name},
-        {"type", client_type_string(client_type)},
-        {"daemon", daemon_client},
-        {"ports", ports},
-    });
+    result.clients.push_back(std::move(client));
   });
 
-  return json_t{{"daemon_client", aseq.client_id}, {"clients", clients}};
+  return result;
 }
 
-json_t alsa_connect(control_socket_t &control, const json_t &params) {
+alsa_operation_command_result_t
+alsa_connect(control_socket_t &control, const alsa_endpoint_params_t &params) {
   auto [endpoints, error] = parse_endpoint_pair(params);
   if (!endpoints)
-    return json_t{{"error", error}};
+    return error_result_t{error};
   if (!control.aseq)
-    return json_t{{"error", "ALSA sequencer unavailable"}};
+    return error_result_t{"ALSA sequencer unavailable"};
 
   const auto source = endpoints->from;
   const auto dest = endpoints->to;
-  const bool bidirectional = json_bool(params, "bidirectional", true);
+  const bool bidirectional = params_bidirectional(params);
 
   std::vector<std::pair<aseq_t::port_t, aseq_t::port_t>> directions;
   directions.emplace_back(source, dest);
   if (bidirectional)
     directions.emplace_back(dest, source);
 
-  json_t results = json_t::array();
+  alsa_operation_result_t result;
+  result.from = port_address(source);
+  result.to = port_address(dest);
+  result.bidirectional = bidirectional;
+  std::vector<alsa_operation_item_t> items;
   std::vector<std::string> errors;
   std::set<std::pair<uint16_t, uint16_t>> notifications;
   bool any_ok = false;
 
   for (const auto &[a, b] : directions) {
-    json_t item{{"from", port_address(a)}, {"to", port_address(b)}};
+    alsa_operation_item_t item;
+    item.from = port_address(a);
+    item.to = port_address(b);
     try {
       const bool created = control.aseq->subscribe_ports(a, b);
-      item["ok"] = true;
-      item["already"] = !created;
+      item.ok = true;
+      item.already = !created;
       any_ok = true;
       if (created)
         add_daemon_notifications(control.aseq->client_id, a, b, notifications);
     } catch (const std::exception &e) {
-      item["ok"] = false;
-      item["error"] = e.what();
+      item.ok = false;
+      item.error = e.what();
       errors.push_back(FMT::format("{} -> {}: {}", port_address(a),
                                    port_address(b), e.what()));
     }
-    results.push_back(std::move(item));
+    items.push_back(std::move(item));
   }
 
   notify_daemon_subscribed(control, notifications);
 
-  json_t result{
-      {"from", port_address(source)},
-      {"to", port_address(dest)},
-      {"bidirectional", bidirectional},
-      {"results", results},
-  };
+  result.results = std::move(items);
   if (!any_ok) {
-    result["ok"] = false;
-    result["error"] = errors.empty()
-                          ? std::string("Could not connect ALSA ports")
-                          : errors.front();
+    result.ok = false;
+    result.error = errors.empty() ? std::string("Could not connect ALSA ports")
+                                  : errors.front();
   } else {
-    result["ok"] = true;
+    result.ok = true;
     if (!errors.empty())
-      result["warnings"] = errors;
+      result.warnings = errors;
   }
   return result;
 }
 
-json_t alsa_disconnect(control_socket_t &control, const json_t &params) {
+alsa_operation_command_result_t
+alsa_disconnect(control_socket_t &control,
+                const alsa_endpoint_params_t &params) {
   auto [endpoints, error] = parse_endpoint_pair(params);
   if (!endpoints)
-    return json_t{{"error", error}};
+    return error_result_t{error};
   if (!control.aseq)
-    return json_t{{"error", "ALSA sequencer unavailable"}};
+    return error_result_t{"ALSA sequencer unavailable"};
 
   const auto source = endpoints->from;
   const auto dest = endpoints->to;
-  const bool bidirectional = json_bool(params, "bidirectional", true);
+  const bool bidirectional = params_bidirectional(params);
 
   std::vector<std::pair<aseq_t::port_t, aseq_t::port_t>> directions;
   directions.emplace_back(source, dest);
   if (bidirectional)
     directions.emplace_back(dest, source);
 
-  json_t results = json_t::array();
+  alsa_operation_result_t result;
+  result.from = port_address(source);
+  result.to = port_address(dest);
+  result.bidirectional = bidirectional;
+  std::vector<alsa_operation_item_t> items;
   std::vector<std::string> errors;
   std::set<std::pair<uint16_t, uint16_t>> notifications;
   bool any_ok = false;
 
   for (const auto &[a, b] : directions) {
-    json_t item{{"from", port_address(a)}, {"to", port_address(b)}};
+    alsa_operation_item_t item;
+    item.from = port_address(a);
+    item.to = port_address(b);
     try {
       const bool removed = control.aseq->unsubscribe_ports(a, b);
-      item["ok"] = true;
-      item["removed"] = removed;
+      item.ok = true;
+      item.removed = removed;
       any_ok = true;
       if (removed)
         add_daemon_notifications(control.aseq->client_id, a, b, notifications);
     } catch (const std::exception &e) {
-      item["ok"] = false;
-      item["error"] = e.what();
+      item.ok = false;
+      item.error = e.what();
       errors.push_back(FMT::format("{} -> {}: {}", port_address(a),
                                    port_address(b), e.what()));
     }
-    results.push_back(std::move(item));
+    items.push_back(std::move(item));
   }
 
   notify_daemon_unsubscribed(control, notifications);
 
-  json_t result{
-      {"from", port_address(source)},
-      {"to", port_address(dest)},
-      {"bidirectional", bidirectional},
-      {"results", results},
-  };
+  result.results = std::move(items);
   if (!any_ok) {
-    result["ok"] = false;
-    result["error"] = errors.empty()
-                          ? std::string("Could not disconnect ALSA ports")
-                          : errors.front();
+    result.ok = false;
+    result.error = errors.empty()
+                       ? std::string("Could not disconnect ALSA ports")
+                       : errors.front();
   } else {
-    result["ok"] = true;
+    result.ok = true;
     if (!errors.empty())
-      result["warnings"] = errors;
+      result.warnings = errors;
   }
   return result;
 }

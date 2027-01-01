@@ -20,7 +20,6 @@
 #include "control_socket.hpp"
 #include "device_list.hpp"
 #include "factory.hpp"
-#include "json_helpers.hpp"
 #include "local_alsa_listener.hpp"
 #include "local_alsa_multi_listener.hpp"
 #include "local_rawmidi_peer.hpp"
@@ -38,6 +37,18 @@
 namespace rtpmididns {
 
 namespace {
+
+device_command_result_t error_json(const std::string &message) {
+  return error_result_t{message};
+}
+
+device_command_result_t ok_json(bool already = false) {
+  ok_result_t result;
+  result.ok = true;
+  if (already)
+    result.already = true;
+  return result;
+}
 
 std::optional<settings_t::rawmidi_t>
 find_rawmidi_config(const control_socket_t &control,
@@ -72,36 +83,40 @@ void remember_rawmidi_config(control_socket_t &control,
 
 } // namespace
 
-json_t device_export(control_socket_t &control, const json_t &params) {
-  if (!params.is_object() || !params.contains("id") ||
-      !params["id"].is_string())
-    return json_t{{"error", "Need device id"}};
-  const std::string id = params["id"];
+device_command_result_t device_export(control_socket_t &control,
+                                      const device_export_params_t &params) {
+  if (!params.id)
+    return error_json("Need device id");
+  const std::string &id = *params.id;
   auto entry_opt = find_device_entry(control, id);
   if (!entry_opt)
-    return json_t{{"error", FMT::format("Unknown device '{}'", id)}};
+    return error_json(FMT::format("Unknown device '{}'", id));
   const auto &entry = *entry_opt;
-  const std::string location = entry.value("location", "");
-  const std::string type = entry.value("type", "");
+  const std::string &location = entry.location;
+  const std::string &type = entry.type;
   if (location != "local")
-    return json_t{{"error", "Only local devices can be exported"}};
+    return error_json("Only local devices can be exported");
 
   if (type == "alsa-seq") {
     if (!control.aseq)
-      return json_t{{"error", "ALSA sequencer unavailable"}};
-    uint8_t client = static_cast<uint8_t>(entry["config"].value("client", 0));
-    uint8_t port = static_cast<uint8_t>(entry["config"].value("port", 0));
+      return error_json("ALSA sequencer unavailable");
+    uint8_t client = static_cast<uint8_t>(entry.config.client.value_or(0));
+    uint8_t port = 0;
+    if (entry.config.port) {
+      if (auto *port_number = std::get_if<int>(&*entry.config.port))
+        port = static_cast<uint8_t>(*port_number);
+    }
     std::string joined_name;
     if (!lookup_exportable_alsa_port(control, client, port, joined_name))
-      return json_t{{"error", "Device cannot be exported"}};
+      return error_json("Device cannot be exported");
     auto *listener =
-        find_export_listener(control, maybe_string(params, "listener", ""));
+        find_export_listener(control, params.listener.value_or(""));
     if (!listener)
-      return json_t{
-          {"error", "No export listener configured (check [alsa_announce])"}};
+      return error_json(
+          "No export listener configured (check [alsa_announce])");
     aseq_t::port_t device_port{client, port};
     if (listener->aseqpeers.find(device_port) != listener->aseqpeers.end())
-      return json_t{{"ok", true}, {"already", true}};
+      return ok_json(true);
     try {
       control.aseq->connect(
           device_port, aseq_t::port_t{control.aseq->client_id, listener->port});
@@ -110,24 +125,24 @@ json_t device_export(control_socket_t &control, const json_t &params) {
       // connection. Register it with the export listener explicitly.
       listener->new_alsa_connection(device_port, joined_name);
     } catch (const std::exception &e) {
-      return json_t{{"error", e.what()}};
+      return error_json(e.what());
     }
-    return json_t{{"ok", true}};
+    return ok_json();
   }
 
   if (type == "rawmidi") {
     const std::string device = config_string(entry, "device");
     if (device.empty())
-      return json_t{{"error", "Rawmidi device missing"}};
+      return error_json("Rawmidi device missing");
     if (rawmidi_is_exported(control, device))
-      return json_t{{"ok", true}, {"already", true}};
+      return ok_json(true);
     settings_t::rawmidi_t raw;
     auto raw_opt = find_rawmidi_config(control, device);
     if (raw_opt) {
       raw = *raw_opt;
     } else {
       raw.device = device;
-      raw.name = entry.value("name", "");
+      raw.name = entry.name;
       if (raw.name == device)
         raw.name = "";
       raw.hostname = config_string(entry, "hostname");
@@ -138,32 +153,36 @@ json_t device_export(control_socket_t &control, const json_t &params) {
       create_rawmidi_rtpclient_pair(control.router.get(), raw);
       remember_rawmidi_config(control, raw);
     } catch (const std::exception &e) {
-      return json_t{{"error", e.what()}};
+      return error_json(e.what());
     }
-    return json_t{{"ok", true}};
+    return ok_json();
   }
 
-  return json_t{{"error", "Device type cannot be exported"}};
+  return error_json("Device type cannot be exported");
 }
 
-json_t device_unexport(control_socket_t &control, const json_t &params) {
-  if (!params.is_object() || !params.contains("id") ||
-      !params["id"].is_string())
-    return json_t{{"error", "Need device id"}};
-  const std::string id = params["id"];
+device_command_result_t device_unexport(control_socket_t &control,
+                                        const device_id_params_t &params) {
+  if (!params.id)
+    return error_json("Need device id");
+  const std::string &id = *params.id;
   auto entry_opt = find_device_entry(control, id);
   if (!entry_opt)
-    return json_t{{"error", FMT::format("Unknown device '{}'", id)}};
+    return error_json(FMT::format("Unknown device '{}'", id));
   const auto &entry = *entry_opt;
-  if (entry.value("location", "") != "local")
-    return json_t{{"error", "Only local devices can be unexported"}};
-  const std::string type = entry.value("type", "");
+  if (entry.location != "local")
+    return error_json("Only local devices can be unexported");
+  const std::string &type = entry.type;
 
   if (type == "alsa-seq") {
     if (!control.aseq)
-      return json_t{{"error", "ALSA sequencer unavailable"}};
-    uint8_t client = static_cast<uint8_t>(entry["config"].value("client", 0));
-    uint8_t port = static_cast<uint8_t>(entry["config"].value("port", 0));
+      return error_json("ALSA sequencer unavailable");
+    uint8_t client = static_cast<uint8_t>(entry.config.client.value_or(0));
+    uint8_t port = 0;
+    if (entry.config.port) {
+      if (auto *port_number = std::get_if<int>(&*entry.config.port))
+        port = static_cast<uint8_t>(*port_number);
+    }
     aseq_t::port_t device_port{client, port};
     std::vector<local_alsa_multi_listener_t *> exporters;
     control.router->for_each_peer<local_alsa_multi_listener_t>(
@@ -180,7 +199,7 @@ json_t device_unexport(control_socket_t &control, const json_t &params) {
       // client, so remove the listener mapping directly.
       listener->remove_alsa_connection(device_port);
     }
-    return json_t{{"ok", true}};
+    return ok_json();
   }
 
   if (type == "rawmidi") {
@@ -202,32 +221,32 @@ json_t device_unexport(control_socket_t &control, const json_t &params) {
       control.router->remove_peer(peer_id);
     for (auto peer_id : rawmidi_ids)
       control.router->remove_peer(peer_id);
-    return json_t{{"ok", true}};
+    return ok_json();
   }
 
-  return json_t{{"error", "Device type cannot be unexported"}};
+  return error_json("Device type cannot be unexported");
 }
 
-json_t device_import(control_socket_t &control, const json_t &params) {
-  if (!params.is_object() || !params.contains("id") ||
-      !params["id"].is_string())
-    return json_t{{"error", "Need device id"}};
-  const std::string id = params["id"];
+device_command_result_t device_import(control_socket_t &control,
+                                      const device_id_params_t &params) {
+  if (!params.id)
+    return error_json("Need device id");
+  const std::string &id = *params.id;
   auto entry_opt = find_device_entry(control, id);
   if (!entry_opt)
-    return json_t{{"error", FMT::format("Unknown device '{}'", id)}};
+    return error_json(FMT::format("Unknown device '{}'", id));
   const auto &entry = *entry_opt;
-  if (entry.value("location", "") != "network")
-    return json_t{{"error", "Only network devices can be imported"}};
-  const std::string name = entry.value("name", "");
+  if (entry.location != "network")
+    return error_json("Only network devices can be imported");
+  const std::string &name = entry.name;
   const std::string hostname = config_string(entry, "hostname");
   const std::string port = config_string(entry, "port");
   if (hostname.empty() || port.empty())
-    return json_t{{"error", "Device has no endpoint to connect to"}};
+    return error_json("Device has no endpoint to connect to");
   if (!matching_local_alsa_listeners(control, name, hostname, port).empty())
-    return json_t{{"ok", true}, {"already", true}};
+    return ok_json(true);
   if (!control.aseq)
-    return json_t{{"error", "ALSA sequencer unavailable"}};
+    return error_json("ALSA sequencer unavailable");
   std::string local_udp_port = config_string(entry, "local_udp_port");
   if (local_udp_port.empty())
     local_udp_port = "0";
@@ -237,9 +256,9 @@ json_t device_import(control_socket_t &control, const json_t &params) {
     if (!peer->peer_id)
       control.router->add_peer(peer);
   } catch (const std::exception &e) {
-    return json_t{{"error", e.what()}};
+    return error_json(e.what());
   }
-  return json_t{{"ok", true}};
+  return ok_json();
 }
 
 std::optional<parsed_rtpmidi_address_t>
@@ -286,43 +305,58 @@ parse_rtpmidi_address(const std::string &input) {
   return parsed_rtpmidi_address_t{hostname, port};
 }
 
-json_t connect_remote_peer(control_socket_t &control, const std::string &name,
-                           const std::string &hostname, const std::string &port,
-                           const std::string &local_udp_port) {
-  if (!control.aseq)
-    return json_t{{"error", "ALSA sequencer unavailable"}};
-  if (!matching_local_alsa_listeners(control, name, hostname, port).empty())
-    return json_t{{"ok", true}, {"already", true}};
+connect_result_t connect_remote_peer(control_socket_t &control,
+                                     const std::string &name,
+                                     const std::string &hostname,
+                                     const std::string &port,
+                                     const std::string &local_udp_port) {
+  if (!control.aseq) {
+    connect_result_t result;
+    result.error = "ALSA sequencer unavailable";
+    return result;
+  }
+  if (!matching_local_alsa_listeners(control, name, hostname, port).empty()) {
+    connect_result_t result;
+    result.ok = true;
+    result.already = true;
+    return result;
+  }
   try {
     auto peer = make_local_alsa_listener(control.router, name, hostname, port,
                                          control.aseq, local_udp_port);
     if (!peer->peer_id)
       control.router->add_peer(peer);
   } catch (const std::exception &e) {
-    return json_t{{"error", e.what()}};
+    connect_result_t result;
+    result.error = e.what();
+    return result;
   }
-  return json_t{
-      {"ok", true}, {"name", name}, {"hostname", hostname}, {"port", port}};
+  connect_result_t result;
+  result.ok = true;
+  result.name = name;
+  result.hostname = hostname;
+  result.port = port;
+  return result;
 }
 
-json_t device_remove_network_listener(control_socket_t &control,
-                                      const json_t &params) {
-  if (!params.is_object() || !params.contains("id") ||
-      !params["id"].is_string())
-    return json_t{{"error", "Need device id"}};
-  const std::string id = params["id"];
+device_command_result_t
+device_remove_network_listener(control_socket_t &control,
+                               const device_id_params_t &params) {
+  if (!params.id)
+    return error_json("Need device id");
+  const std::string &id = *params.id;
   auto entry_opt = find_device_entry(control, id);
   if (!entry_opt)
-    return json_t{{"error", FMT::format("Unknown device '{}'", id)}};
+    return error_json(FMT::format("Unknown device '{}'", id));
   const auto &entry = *entry_opt;
-  if (entry.value("location", "") != "network")
-    return json_t{{"error", "Only network devices can be disconnected"}};
-  const std::string name = entry.value("name", "");
+  if (entry.location != "network")
+    return error_json("Only network devices can be disconnected");
+  const std::string &name = entry.name;
   const std::string hostname = config_string(entry, "hostname");
   const std::string port = config_string(entry, "port");
   auto listeners = matching_local_alsa_listeners(control, name, hostname, port);
   if (listeners.empty())
-    return json_t{{"ok", true}, {"already", true}};
+    return ok_json(true);
 
   std::vector<std::shared_ptr<midipeer_t>> peers_to_remove;
   for (auto *listener : listeners) {
@@ -343,22 +377,26 @@ json_t device_remove_network_listener(control_socket_t &control,
     control.router->remove_peer(peer_id);
     peer.reset();
   }
-  return json_t{{"ok", true}};
+  return ok_json();
 }
 
-json_t export_rawmidi(control_socket_t &control, const json_t &params) {
-  if (!params.is_object() || !params.contains("device"))
-    return json_t{{"error", "Need device"},
-                  {"params", {{"device", "Path to the device"}}}};
+export_rawmidi_result_t export_rawmidi(control_socket_t &control,
+                                       const export_rawmidi_params_t &params) {
+  if (!params.device) {
+    export_error_t error;
+    error.error = "Need device";
+    error.params.device = "Path to the device";
+    return error;
+  }
   settings_t::rawmidi_t rawmidi;
-  rawmidi.device = params.value("device", "");
-  rawmidi.name = maybe_string(params, "name", "");
-  rawmidi.local_udp_port = maybe_string(params, "local_udp_port", "0");
-  rawmidi.remote_udp_port = maybe_string(params, "remote_udp_port", "0");
-  rawmidi.hostname = maybe_string(params, "hostname", "");
+  rawmidi.device = *params.device;
+  rawmidi.name = params.name.value_or("");
+  rawmidi.local_udp_port = params.local_udp_port.value_or("0");
+  rawmidi.remote_udp_port = params.remote_udp_port.value_or("0");
+  rawmidi.hostname = params.hostname.value_or("");
   create_rawmidi_rtpclient_pair(control.router.get(), rawmidi);
   remember_rawmidi_config(control, rawmidi);
-  return json_t{{"ok", true}};
+  return ok_result_t{true, std::nullopt};
 }
 
 } // namespace rtpmididns
