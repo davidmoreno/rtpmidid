@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y \
     git \
     libavahi-client-dev \
     libasound2-dev \
+    libssl-dev \
     pkg-config \
     python3 \
     python3-minimal \

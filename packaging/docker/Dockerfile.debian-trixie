@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y \
     debhelper-compat \
     libavahi-client-dev \
     libasound2-dev \
+    libssl-dev \
     python3 \
     cmake \
     pandoc \

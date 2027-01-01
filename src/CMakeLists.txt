@@ -39,7 +39,8 @@ add_library(
 add_definitions(-D_REENTRANT)
 add_dependencies(rtpmidid2-static rtpmidid_json_generated)
 find_package(Threads REQUIRED)
-target_link_libraries(rtpmidid2-static PUBLIC Threads::Threads crypto)
+find_package(OpenSSL REQUIRED)
+target_link_libraries(rtpmidid2-static PUBLIC Threads::Threads PRIVATE OpenSSL::Crypto)
 
 add_executable(
   rtpmidid2-daemon  

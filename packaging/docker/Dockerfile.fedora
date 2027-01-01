@@ -12,6 +12,7 @@ RUN dnf install -y \
     gcc-c++ \
     avahi-devel \
     alsa-lib-devel \
+    openssl-devel \
     python3 \
     pandoc \
     git \

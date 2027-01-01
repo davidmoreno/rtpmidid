@@ -14,6 +14,7 @@ BuildRequires:  ninja-build
 BuildRequires:  gcc-c++
 BuildRequires:  avahi-devel
 BuildRequires:  alsa-lib-devel
+BuildRequires:  openssl-devel
 BuildRequires:  python3
 BuildRequires:  pandoc
 BuildRequires:  git
