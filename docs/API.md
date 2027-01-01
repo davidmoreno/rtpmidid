@@ -220,8 +220,9 @@ from the unpkg CDN; enable it with `web_swagger=true` or `--web-swagger=true`.
 When disabled, `/openapi.yaml` remains available and `make openapi` can still be
 used after enabling Swagger.
 
-The built-in minimal UI is served at `/ui/`. It shows the local **Export** tab
-(`location=local`) and network **Import** tab (`location=network`), with
+The built-in minimal UI is served at `/ui/` (see [WEB.md](WEB.md) for the web
+application manual and configuration options). It shows the local **Export**
+tab (`location=local`) and network **Import** tab (`location=network`), with
 buttons for export/unexport and import/unimport/disconnect backed by the
 `/api/v1/device/*` commands above. The UI is vanilla HTML/CSS/JS and uses a
 dark navy, white and orange brutalist theme. Its files (`ui/index.html`,

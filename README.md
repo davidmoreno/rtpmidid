@@ -30,6 +30,30 @@ build requirements, usage and known limitations.
 
 <img src="docs/images/clap-bridge/main-window.png" alt="rtpmidid bridge CLAP plugin main window (demo data)" width="420">
 
+## Web control application
+
+`rtpmidid` includes a built-in web UI and HTTP/JSON management API, served by
+the daemon on TCP port 5004 by default (loopback only, HTTP Basic
+authentication). It shows local devices that can be exported, network
+endpoints that can be imported, live connection telemetry, and an
+`aconnect`-style ALSA sequencer patching modal.
+
+<p>
+<img src="docs/images/web/export.png" alt="Web UI Export tab showing local ALSA and raw-MIDI devices with an active RTP-MIDI connection (fake demo data)" width="720">
+<img src="docs/images/web/import.png" alt="Web UI Import tab showing connected, available and discovered network RTP-MIDI endpoints (fake demo data)" width="720">
+<img src="docs/images/web/alsa-connections.png" alt="Web UI ALSA sequencer connections modal showing ports and direction badges (fake demo data)" width="720">
+</p>
+
+*Export and Import tabs with device actions and connection statistics, and the
+ALSA sequencer connections modal. The screenshots use fake demo data and are
+not a live network session.*
+
+See [docs/WEB.md](docs/WEB.md) for the web application manual: all
+configuration options (`web_port`, `web_address`, `web_root`, `web_swagger`,
+`[web.user]`), authentication, UI controls, connection metrics, ALSA modal,
+error states and troubleshooting. The underlying HTTP endpoints are documented
+in [docs/API.md](docs/API.md) and [www/openapi.yaml](www/openapi.yaml).
+
 ## Other implementations
 
 There is many hardware with RTP MIDI support, normally controllers, but for
