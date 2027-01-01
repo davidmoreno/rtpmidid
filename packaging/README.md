@@ -210,7 +210,7 @@ and uninstall leaving units behind.
 
 ## Standalone CLAP plugin
 
-`make clap` builds the experimental `rtpmidid bridge` CLAP plugin as one
+`make clap` builds the `rtpmidid bridge` CLAP plugin as one
 self-contained `.clap` file per architecture (`amd64`, `armhf`, `arm64`). These
 are not distro packages: they are meant to be downloaded directly and copied to
 `~/.clap/` (or loaded from a path in `CLAP_PATH`).
@@ -218,7 +218,7 @@ are not distro packages: they are meant to be downloaded directly and copied to
 - `docker/Dockerfile.clap` - Debian bookworm build image with X11/Cairo/Avahi
   headers, static libstdc++, and pinned upstream CLAP 1.2.11 headers installed
   into the image's system include/pkg-config paths.
-- `build-clap.sh` - builds `-DENABLE_CLAP_MIDI_SINK=ON` with `LIBS_ONLY=ON`,
+- `build-clap.sh` - builds `-DENABLE_RTPMIDID_BRIDGE=ON` with `LIBS_ONLY=ON`,
   `CPP_VERSION=17`, header-only fmt, static libstdc++/libgcc, and writes
   `rtpmidid-<version>-clap-<arch>.clap` to `/output`.
 - Outputs land in `packaging/dist/clap-<arch>/` and are collected into

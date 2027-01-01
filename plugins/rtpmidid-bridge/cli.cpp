@@ -33,7 +33,7 @@
 
 #include <rtpmidid/logger.hpp>
 
-using namespace rtpmidid::clapsink;
+using namespace rtpmidid::bridge;
 
 namespace {
 std::optional<endpoint_t> parse_host_port(const std::string &value) {
@@ -52,7 +52,7 @@ std::optional<endpoint_t> parse_host_port(const std::string &value) {
 
 void print_help() {
   std::cout
-      << "Usage: rtpmidid-clap-midi-sink-cli [options]\n"
+      << "Usage: rtpmidid-bridge-cli [options]\n"
       << "\nOptions:\n"
       << "  --peer HOST:PORT      select the single active RTP-MIDI peer\n"
       << "  --no-discovery        disable mDNS/Avahi discovery\n"

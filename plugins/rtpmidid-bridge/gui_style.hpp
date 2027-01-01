@@ -26,7 +26,7 @@
 
 #include "gui_layout.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 // Palette and typography mirrored from the web control UI (www/ui/style.css):
 // dark navy panels, orange accent, bright ink, muted blue-grey text, thin 1-2
@@ -91,4 +91,4 @@ uint32_t connection_color(uint32_t status);
 std::string age_text(std::chrono::steady_clock::time_point then);
 std::string upper_text(std::string value);
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

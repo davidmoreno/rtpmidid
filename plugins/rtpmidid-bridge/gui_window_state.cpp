@@ -30,12 +30,12 @@
 
 #include "gui_layout.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 namespace {
 std::filesystem::path window_state_path() {
   if (const char *dir = std::getenv("RTPMIDID_CLAP_WINDOW_STATE_DIR");
       dir && *dir) {
-    return std::filesystem::path(dir) / "clap-midi-sink-window";
+    return std::filesystem::path(dir) / "rtpmidid-bridge-window";
   }
   std::filesystem::path base;
   if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
@@ -45,7 +45,7 @@ std::filesystem::path window_state_path() {
   } else {
     return {};
   }
-  return base / "rtpmidid" / "clap-midi-sink-window";
+  return base / "rtpmidid" / "rtpmidid-bridge-window";
 }
 double screen_dpi(Display *display) {
   const char *dpi_value = XGetDefault(display, "Xft", "dpi");
@@ -159,4 +159,4 @@ window_size_t screen_aware_window_size(Display *display) {
                      kMinHeight, kMaxHeight)};
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

@@ -22,7 +22,7 @@
 
 #include "gui_types.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 /// Translates pointer/keyboard events into UI state changes and engine
 /// callbacks. It is independent of X11 window lifecycle and rendering.
@@ -58,4 +58,4 @@ private:
   const gui_callbacks_t &callbacks_;
 };
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

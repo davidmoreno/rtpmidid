@@ -62,12 +62,12 @@ cmake -S . -B build-clap -G Ninja \
   -DLIBS_ONLY=ON \
   -DCPP_VERSION=17 \
   -DUSE_FMT=ON \
-  -DCLAP_MIDI_SINK_FMT_HEADER_ONLY=ON \
+  -DRTPMIDID_BRIDGE_FMT_HEADER_ONLY=ON \
   -DLDD=system \
-  -DENABLE_CLAP_MIDI_SINK=ON
-cmake --build build-clap --target rtpmidid-clap-midi-sink
+  -DENABLE_RTPMIDID_BRIDGE=ON
+cmake --build build-clap --target rtpmidid-bridge
 
-PLUGIN=build-clap/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap
+PLUGIN=build-clap/plugins/rtpmidid-bridge/rtpmidid-bridge.clap
 [ -f "$PLUGIN" ] || {
   echo "ERROR: the build did not produce $PLUGIN" >&2
   exit 1

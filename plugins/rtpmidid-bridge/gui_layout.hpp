@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 constexpr uint32_t kDefaultWidth = 540;
 constexpr uint32_t kDefaultHeight = 584;
@@ -155,4 +155,4 @@ private:
   }
 };
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

@@ -24,7 +24,7 @@
 #include "engine.hpp"
 #include "gui_layout.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 using connect_callback_t = std::function<void(
     const std::string &name, const std::string &host, const std::string &port)>;
@@ -65,4 +65,4 @@ struct ui_state_t {
   rect_t link_hit_rect;
 };
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

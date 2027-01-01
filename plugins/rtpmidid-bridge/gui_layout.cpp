@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 view_transform_t view_transform_t::for_window(uint32_t width, uint32_t height) {
   const double sw = double(width) / double(kDefaultWidth);
@@ -189,4 +189,4 @@ rect_t layout_t::help_button(bool help_visible) const {
   return help_visible ? help_close_button() : help_toggle_button();
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

@@ -29,7 +29,7 @@
 #define RTPMIDID_VERSION "unknown"
 #endif
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 namespace {
 std::string target_text(const snapshot_t &snap) {
   if (!snap.has_target) {
@@ -591,4 +591,4 @@ void gui_view_t::draw_help_other_hosts(double tx, double &ty) {
   ty += 18.0;
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

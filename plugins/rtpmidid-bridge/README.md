@@ -1,7 +1,7 @@
-# Experimental CLAP MIDI sink
+# rtpmidid bridge CLAP plugin
 
-Headless-first prototype of a CLAP plugin that accepts host notes/MIDI and
-sends them over RTP-MIDI using `librtpmidid`.
+CLAP plugin that accepts host notes/MIDI and sends them over RTP-MIDI using
+`librtpmidid`.
 
 The plugin currently uses a minimal native **X11 + Cairo** GUI embedded through
 the CLAP `clap.gui` extension. This was chosen over ImGui for the first
@@ -13,7 +13,7 @@ outlines.
 
 ## What is implemented
 
-- `rtpmidid-clap-midi-sink.clap`: a CLAP 1.2 module that presents itself as an
+- `rtpmidid-bridge.clap`: a CLAP 1.2 module that presents itself as an
   audio effect with stereo audio passthrough and one CLAP note input port.
   It converts `NOTE_ON` / `NOTE_OFF` / `NOTE_CHOKE` / `NOTE_EXPRESSION`
   (`PRESSURE`) and raw `MIDI` / `MIDI_SYSEX` events from the host into
@@ -71,7 +71,7 @@ outlines.
 
 ## Build
 
-The plugin is opt-in (`-DENABLE_CLAP_MIDI_SINK=ON`, which `make clap` passes)
+The plugin is opt-in (`-DENABLE_RTPMIDID_BRIDGE=ON`, which `make clap` passes)
 so normal distro builds do not require CLAP development packages. Building it
 requires system CLAP 1.2 headers found through pkg-config as `clap` (Fedora:
 `clap-devel`), X11 and Cairo development packages (`x11` and `cairo-xlib`
@@ -83,8 +83,8 @@ libstdc++ version (important for Flatpak hosts such as Bitwig Studio):
 
 ```sh
 cmake -S . -B build
-cmake --build build --target rtpmidid-clap-midi-sink rtpmidid-clap-midi-sink-cli
-cd build && ctest --output-on-failure -R test_clap_midi_sink
+cmake --build build --target rtpmidid-bridge rtpmidid-bridge-cli
+cd build && ctest --output-on-failure -R test_rtpmidid_bridge
 ```
 
 The plugin and CLI link `librtpmidid` statically, so the `.clap` file has no
@@ -93,18 +93,18 @@ runtime dependency on `librtpmidid.so` (it still needs Avahi).
 From the repository root you can also use:
 
 ```sh
-make clap          # build rtpmidid-clap-midi-sink.clap
+make clap          # build rtpmidid-bridge.clap
 make clap-test     # build and open an interactive X11 test window (close it to exit)
-make clap-install  # build and atomically replace ~/.clap/rtpmidid-clap-midi-sink.clap
+make clap-install  # build and atomically replace ~/.clap/rtpmidid-bridge.clap
 ```
 
-`make clap-test` runs `test_clap_midi_sink` with
+`make clap-test` runs `test_rtpmidid_bridge` with
 `RTPMIDID_CLAP_TEST_INTERACTIVE=1`, so the X11 GUI stays open for resizing,
 scrolling, help and control tinkering without a DAW. Discovery is disabled in
 this mode and no MIDI is required; close the window (WM close / Alt+F4) to
 finish the test run. The last window size (zoom) is remembered in
-`$XDG_CONFIG_HOME/rtpmidid/clap-midi-sink-window` (or
-`~/.config/rtpmidid/clap-midi-sink-window`); set
+`$XDG_CONFIG_HOME/rtpmidid/rtpmidid-bridge-window` (or
+`~/.config/rtpmidid/rtpmidid-bridge-window`); set
 `RTPMIDID_CLAP_WINDOW_STATE=0` to disable loading/saving it, or
 `RTPMIDID_CLAP_WINDOW_STATE_DIR=...` to use another directory.
 
@@ -117,10 +117,10 @@ it is running. Restart or reload the plugin instance to pick up the new build.
 
 ```sh
 # Discover endpoints and inspect them interactively
-build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink-cli
+build/plugins/rtpmidid-bridge/rtpmidid-bridge-cli
 
 # Connect to a manual peer and send a note
-build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink-cli \
+build/plugins/rtpmidid-bridge/rtpmidid-bridge-cli \
   --peer 192.168.1.33:5004 --seconds 5
 ```
 
@@ -130,7 +130,7 @@ Interactive commands: `list`, `status`, `connect HOST [PORT]`,
 
 ## Load in a CLAP host
 
-Copy `build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap` into
+Copy `build/plugins/rtpmidid-bridge/rtpmidid-bridge.clap` into
 `~/.clap/` (or add its directory to `CLAP_PATH`) and load `rtpmidid bridge` as an
 audio effect / note effect. With the GUI open, click a discovered endpoint or
 enter a manual `host:port`. You can also preselect a manual peer with:

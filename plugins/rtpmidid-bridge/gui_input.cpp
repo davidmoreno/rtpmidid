@@ -31,7 +31,7 @@
 #include "gui_scroll.hpp"
 #include "gui_style.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 namespace {
 
 bool parse_host_port(const std::string &input, std::string &host,
@@ -356,4 +356,4 @@ void gui_input_t::handle_key_press(const XKeyEvent &event) {
   }
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

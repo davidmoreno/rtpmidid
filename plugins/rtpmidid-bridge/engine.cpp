@@ -40,7 +40,7 @@
 
 using namespace std::chrono_literals;
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 const char *snapshot_t::connection_string() const {
   switch (connection) {
@@ -1042,4 +1042,4 @@ engine_t &engine() {
   return instance;
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

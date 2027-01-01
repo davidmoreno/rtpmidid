@@ -32,7 +32,7 @@ namespace rtpmidid {
 class poller_t;
 }
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 struct endpoint_t {
   std::string name; // discovered endpoint name, empty for a manual host:port
@@ -221,4 +221,4 @@ private:
 /// Process-wide engine singleton.
 engine_t &engine();
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

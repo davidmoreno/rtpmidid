@@ -35,7 +35,7 @@
 #include <rtpmidid/logger.hpp>
 
 using namespace std::chrono_literals;
-using namespace rtpmidid::clapsink;
+using namespace rtpmidid::bridge;
 
 namespace {
 template <typename F>

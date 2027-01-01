@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 int scrollbar_max_scroll(size_t endpoint_count, int visible_rows) {
   return std::max(0, int(endpoint_count) - visible_rows);
@@ -76,4 +76,4 @@ int scroll_from_thumb_top(const layout_t &layout, size_t endpoint_count,
   return int(std::lround(ratio * max_scroll));
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

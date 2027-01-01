@@ -24,7 +24,7 @@
 #include "gui_style.hpp"
 #include "gui_types.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 /// Renders the whole GUI onto the Cairo canvas from a snapshot and UI state.
 class gui_view_t {
@@ -68,4 +68,4 @@ private:
   ui_state_t &state_;
 };
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

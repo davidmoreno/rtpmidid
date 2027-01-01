@@ -38,7 +38,7 @@
 #define RTPMIDID_VERSION "0.0.0"
 #endif
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 namespace {
 
 constexpr clap_id kParamStatus = 1;
@@ -295,7 +295,7 @@ void copy_audio_passthrough(const clap_process_t *process) {
   }
 }
 
-class clap_midi_sink_plugin_t {
+class rtpmidid_bridge_plugin_t {
 public:
   clap_plugin_t plugin{};
   const clap_host_t *host = nullptr;
@@ -317,7 +317,7 @@ public:
   uint64_t last_discovered_count = 0;
   double last_param_values[kParamCount];
 
-  explicit clap_midi_sink_plugin_t(const clap_host_t *host_) : host(host_) {
+  explicit rtpmidid_bridge_plugin_t(const clap_host_t *host_) : host(host_) {
     for (auto &value : last_param_values) {
       value = std::numeric_limits<double>::quiet_NaN();
     }
@@ -504,9 +504,9 @@ public:
     return desc;
   }
 
-  static clap_midi_sink_plugin_t *get(const clap_plugin_t *plugin) {
+  static rtpmidid_bridge_plugin_t *get(const clap_plugin_t *plugin) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
-    return static_cast<clap_midi_sink_plugin_t *>(plugin->plugin_data);
+    return static_cast<rtpmidid_bridge_plugin_t *>(plugin->plugin_data);
   }
 
   void log(clap_log_severity severity, const std::string &message) {
@@ -1468,64 +1468,64 @@ public:
 
   static const clap_plugin_audio_ports_t &audio_ports_ext() {
     static const clap_plugin_audio_ports_t ext = {
-        &clap_midi_sink_plugin_t::audio_ports_count,
-        &clap_midi_sink_plugin_t::audio_ports_get,
+        &rtpmidid_bridge_plugin_t::audio_ports_count,
+        &rtpmidid_bridge_plugin_t::audio_ports_get,
     };
     return ext;
   }
 
   static const clap_plugin_note_ports_t &note_ports_ext() {
     static const clap_plugin_note_ports_t ext = {
-        &clap_midi_sink_plugin_t::note_ports_count,
-        &clap_midi_sink_plugin_t::note_ports_get,
+        &rtpmidid_bridge_plugin_t::note_ports_count,
+        &rtpmidid_bridge_plugin_t::note_ports_get,
     };
     return ext;
   }
 
   static const clap_plugin_params_t &params_ext() {
     static const clap_plugin_params_t ext = {
-        &clap_midi_sink_plugin_t::params_count,
-        &clap_midi_sink_plugin_t::params_get_info,
-        &clap_midi_sink_plugin_t::params_get_value,
-        &clap_midi_sink_plugin_t::params_value_to_text,
-        &clap_midi_sink_plugin_t::params_text_to_value,
-        &clap_midi_sink_plugin_t::params_flush,
+        &rtpmidid_bridge_plugin_t::params_count,
+        &rtpmidid_bridge_plugin_t::params_get_info,
+        &rtpmidid_bridge_plugin_t::params_get_value,
+        &rtpmidid_bridge_plugin_t::params_value_to_text,
+        &rtpmidid_bridge_plugin_t::params_text_to_value,
+        &rtpmidid_bridge_plugin_t::params_flush,
     };
     return ext;
   }
 
   static const clap_plugin_state_t &state_ext() {
     static const clap_plugin_state_t ext = {
-        &clap_midi_sink_plugin_t::state_save,
-        &clap_midi_sink_plugin_t::state_load,
+        &rtpmidid_bridge_plugin_t::state_save,
+        &rtpmidid_bridge_plugin_t::state_load,
     };
     return ext;
   }
 
   static const clap_plugin_gui_t &gui_ext() {
     static const clap_plugin_gui_t ext = {
-        &clap_midi_sink_plugin_t::gui_is_api_supported,
-        &clap_midi_sink_plugin_t::gui_get_preferred_api,
-        &clap_midi_sink_plugin_t::gui_create,
-        &clap_midi_sink_plugin_t::gui_destroy,
-        &clap_midi_sink_plugin_t::gui_set_scale,
-        &clap_midi_sink_plugin_t::gui_get_size,
-        &clap_midi_sink_plugin_t::gui_can_resize,
-        &clap_midi_sink_plugin_t::gui_get_resize_hints,
-        &clap_midi_sink_plugin_t::gui_adjust_size,
-        &clap_midi_sink_plugin_t::gui_set_size,
-        &clap_midi_sink_plugin_t::gui_set_parent,
-        &clap_midi_sink_plugin_t::gui_set_transient,
-        &clap_midi_sink_plugin_t::gui_suggest_title,
-        &clap_midi_sink_plugin_t::gui_show,
-        &clap_midi_sink_plugin_t::gui_hide,
+        &rtpmidid_bridge_plugin_t::gui_is_api_supported,
+        &rtpmidid_bridge_plugin_t::gui_get_preferred_api,
+        &rtpmidid_bridge_plugin_t::gui_create,
+        &rtpmidid_bridge_plugin_t::gui_destroy,
+        &rtpmidid_bridge_plugin_t::gui_set_scale,
+        &rtpmidid_bridge_plugin_t::gui_get_size,
+        &rtpmidid_bridge_plugin_t::gui_can_resize,
+        &rtpmidid_bridge_plugin_t::gui_get_resize_hints,
+        &rtpmidid_bridge_plugin_t::gui_adjust_size,
+        &rtpmidid_bridge_plugin_t::gui_set_size,
+        &rtpmidid_bridge_plugin_t::gui_set_parent,
+        &rtpmidid_bridge_plugin_t::gui_set_transient,
+        &rtpmidid_bridge_plugin_t::gui_suggest_title,
+        &rtpmidid_bridge_plugin_t::gui_show,
+        &rtpmidid_bridge_plugin_t::gui_hide,
     };
     return ext;
   }
 
   static const clap_plugin_timer_support_t &timer_support_ext() {
     static const clap_plugin_timer_support_t ext = {
-        &clap_midi_sink_plugin_t::timer_on_timer,
+        &rtpmidid_bridge_plugin_t::timer_on_timer,
     };
     return ext;
   }
@@ -1547,7 +1547,7 @@ factory_get_plugin_descriptor(const clap_plugin_factory_t *factory,
   if (index != 0) {
     return nullptr;
   }
-  return &clap_midi_sink_plugin_t::descriptor();
+  return &rtpmidid_bridge_plugin_t::descriptor();
 }
 
 const clap_plugin_t *factory_create_plugin(const clap_plugin_factory_t *factory,
@@ -1558,7 +1558,7 @@ const clap_plugin_t *factory_create_plugin(const clap_plugin_factory_t *factory,
       std::strcmp(plugin_id, "com.coralbits.rtpmidid-bridge") != 0) {
     return nullptr;
   }
-  auto *plugin = new clap_midi_sink_plugin_t(host);
+  auto *plugin = new rtpmidid_bridge_plugin_t(host);
   return &plugin->plugin;
 }
 
@@ -1586,11 +1586,11 @@ bool entry_init(const char *plugin_path) {
 void entry_deinit() {}
 
 } // namespace
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge
 
 extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {
     CLAP_VERSION_INIT,
-    &rtpmidid::clapsink::entry_init,
-    &rtpmidid::clapsink::entry_deinit,
-    &rtpmidid::clapsink::get_factory,
+    &rtpmidid::bridge::entry_init,
+    &rtpmidid::bridge::entry_deinit,
+    &rtpmidid::bridge::get_factory,
 };

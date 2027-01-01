@@ -22,7 +22,7 @@
 
 #include "gui_layout.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 int scrollbar_max_scroll(size_t endpoint_count, int visible_rows);
 int clamp_scroll(int scroll, size_t endpoint_count, int visible_rows);
@@ -38,4 +38,4 @@ scrollbar_geometry_t scrollbar_geometry(const layout_t &layout,
 int scroll_from_thumb_top(const layout_t &layout, size_t endpoint_count,
                           int visible_rows, double thumb_top);
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

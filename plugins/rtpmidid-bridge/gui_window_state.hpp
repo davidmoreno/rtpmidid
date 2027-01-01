@@ -23,7 +23,7 @@
 
 #include <X11/Xlib.h>
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 struct window_size_t {
   uint32_t width = 0;
@@ -36,4 +36,4 @@ void save_window_size(window_size_t size);
 window_size_t clamp_window_size(uint32_t width, uint32_t height);
 window_size_t screen_aware_window_size(Display *display);
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

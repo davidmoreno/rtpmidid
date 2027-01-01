@@ -34,7 +34,7 @@
 #include "gui_view.hpp"
 #include "gui_window_state.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 struct gui_t::impl_t {
   Display *display = nullptr;
@@ -398,4 +398,4 @@ void gui_t::on_timer() {
 
 bool gui_t::visible() const { return impl_->shown; }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

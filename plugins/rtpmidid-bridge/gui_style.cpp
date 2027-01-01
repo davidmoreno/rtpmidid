@@ -21,7 +21,7 @@
 #include <cctype>
 #include <cstdio>
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 namespace {
 constexpr const char *kMonoFamily = "DejaVu Sans Mono";
 
@@ -177,4 +177,4 @@ std::string upper_text(std::string value) {
   return value;
 }
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge

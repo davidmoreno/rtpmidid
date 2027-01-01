@@ -23,7 +23,7 @@
 
 #include "gui_types.hpp"
 
-namespace rtpmidid::clapsink {
+namespace rtpmidid::bridge {
 
 /// Minimal embedded X11 + Cairo GUI for the CLAP MIDI sink.
 ///
@@ -33,13 +33,13 @@ namespace rtpmidid::clapsink {
 /// extension (the host calls on_timer()).
 class gui_t {
 public:
-  using connect_callback_t = ::rtpmidid::clapsink::connect_callback_t;
-  using disconnect_callback_t = ::rtpmidid::clapsink::disconnect_callback_t;
-  using channel_getter_t = ::rtpmidid::clapsink::channel_getter_t;
-  using channel_setter_t = ::rtpmidid::clapsink::channel_setter_t;
-  using behavior_getter_t = ::rtpmidid::clapsink::behavior_getter_t;
-  using behavior_setter_t = ::rtpmidid::clapsink::behavior_setter_t;
-  using snapshot_getter_t = ::rtpmidid::clapsink::snapshot_getter_t;
+  using connect_callback_t = ::rtpmidid::bridge::connect_callback_t;
+  using disconnect_callback_t = ::rtpmidid::bridge::disconnect_callback_t;
+  using channel_getter_t = ::rtpmidid::bridge::channel_getter_t;
+  using channel_setter_t = ::rtpmidid::bridge::channel_setter_t;
+  using behavior_getter_t = ::rtpmidid::bridge::behavior_getter_t;
+  using behavior_setter_t = ::rtpmidid::bridge::behavior_setter_t;
+  using snapshot_getter_t = ::rtpmidid::bridge::snapshot_getter_t;
 
   gui_t();
   ~gui_t();
@@ -72,4 +72,4 @@ private:
   std::unique_ptr<impl_t> impl_;
 };
 
-} // namespace rtpmidid::clapsink
+} // namespace rtpmidid::bridge
