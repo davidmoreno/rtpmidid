@@ -14,29 +14,16 @@ MIDI, and import other network shared RTP MIDI devices.
 (also known as Zeroconf, Avahi, and multicast DNS) it exposes this ALSA
 sequencer port.
 
-## librtpmidid
+### Main daemon
 
-For information about librtpmidid and how to use it, read
-[README.librtpmidid.md](README.librtpmidid.md).
+With optional web control application.
 
-## CLAP plugin / DAW bridge
-
-The repository also ships the `rtpmidid bridge` CLAP plugin under
-`plugins/rtpmidid-bridge/`, which embeds `librtpmidid` in a CLAP host (such as
-Bitwig Studio) to send and receive RTP-MIDI from inside a DAW. Build it with
-`make clap` and install it to `~/.clap/` with `make clap-install`. See
-[plugins/rtpmidid-bridge/README.md](plugins/rtpmidid-bridge/README.md) for
-build requirements, usage and known limitations.
-
-<img src="docs/images/clap-bridge/main-window.png" alt="rtpmidid bridge CLAP plugin main window (demo data)" width="420">
-
-## Web control application
-
-`rtpmidid` includes a built-in web UI and HTTP/JSON management API, served by
-the daemon on TCP port 5004 by default (loopback only, HTTP Basic
-authentication). It shows local devices that can be exported, network
-endpoints that can be imported, live connection telemetry, and an
-`aconnect`-style ALSA sequencer patching modal.
+`rtpmidid` is the main daemon: a user-space ALSA sequencer to RTP-MIDI driver
+for Linux. It includes an optional built-in web control application and
+HTTP/JSON management API, served by the daemon on TCP port 5004 by default
+(loopback only, HTTP Basic authentication). The web application shows local
+devices that can be exported, network endpoints that can be imported, live
+connection telemetry, and an `aconnect`-style ALSA sequencer patching modal.
 
 <p>
 <img src="docs/images/web/export.png" alt="Web UI Export tab showing local ALSA and raw-MIDI devices with an active RTP-MIDI connection (fake demo data)" width="720">
@@ -53,6 +40,22 @@ configuration options (`web_port`, `web_address`, `web_root`, `web_swagger`,
 `[web.user]`), authentication, UI controls, connection metrics, ALSA modal,
 error states and troubleshooting. The underlying HTTP endpoints are documented
 in [docs/API.md](docs/API.md) and [www/openapi.yaml](www/openapi.yaml).
+
+### CLAP plugin / DAW bridge
+
+The repository also ships the `rtpmidid bridge` CLAP plugin under
+`plugins/rtpmidid-bridge/`, which embeds `librtpmidid` in a CLAP host (such as
+Bitwig Studio) to send and receive RTP-MIDI from inside a DAW. Build it with
+`make clap` and install it to `~/.clap/` with `make clap-install`. See
+[plugins/rtpmidid-bridge/README.md](plugins/rtpmidid-bridge/README.md) for
+build requirements, usage and known limitations.
+
+<img src="docs/images/clap-bridge/main-window.png" alt="rtpmidid bridge CLAP plugin main window (demo data)" width="420">
+
+### librtpmidid
+
+For information about librtpmidid and how to use it, read
+[README.librtpmidid.md](README.librtpmidid.md).
 
 ## Other implementations
 
