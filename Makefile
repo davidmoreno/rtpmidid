@@ -54,6 +54,9 @@ help:
 	@echo " fuzz-libfuzzer -- Builds and runs Clang/libFuzzer coverage-guided targets"
 	@echo "                  (LIBFUZZER_SECONDS=30 LIBFUZZER_JOBS=$(JOBS) LIBFUZZER_ARGS=...)"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
+	@echo " clap      -- Builds the rtpmidid bridge CLAP plugin"
+	@echo " clap-test -- Builds and opens test_rtpmidid_bridge's interactive GUI window"
+	@echo " clap-install -- Builds and installs it to ~/.clap/ (override with CLAP_DIR=...)"
 	@echo " man       -- Generate man pages"
 	@echo
 	@echo " run-gdb  -- Run inside gdb, to capture backtrace of failures (bt). Useful for bug reports."
@@ -259,6 +262,29 @@ docker-mpc:
 
 docker-push:
 	docker push ghcr.io/davidmoreno/rtpmidid:latest
+
+.PHONY: clap clap-test clap-install
+CLAP_DIR ?= $(HOME)/.clap
+CLAP_PLUGIN := build/plugins/rtpmidid-bridge/rtpmidid-bridge.clap
+
+clap:
+	mkdir -p build
+	cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RTPMIDID_BRIDGE=ON -DENABLE_TESTS=ON -DENABLE_PCH=OFF $(if $(CXX),-DCMAKE_CXX_COMPILER=$(CXX))
+	cmake --build build --target rtpmidid-bridge -j$(JOBS)
+
+clap-test: clap
+	cmake --build build --target test_rtpmidid_bridge -j$(JOBS)
+	@echo "Opening interactive CLAP GUI test window (close it to exit)..."
+	cd build && RTPMIDID_CLAP_TEST_INTERACTIVE=1 \
+		RTPMIDID_CLAP_PLUGIN="$$PWD/plugins/rtpmidid-bridge/rtpmidid-bridge.clap" \
+		./plugins/rtpmidid-bridge/test_rtpmidid_bridge
+
+clap-install: clap
+	mkdir -p "$(CLAP_DIR)"
+	install -m 755 "$(CLAP_PLUGIN)" "$(CLAP_DIR)/.rtpmidid-bridge.clap.tmp"
+	mv -f "$(CLAP_DIR)/.rtpmidid-bridge.clap.tmp" \
+		"$(CLAP_DIR)/rtpmidid-bridge.clap"
+	@echo "Installed $(CLAP_PLUGIN) -> $(CLAP_DIR)/"
 
 .PHONY: install
 

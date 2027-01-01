@@ -6,6 +6,14 @@ See also: [recovery journal](architecture/recovery-journal.md),
 [bounded-latency playout / de-jitter design](architecture/bounded-latency.md)
 (experimental branch).
 
+## CLAP plugin (DAW bridge)
+
+`plugins/rtpmidid-bridge/` embeds `librtpmidid` in a CLAP 1.2 plugin for DAW
+hosts such as Bitwig Studio: it converts host notes/MIDI to RTP-MIDI and
+receives RTP-MIDI into the host's note output port. It has its own README with
+build, usage and architecture details:
+[plugins/rtpmidid-bridge/README.md](../plugins/rtpmidid-bridge/README.md).
+
 ## `midipeer_t`
 
 Internally all connections to ALSA, to network, to rtpmidi... anything that can

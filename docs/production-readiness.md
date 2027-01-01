@@ -1,7 +1,7 @@
 # Roadmap to production ready
 
-Status: working document. Last reviewed against `master` (`baad0a0`, after the
-`keepalive-reconnect` merge and the 26.12 release).
+Status: working document. Last reviewed against `master` (`8e89de0`, after the
+`journal-chapters-cwp` and `fuzz-hardening` merges and the 26.12 release).
 
 `rtpmidid` works for many people today; the README now labels it **beta**,
 close to production ready, and asks users to test and report problems. It ships
@@ -100,12 +100,14 @@ timestamp use as open.
       `adaptive-resync`, `adaptive-slew`, `adaptive-both`.
 - [x] Keep `none` as the default strategy (`default.ini` documents the opt-in
       strategies); revisit a buffered default after hardware validation.
-- [ ] Resolve/document accepted limitations: no cancellation of already
+- [x] Resolve/document accepted limitations: no cancellation of already
       handed-off future events, SysEx bypassing queueing, RTP forwarding of
-      future timestamps.
+      future timestamps (`docs/architecture/bounded-latency.md` §9 and
+      `bounded-latency-implementation.md`, with a known-limitation test).
 - [ ] Update README roadmap ("Use rtp midi timestamps") and delete the
       superseded `bounded-latency` branch.
-- [ ] Keep the playout stats in `docs/CONTROL.md` and the CLI in sync.
+- [x] Keep the playout stats in `docs/CONTROL.md` and the CLI in sync
+      (`docs/CONTROL.md` §playout, `cli/rtpmidid-cli.py`; commit `2e636da`).
 
 Acceptance: default configuration is tested with a real device and no
 regression in latency/ordering tests.
@@ -145,7 +147,9 @@ regression in latency/ordering tests.
       connected to it, so a transient mDNS loss does not break a DAW session.
 - [ ] Add stress/soak tests: many peers, connect/disconnect churn, malformed
       control packets, half-open handshakes. The liveness/reconnect paths above
-      are covered; a long many-peer churn soak is still pending.
+      are covered, and the stateful `fuzz_session` target exercises
+      connect/bad-SSRC/journal/reconnect sequences plus the control-packet
+      fuzzer; a long many-peer churn soak is still pending.
 
 Acceptance: reconnect and liveness tests pass; no leaks under churn (churn
 soak test still pending).
@@ -232,16 +236,19 @@ how to report a bug with a capture (`make capture`).
       `api.alsa.seq.bridge` monitor) and JACK via `a2jmidid`. Raw-MIDI-only
       apps such as Bitwig hold the raw-MIDI device exclusively, so they use
       `snd-virmidi` and rtpmidid connects to its ALSA-seq side (`VirMidi`);
-      `[rawmidi]` is only for rtpmidid owning a free raw-MIDI device itself. Rationale: RTP-MIDI timing is not sample-accurate
-      and network jitter dominates, so JACK's realtime callback buys nothing
-      while adding an audio-server dependency and a lock-free queue between
-      the RT thread and the poller. Documented in the README, "PipeWire, JACK
-      and raw-MIDI devices".
+      `[rawmidi]` is only for rtpmidid owning a free raw-MIDI device itself.
+      Rationale: RTP-MIDI timing is not sample-accurate and network jitter
+      dominates, so JACK's realtime callback buys nothing while adding an
+      audio-server dependency and a lock-free queue between the RT thread and
+      the poller. Documented in the README, "PipeWire, JACK and raw-MIDI
+      devices".
 - [x] Fix or clearly document the `Network` ALSA input merge behaviour (all
       exported peers merged into one input): documented in the README, "ALSA
-      `Network` port".
-- [ ] Harden ALSA sequencer name handling and multi-client scenarios (covered
-      partly by `tests/test_aseq_*`).
+      `Network` port", with the recommendation to export outputs.
+- [ ] Harden ALSA sequencer name handling and multi-client scenarios: name
+      handling is done (client name no longer repeated in exported device
+      names, `tests/test_aseq_names.cpp`, commit `c21d1cf`); multi-client
+      scenarios are still only partly covered by `tests/test_aseq_*`.
 
 ## Suggested milestones
 

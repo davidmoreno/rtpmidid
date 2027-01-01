@@ -36,3 +36,35 @@ jobs:
         run: sudo apt update && sudo apt install -f -y clang pkg-config libavahi-client-dev cmake git make
       - name: Build and smoke-run libFuzzer targets
         run: make fuzz-libfuzzer LIBFUZZER_SECONDS=5
+
+  clap:
+    runs-on: ubuntu-latest
+    env:
+      CLAP_VERSION: "1.2.11"
+    steps:
+      - uses: actions/checkout@v2
+        with:
+          fetch-depth: 0  # git describe needs the tags
+      - name: Install dependencies
+        run: sudo apt update && sudo apt install -f -y libfmt-dev libasound2-dev libavahi-core-dev libavahi-client-dev libx11-dev libcairo2-dev pkg-config g++ gcc cmake git
+      - name: Install CLAP headers
+        run: |
+          set -eux
+          curl -fsSL "https://github.com/free-audio/clap/archive/refs/tags/${CLAP_VERSION}.tar.gz" \
+            -o /tmp/clap.tar.gz
+          mkdir -p /tmp/clap
+          tar -xzf /tmp/clap.tar.gz -C /tmp/clap --strip-components=1
+          multiarch="$(gcc -print-multiarch)"
+          cmake -S /tmp/clap -B /tmp/clap/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_INSTALL_LIBDIR="lib/${multiarch}"
+          sudo cmake --build /tmp/clap/build --target install
+          pkg-config --modversion clap
+          test -f /usr/include/clap/clap.h
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_TESTS=ON -DENABLE_PCH=OFF -DENABLE_RTPMIDID_BRIDGE=ON
+      - name: Build
+        run: cmake --build build --target rtpmidid-bridge test_rtpmidid_bridge -j$(nproc)
+      - name: Test
+        run: cd build && ctest --output-on-failure -R test_rtpmidid_bridge

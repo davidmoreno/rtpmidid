@@ -13,6 +13,8 @@ here are some notes on what we should test, and some use cases.
 - [x] Journal N receive: repair lost note on/off — `tests/test_journal.cpp` (codec) and
       `tests/test_recovery_journal.cpp` (receiver)
 - [x] Journal N send — see [docs/architecture/recovery-journal.md](../docs/architecture/recovery-journal.md)
+- [x] CLAP bridge plugin: CLAP surface, local RTP-MIDI roundtrip, long SysEx and
+      teardown NoteOff — `plugins/rtpmidid-bridge/test_rtpmidid_bridge.cpp`
 - [ ] More journals
 
 ## Test cases

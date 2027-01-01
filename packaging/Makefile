@@ -42,6 +42,11 @@ RPM_ARCHES := x86_64 aarch64
 MPC_ARCHES := armv7 aarch64
 MPC_DEFAULT_ARCH ?= armv7
 
+# Standalone CLAP plugin artifacts (no distro package): amd64, arm32/armhf,
+# arm64. Built in a dedicated container with pinned CLAP headers and a static
+# C++ runtime so the same .clap works across distros and Flatpak hosts.
+CLAP_ARCHES := amd64 armhf arm64
+
 # All architectures (for compatibility)
 ARCHES := amd64 arm64 armhf riscv64 x86_64 aarch64
 
@@ -75,6 +80,7 @@ get_platform = $(DOCKER_PLATFORM_$(ARCH))
 BUILD_SCRIPT =
 _deb-internal: BUILD_SCRIPT = /usr/local/bin/rtpmidid-build.sh
 _rpm-internal: BUILD_SCRIPT = /usr/local/bin/rtpmidid-build-rpm.sh
+_clap-internal: BUILD_SCRIPT = /usr/local/bin/rtpmidid-build-clap.sh
 
 # Docker image name
 IMAGE_NAME = rtpmidid-builder-$(DISTRO)-$(ARCH)
@@ -88,7 +94,7 @@ DOCKER_BUILD_ARGS = $(if $(filter fedora-%,$(DISTRO)),--build-arg FEDORA_VERSION
 SOURCE_DIR = $(shell dirname $(shell pwd))
 PACKAGING_DIR = $(shell pwd)
 
-.PHONY: help deb deb-all deb-% rpm rpm-all rpm-% mpc mpc-all mpc-% all all-extras _collect-publish
+.PHONY: help deb deb-all deb-% rpm rpm-all rpm-% mpc mpc-all mpc-% clap clap-all clap-% all all-extras _collect-publish
 
 help:
 	@echo "Docker Package Builder (Debian/Ubuntu and Fedora)"
@@ -101,7 +107,9 @@ help:
 	@echo "  make rpm-all   # Build all RPM packages"
 	@echo "  make mpc [ARCH=<arch>]  # Build the Akai MPC zip (reuses the cached daemon)"
 	@echo "  make mpc-all   # Build both MPC hardware generations"
-	@echo "  make all       # Build main rtpmidid packages (DEB, RPM, MPC) and publish them"
+	@echo "  make clap [ARCH=<arch>] # Build standalone CLAP plugin (default: all arches)"
+	@echo "  make clap-all  # Build CLAP for amd64, armhf and arm64"
+	@echo "  make all       # Build main rtpmidid packages (DEB, RPM, MPC, CLAP) and publish them"
 	@echo "  make all-extras # Build all packages incl. libs, dbgsyms and source RPMs"
 	@echo ""
 	@echo "Debian/Ubuntu distributions: $(DEB_DISTROS)"
@@ -109,6 +117,7 @@ help:
 	@echo "Debian architectures: $(DEB_ARCHES)"
 	@echo "Fedora architectures: $(RPM_ARCHES)"
 	@echo "MPC architectures: $(MPC_ARCHES) (armv7 = Gen1, aarch64 = Gen2)"
+	@echo "CLAP architectures: $(CLAP_ARCHES)"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make deb"
@@ -472,15 +481,126 @@ _mpc-internal:
 		exit 1; \
 	fi
 
-# Default: build only the main rtpmidid packages (DEB, RPM and MPC) for all
-# configured distros/arches, then collect them for publishing.
-all: deb-all rpm-all mpc-all _collect-publish
+
+# Standalone CLAP plugin artifacts
+#
+# These are not distro packages: one self-contained .clap per architecture,
+# built in a dedicated container with system CLAP headers and a static C++
+# runtime. Suitable for direct download into ~/.clap/.
+clap:
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile clap-$(if $(ARCH),$(ARCH),all)
+
+clap-all:
+	@failed=""; \
+	for arch in $(CLAP_ARCHES); do \
+		echo "Building CLAP for $$arch..."; \
+		$(MAKE) clap-$$arch || failed="$$failed $$arch"; \
+	done; \
+	if [ -n "$$failed" ]; then \
+		echo "ERROR: failed CLAP builds:$$failed"; \
+		exit 1; \
+	fi
+
+clap-%:
+	@if [ "$*" = "all" ]; then \
+		$(MAKE) -f $(PACKAGING_DIR)/Makefile clap-all; \
+	else \
+		$(MAKE) -f $(PACKAGING_DIR)/Makefile _clap-internal ARCH=$*; \
+	fi
+
+_clap-internal: DISTRO = clap
+_clap-internal: DOCKERFILE = docker/Dockerfile.clap
+
+_clap-internal:
+	@echo "Building CLAP plugin for $(ARCH)..."
+	@case " $(CLAP_ARCHES) " in *" $(ARCH) "*) ;; *) \
+		echo "ERROR: unknown CLAP architecture $(ARCH) (expected: $(CLAP_ARCHES))"; \
+		exit 1;; esac
+	@if [ ! -f $(PACKAGING_DIR)/$(DOCKERFILE) ]; then \
+		echo "ERROR: no Dockerfile $(PACKAGING_DIR)/$(DOCKERFILE)"; \
+		exit 1; \
+	fi
+	@platform=$(call get_platform); \
+	if [ -z "$$platform" ]; then \
+		echo "ERROR: unknown CLAP architecture $(ARCH)"; \
+		exit 1; \
+	fi; \
+	echo "Using Docker platform: $$platform"; \
+	rm -rf $(RELEASES_DIR)/.output-clap-$(ARCH) $(RELEASES_DIR)/clap-$(ARCH); \
+	mkdir -p $(RELEASES_DIR)/clap-$(ARCH); \
+	builder=$$(docker buildx ls 2>/dev/null | grep -q "multiarch" && echo "multiarch" || echo "default"); \
+	echo "Using buildx builder: $$builder"; \
+	docker buildx build \
+		--builder $$builder \
+		--platform $$platform \
+		--tag $(IMAGE_NAME) \
+		--file $(PACKAGING_DIR)/$(DOCKERFILE) \
+		--load \
+		$(PACKAGING_DIR)/ 2>&1 | grep -v "^#.*DONE\|^#.*CACHED" | tail -20 || \
+	( \
+		echo "Note: buildx failed, trying regular docker build..."; \
+		docker build \
+			--platform $$platform \
+			--tag $(IMAGE_NAME) \
+			--file $(PACKAGING_DIR)/$(DOCKERFILE) \
+			$(PACKAGING_DIR)/ \
+	); \
+	mkdir -p $(RELEASES_DIR)/.output-clap-$(ARCH); \
+	chmod 777 $(RELEASES_DIR)/.output-clap-$(ARCH); \
+	docker run --rm \
+		--platform $$platform \
+		-v $(SOURCE_DIR):/source:z \
+		-v $(RELEASES_DIR)/.output-clap-$(ARCH):/output:z \
+		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
+		-u builder \
+		$(IMAGE_NAME) \
+		$(BUILD_SCRIPT) || \
+	docker run --rm \
+		--platform $$platform \
+		-v $(SOURCE_DIR):/source:z \
+		-v $(RELEASES_DIR)/.output-clap-$(ARCH):/output:z \
+		-e RTPMIDID_VERSION=$(RTPMIDID_VERSION) \
+		$(IMAGE_NAME) \
+		$(BUILD_SCRIPT); \
+	if ls $(RELEASES_DIR)/.output-clap-$(ARCH)/*.clap >/dev/null 2>&1; then \
+		expected_machine=""; \
+		case "$(ARCH)" in \
+			amd64) expected_machine="Advanced Micro Devices X86-64" ;; \
+			armhf) expected_machine="ARM" ;; \
+			arm64) expected_machine="AArch64" ;; \
+		esac; \
+		for plugin in $(RELEASES_DIR)/.output-clap-$(ARCH)/*.clap; do \
+			if ! readelf -Ws "$$plugin" | grep -q ' clap_entry$$'; then \
+				echo "ERROR: $$plugin does not export clap_entry" >&2; \
+				rm -rf $(RELEASES_DIR)/.output-clap-$(ARCH); \
+				exit 1; \
+			fi; \
+			machine=$$(readelf -h "$$plugin" | awk -F: '/Machine:/ {sub(/^[ \t]+/, "", $$2); print $$2}'); \
+			if [ -z "$$expected_machine" ] || ! echo "$$machine" | grep -qiF "$$expected_machine"; then \
+				echo "ERROR: $$plugin has ELF machine '$$machine', expected '$$expected_machine' for $(ARCH)" >&2; \
+				rm -rf $(RELEASES_DIR)/.output-clap-$(ARCH); \
+				exit 1; \
+			fi; \
+		done; \
+		cp -v $(RELEASES_DIR)/.output-clap-$(ARCH)/*.clap $(RELEASES_DIR)/clap-$(ARCH)/; \
+		rm -rf $(RELEASES_DIR)/.output-clap-$(ARCH); \
+		echo "Package built successfully: $(RELEASES_DIR)/clap-$(ARCH)/"; \
+	else \
+		rm -rf $(RELEASES_DIR)/.output-clap-$(ARCH); \
+		echo "ERROR: no .clap file was produced, see the output above"; \
+		exit 1; \
+	fi
+
+# Default: build only the main rtpmidid packages (DEB, RPM, MPC and CLAP) for
+# all configured distros/arches, then collect them for publishing.
+all: deb-all rpm-all mpc-all clap-all _collect-publish
 
 # Everything, including libraries, debug symbols and source RPMs.
 all-extras:
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile deb-all RTPMIDID_EXTRAS=1
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile rpm-all RTPMIDID_EXTRAS=1
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile mpc-all
+	@$(MAKE) -f $(PACKAGING_DIR)/Makefile clap-all
 	@$(MAKE) -f $(PACKAGING_DIR)/Makefile _collect-publish
 
 # Collect main rtpmidid packages for publishing
@@ -559,6 +679,16 @@ _collect-publish:
 					echo "  Collected: $$distro/$$arch -> $$new_name"; \
 				fi; \
 			fi; \
+		done; \
+	done; \
+	\
+	# Process CLAP plugins: already named rtpmidid-<version>-clap-<arch>.clap \
+	for arch in $(CLAP_ARCHES); do \
+		dist_dir=$(RELEASES_DIR)/clap-$$arch; \
+		for plugin in $$dist_dir/rtpmidid-*-clap-$$arch.clap; do \
+			[ -f "$$plugin" ] || continue; \
+			cp -v "$$plugin" $(PUBLISH_DIR)/; \
+			echo "  Collected: clap/$$arch -> $$(basename $$plugin)"; \
 		done; \
 	done; \
 	\

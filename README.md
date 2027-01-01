@@ -19,6 +19,17 @@ sequencer port.
 For information about librtpmidid and how to use it, read
 [README.librtpmidid.md](README.librtpmidid.md).
 
+## CLAP plugin / DAW bridge
+
+The repository also ships the `rtpmidid bridge` CLAP plugin under
+`plugins/rtpmidid-bridge/`, which embeds `librtpmidid` in a CLAP host (such as
+Bitwig Studio) to send and receive RTP-MIDI from inside a DAW. Build it with
+`make clap` and install it to `~/.clap/` with `make clap-install`. See
+[plugins/rtpmidid-bridge/README.md](plugins/rtpmidid-bridge/README.md) for
+build requirements, usage and known limitations.
+
+<img src="docs/images/clap-bridge/main-window.png" alt="rtpmidid bridge CLAP plugin main window (demo data)" width="420">
+
 ## Other implementations
 
 There is many hardware with RTP MIDI support, normally controllers, but for

@@ -1,0 +1,48 @@
+# Standalone CLAP plugin builder.
+#
+# The plugin is built as a self-contained .clap (librtpmidid and libstdc++ are
+# linked statically) so it does not depend on the target distro's C++ runtime.
+# CLAP itself is header-only; the packaging build installs the pinned upstream
+# headers into the image's system include/pkg-config paths because Debian
+# bookworm/trixie do not ship CLAP 1.2 packages.
+ARG CLAP_VERSION=1.2.11
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      cmake \
+      curl \
+      libavahi-client-dev \
+      libcairo2-dev \
+      libfmt-dev \
+      libx11-dev \
+      ninja-build \
+      pkg-config \
+      rsync \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install system CLAP headers + pkg-config metadata from the pinned upstream tag.
+ARG CLAP_VERSION
+RUN set -eux; \
+    curl -fsSL "https://github.com/free-audio/clap/archive/refs/tags/${CLAP_VERSION}.tar.gz" \
+      -o /tmp/clap.tar.gz; \
+    mkdir -p /tmp/clap; \
+    tar -xzf /tmp/clap.tar.gz -C /tmp/clap --strip-components=1; \
+    multiarch="$(gcc -print-multiarch)"; \
+    cmake -S /tmp/clap -B /tmp/clap/build -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/usr \
+      -DCMAKE_INSTALL_LIBDIR="lib/${multiarch}"; \
+    cmake --build /tmp/clap/build --target install; \
+    pkg-config --modversion clap; \
+    test -f /usr/include/clap/clap.h; \
+    rm -rf /tmp/clap /tmp/clap.tar.gz
+
+RUN useradd -m -s /bin/bash builder
+COPY build-clap.sh /usr/local/bin/rtpmidid-build-clap.sh
+RUN chmod +x /usr/local/bin/rtpmidid-build-clap.sh
+
+WORKDIR /build
