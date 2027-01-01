@@ -24,9 +24,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <spawn.h>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
+
+extern char **environ;
 
 #include "gui_scroll.hpp"
 #include "gui_style.hpp"
@@ -34,49 +37,19 @@
 namespace rtpmidid::bridge {
 namespace {
 
-bool parse_host_port(const std::string &input, std::string &host,
-                     std::string &port) {
-  const auto first = input.find_first_not_of(" \t");
-  const auto last = input.find_last_not_of(" \t");
-  if (first == std::string::npos) {
-    return false;
-  }
-  const std::string value = input.substr(first, last - first + 1);
-  const auto colon = value.rfind(':');
-  if (colon == std::string::npos) {
-    host = value;
-    port = "5004";
-  } else {
-    if (colon == 0 || colon + 1 >= value.size()) {
-      return false;
-    }
-    host = value.substr(0, colon);
-    port = value.substr(colon + 1);
-  }
-  if (host.empty()) {
-    return false;
-  }
-  char *end = nullptr;
-  const long port_number = std::strtol(port.c_str(), &end, 10);
-  if (!end || *end != '\0' || port_number <= 0 || port_number > 65535) {
-    return false;
-  }
-  return true;
-}
-
 void open_url(const char *url) {
-  const pid_t pid = ::fork();
-  if (pid == 0) {
-    const pid_t grandchild = ::fork();
-    if (grandchild == 0) {
-      ::setsid();
-      ::execlp("xdg-open", "xdg-open", url, static_cast<char *>(nullptr));
-      ::execlp("gio", "gio", "open", url, static_cast<char *>(nullptr));
-      ::_exit(127);
-    }
-    ::_exit(grandchild < 0 ? 1 : 0);
-  }
-  if (pid > 0) {
+  // Use posix_spawnp instead of fork(): this is a multithreaded plugin host,
+  // and the child path of fork() may only call async-signal-safe functions.
+  // A short-lived shell backgrounds the opener so the host main thread does
+  // not wait for the browser/desktop handler.
+  const char *shell_command =
+      "xdg-open \"$1\" >/dev/null 2>&1 || gio open \"$1\" >/dev/null 2>&1 &";
+  char *argv[] = {const_cast<char *>("sh"),          const_cast<char *>("-c"),
+                  const_cast<char *>(shell_command), const_cast<char *>("sh"),
+                  const_cast<char *>(url),           nullptr};
+  pid_t pid = -1;
+  if (::posix_spawnp(&pid, "sh", nullptr, nullptr, argv, environ) == 0 &&
+      pid > 0) {
     int status = 0;
     while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
     }
@@ -129,16 +102,15 @@ void gui_input_t::cycle_channel(int delta) {
 }
 
 void gui_input_t::submit_manual() {
-  std::string host;
-  std::string port;
-  if (!parse_host_port(state_.manual_text, host, port)) {
+  const auto endpoint = parse_host_port(state_.manual_text);
+  if (!endpoint) {
     state_.manual_error = "Expected host:port";
     return;
   }
   state_.manual_error.clear();
   state_.manual_focused = false;
   if (callbacks_.on_connect) {
-    callbacks_.on_connect("", host, port);
+    callbacks_.on_connect("", endpoint->host, endpoint->port);
   }
 }
 

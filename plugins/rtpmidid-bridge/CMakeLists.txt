@@ -43,6 +43,8 @@ set_target_properties(rtpmidid-bridge PROPERTIES
   PREFIX ""
   OUTPUT_NAME "rtpmidid-bridge"
   SUFFIX ".clap"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
 )
 target_include_directories(rtpmidid-bridge PRIVATE
   ${CLAP_INCLUDE_DIRS}
@@ -63,7 +65,10 @@ target_link_libraries(rtpmidid-bridge PRIVATE
 # Plugin hosts are often older runtimes (for example Bitwig Studio's Flatpak
 # org.freedesktop.Platform). The host compiler may require a newer GLIBCXX
 # than the host ships, so link the C++ runtime into the plugin.
-target_link_options(rtpmidid-bridge PRIVATE -static-libstdc++ -static-libgcc)
+# Only clap_entry (marked CLAP_EXPORT) must be exported; do not leak
+# librtpmidid/Avahi/static libstdc++ symbols into the host process.
+target_link_options(rtpmidid-bridge PRIVATE
+  -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
 
 add_executable(rtpmidid-bridge-cli cli.cpp)
 target_link_libraries(rtpmidid-bridge-cli PRIVATE rtpmidid-bridge-engine)

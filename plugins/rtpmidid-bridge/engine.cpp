@@ -24,6 +24,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -42,6 +43,59 @@ using namespace std::chrono_literals;
 
 namespace rtpmidid::bridge {
 
+std::optional<endpoint_t> parse_host_port(const std::string &value) {
+  const auto first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return std::nullopt;
+  }
+  const auto last = value.find_last_not_of(" \t\r\n");
+  const std::string text = value.substr(first, last - first + 1);
+  std::string host;
+  std::string port = "5004";
+  if (text.front() == '[') {
+    const auto close = text.find(']');
+    if (close == std::string::npos || close <= 1) {
+      return std::nullopt;
+    }
+    host = text.substr(1, close - 1);
+    if (close + 1 < text.size()) {
+      if (text[close + 1] != ':') {
+        return std::nullopt;
+      }
+      port = text.substr(close + 2);
+      if (port.empty()) {
+        return std::nullopt;
+      }
+    }
+  } else {
+    const auto colon_count = std::count(text.begin(), text.end(), ':');
+    if (colon_count > 1) {
+      return std::nullopt; // IPv6 literals must be bracketed.
+    }
+    const auto colon = text.rfind(':');
+    if (colon == std::string::npos) {
+      host = text;
+    } else {
+      if (colon == 0 || colon + 1 >= text.size()) {
+        return std::nullopt;
+      }
+      host = text.substr(0, colon);
+      port = text.substr(colon + 1);
+    }
+  }
+  if (host.empty()) {
+    return std::nullopt;
+  }
+  char *end = nullptr;
+  errno = 0;
+  const long port_number = std::strtol(port.c_str(), &end, 10);
+  if (errno != 0 || !end || *end != '\0' || port_number < 1 ||
+      port_number > 65535) {
+    return std::nullopt;
+  }
+  return endpoint_t{"", host, std::to_string(port_number)};
+}
+
 const char *snapshot_t::connection_string() const {
   switch (connection) {
   case connection_e::disconnected:
@@ -59,6 +113,8 @@ const char *snapshot_t::connection_string() const {
 namespace {
 constexpr auto kTickPeriod = std::chrono::milliseconds(100);
 constexpr size_t kRingCapacity = 512;
+constexpr size_t kLargeMidiSlots = 4;
+constexpr uint32_t kNoLargeSlot = 0xFFFFFFFFu;
 constexpr size_t kMaxDiscovered = 256;
 
 bool same_endpoint(const std::optional<endpoint_t> &a,
@@ -87,12 +143,13 @@ connection_from_peer_status(rtpmidid::rtppeer_t::status_e status,
   return snapshot_t::connection_e::connecting;
 }
 
-void write_eventfd(int fd) {
-  if (fd < 0) {
+void write_eventfd(const std::atomic<int> &fd) {
+  const int value = fd.load(std::memory_order_acquire);
+  if (value < 0) {
     return;
   }
   uint64_t one = 1;
-  [[maybe_unused]] auto ret = ::write(fd, &one, sizeof(one));
+  [[maybe_unused]] auto ret = ::write(value, &one, sizeof(one));
 }
 } // namespace
 
@@ -100,20 +157,36 @@ struct engine_manager_t;
 
 struct session_impl_t {
   struct midi_event_t {
-    uint16_t size = 0;
-    std::array<uint8_t, engine_t::max_midi_event_size> data{};
+    uint32_t size = 0;
+    uint32_t large_slot = kNoLargeSlot;
+    std::array<uint8_t, engine_t::inline_midi_event_size> data{};
+  };
+  struct large_slot_t {
+    std::vector<uint8_t> data;
   };
 
   engine_manager_t *manager = nullptr;
 
   // Lock-free SPSC rings. Outgoing is audio -> worker; incoming is worker ->
-  // audio.
+  // audio. Small events live inline in the ring; larger events (SysEx up to
+  // 4 MiB) use a small FIFO of preallocated sequence slots referenced by
+  // `large_slot`. The large slots are recycled in the same order as their
+  // descriptors, so producer and consumer each need only one atomic index.
   std::array<midi_event_t, kRingCapacity> ring{};
   alignas(64) std::atomic<uint32_t> ring_head{0}; // producer writes
   alignas(64) std::atomic<uint32_t> ring_tail{0}; // consumer reads
+  std::array<large_slot_t, kLargeMidiSlots> outgoing_large{};
+  alignas(64) std::atomic<uint32_t> outgoing_large_head{0}; // producer writes
+  alignas(64) std::atomic<uint32_t> outgoing_large_tail{0}; // consumer reads
+
   std::array<midi_event_t, kRingCapacity> incoming_ring{};
   alignas(64) std::atomic<uint32_t> incoming_head{0}; // worker writes
   alignas(64) std::atomic<uint32_t> incoming_tail{0}; // audio reads
+  std::array<large_slot_t, kLargeMidiSlots> incoming_large{};
+  alignas(64) std::atomic<uint32_t> incoming_large_head{0}; // worker writes
+  alignas(64) std::atomic<uint32_t> incoming_large_tail{0}; // audio reads
+  midi_event_t pending_incoming{};
+  bool has_pending_incoming = false;
 
   std::atomic<uint64_t> events_queued{0};
   std::atomic<uint64_t> events_processed{0};
@@ -169,8 +242,13 @@ struct session_impl_t {
   void reset_queues() {
     ring_head.store(0, std::memory_order_relaxed);
     ring_tail.store(0, std::memory_order_relaxed);
+    outgoing_large_head.store(0, std::memory_order_relaxed);
+    outgoing_large_tail.store(0, std::memory_order_relaxed);
     incoming_head.store(0, std::memory_order_relaxed);
     incoming_tail.store(0, std::memory_order_relaxed);
+    incoming_large_head.store(0, std::memory_order_relaxed);
+    incoming_large_tail.store(0, std::memory_order_relaxed);
+    has_pending_incoming = false;
   }
 
   bool push_midi(const uint8_t *data, size_t size) {
@@ -187,9 +265,29 @@ struct session_impl_t {
       tx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
+    uint32_t large_slot = kNoLargeSlot;
+    if (size > engine_t::inline_midi_event_size) {
+      const auto lhead = outgoing_large_head.load(std::memory_order_relaxed);
+      const auto lnext = (lhead + 1) % kLargeMidiSlots;
+      if (lnext == outgoing_large_tail.load(std::memory_order_acquire)) {
+        tx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
+        return false;
+      }
+      try {
+        outgoing_large[lhead].data.assign(data, data + size);
+      } catch (const std::exception &) {
+        tx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
+        return false;
+      }
+      large_slot = lhead;
+      outgoing_large_head.store(lnext, std::memory_order_release);
+    }
     auto &event = ring[head];
-    event.size = static_cast<uint16_t>(size);
-    std::memcpy(event.data.data(), data, size);
+    event.size = static_cast<uint32_t>(size);
+    event.large_slot = large_slot;
+    if (large_slot == kNoLargeSlot) {
+      std::memcpy(event.data.data(), data, size);
+    }
     ring_head.store(next, std::memory_order_release);
     events_queued.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -203,6 +301,13 @@ struct session_impl_t {
     out = ring[tail];
     ring_tail.store((tail + 1) % kRingCapacity, std::memory_order_release);
     return true;
+  }
+
+  void release_outgoing_event(const midi_event_t &event) {
+    if (event.large_slot != kNoLargeSlot) {
+      outgoing_large_tail.store((event.large_slot + 1) % kLargeMidiSlots,
+                                std::memory_order_release);
+    }
   }
 
   void push_received_midi(const uint8_t *data, size_t size) {
@@ -219,20 +324,70 @@ struct session_impl_t {
       rx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
       return;
     }
+    uint32_t large_slot = kNoLargeSlot;
+    if (size > engine_t::inline_midi_event_size) {
+      const auto lhead = incoming_large_head.load(std::memory_order_relaxed);
+      const auto lnext = (lhead + 1) % kLargeMidiSlots;
+      if (lnext == incoming_large_tail.load(std::memory_order_acquire)) {
+        rx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      try {
+        incoming_large[lhead].data.assign(data, data + size);
+      } catch (const std::exception &) {
+        rx_dropped_queue_full.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      large_slot = lhead;
+      incoming_large_head.store(lnext, std::memory_order_release);
+    }
     auto &event = incoming_ring[head];
-    event.size = static_cast<uint16_t>(size);
-    std::memcpy(event.data.data(), data, size);
+    event.size = static_cast<uint32_t>(size);
+    event.large_slot = large_slot;
+    if (large_slot == kNoLargeSlot) {
+      std::memcpy(event.data.data(), data, size);
+    }
     incoming_head.store(next, std::memory_order_release);
     rx_midi_events.fetch_add(1, std::memory_order_relaxed);
   }
 
-  bool pop_received_midi(midi_event_t &out) {
+  bool pop_received_event(midi_event_t &out) {
     auto tail = incoming_tail.load(std::memory_order_relaxed);
     if (tail == incoming_head.load(std::memory_order_acquire)) {
       return false;
     }
     out = incoming_ring[tail];
     incoming_tail.store((tail + 1) % kRingCapacity, std::memory_order_release);
+    return true;
+  }
+
+  void release_pending_incoming() {
+    if (has_pending_incoming) {
+      if (pending_incoming.large_slot != kNoLargeSlot) {
+        incoming_large_tail.store((pending_incoming.large_slot + 1) %
+                                      kLargeMidiSlots,
+                                  std::memory_order_release);
+      }
+      has_pending_incoming = false;
+    }
+  }
+
+  bool pop_received_midi(const uint8_t *&data, size_t &size) {
+    release_pending_incoming();
+    midi_event_t event;
+    if (!pop_received_event(event)) {
+      data = nullptr;
+      size = 0;
+      return false;
+    }
+    pending_incoming = event;
+    has_pending_incoming = true;
+    if (event.large_slot == kNoLargeSlot) {
+      data = pending_incoming.data.data();
+    } else {
+      data = incoming_large[event.large_slot].data.data();
+    }
+    size = event.size;
     return true;
   }
 
@@ -247,7 +402,7 @@ struct session_impl_t {
 struct engine_manager_t {
   mutable std::mutex lifecycle_mutex;
   std::thread thread;
-  int wake_fd = -1;
+  std::atomic<int> wake_fd{-1};
   rtpmidid::poller_t::listener_t wake_listener;
   rtpmidid::poller_t::timer_t tick_timer;
 
@@ -258,6 +413,7 @@ struct engine_manager_t {
   std::mutex ready_mutex;
   std::condition_variable ready_cv;
   bool ready = false;
+  bool ready_ok = false;
 
   std::mutex sessions_mutex;
   std::vector<std::shared_ptr<session_impl_t>> sessions;
@@ -298,15 +454,20 @@ void session_impl_t::drain_ring() {
     events_processed.fetch_add(1, std::memory_order_relaxed);
     if (!client || !client->peer.is_connected()) {
       tx_no_peer.fetch_add(1, std::memory_order_relaxed);
+      release_outgoing_event(event);
       continue;
     }
     try {
-      rtpmidid::io_bytes_reader reader(event.data.data(), event.size);
+      const uint8_t *data = event.large_slot == kNoLargeSlot
+                                ? event.data.data()
+                                : outgoing_large[event.large_slot].data.data();
+      rtpmidid::io_bytes_reader reader(const_cast<uint8_t *>(data), event.size);
       client->peer.send_midi(reader, rtpmidid::now_local());
     } catch (const std::exception &e) {
       WARNING_RATE_LIMIT(5, "Could not send MIDI to RTP-MIDI peer: {}",
                          e.what());
     }
+    release_outgoing_event(event);
   }
 }
 
@@ -402,6 +563,8 @@ void session_impl_t::publish_snapshot() {
     snap.journal_pending = peer.recovery_journal.sender_pending_commands();
     snap.sender_caught_up = peer.recovery_journal.sender_is_caught_up();
   } else {
+    snap.error = last_error;
+    snap.retries = retries;
     snap.connection = snap.has_target ? snapshot_t::connection_e::connecting
                                       : snapshot_t::connection_e::disconnected;
   }
@@ -480,6 +643,23 @@ void session_impl_t::publish_snapshot() {
 void session_impl_t::teardown_client() {
   applied_target.reset();
   applied_candidates.clear();
+  if (client) {
+    // Silence notes still sounding on the host (received via the journal's
+    // session_end) while the midi_event subscriber is still connected. The
+    // rtpclient destructor only sends BY and does not emit session_end.
+    try {
+      client->peer.disconnect();
+    } catch (const std::exception &e) {
+      WARNING_RATE_LIMIT(5, "Could not send goodbye to RTP-MIDI peer: {}",
+                         e.what());
+      try {
+        client->peer.reset();
+      } catch (...) {
+      }
+    } catch (...) {
+      client->peer.reset();
+    }
+  }
   client_status_conn.disconnect();
   client_ck_conn.disconnect();
   client_sent_conn.disconnect();
@@ -500,6 +680,8 @@ void session_impl_t::apply_desired_target() {
       applied_target.reset();
       INFO("RTP-MIDI bridge: no active peer");
     }
+    last_error.clear();
+    retries = 0;
     return;
   }
 
@@ -514,9 +696,11 @@ void session_impl_t::apply_desired_target() {
       }
     }
     if (matches.empty()) {
-      if (applied_target && applied_target->name != resolved.name) {
+      if (applied_target) {
         teardown_client();
+        INFO("RTP-MIDI bridge: waiting for endpoint \"{}\"", resolved.name);
       }
+      last_error = "connecting: waiting for endpoint discovery";
       return;
     }
     // Prefer IPv4 candidates first; try every resolved address/interface so
@@ -555,7 +739,7 @@ void session_impl_t::apply_desired_target() {
     return;
   }
   try {
-    client = std::make_unique<rtpmidid::rtpclient_t>("CLAP MIDI Bridge");
+    client = std::make_unique<rtpmidid::rtpclient_t>("rtpmidid bridge");
     last_error.clear();
     last_attempt_phase.clear();
     retries = 0;
@@ -595,6 +779,7 @@ void session_impl_t::apply_desired_target() {
     }
     client->add_server_addresses(addresses);
   } catch (const std::exception &e) {
+    last_error = std::string("could not create client: ") + e.what();
     ERROR("RTP-MIDI bridge: could not create client for {}:{}: {}",
           resolved.host, resolved.port, e.what());
     teardown_client();
@@ -618,7 +803,13 @@ engine_manager_t::engine_manager_t() {
   sessions.push_back(default_session);
 }
 
-engine_manager_t::~engine_manager_t() { stop(); }
+engine_manager_t::~engine_manager_t() {
+  stop();
+  const int fd = wake_fd.exchange(-1, std::memory_order_acq_rel);
+  if (fd >= 0) {
+    ::close(fd);
+  }
+}
 
 void engine_manager_t::process_sessions(bool drain) {
   std::vector<std::shared_ptr<session_impl_t>> current;
@@ -704,60 +895,96 @@ void engine_manager_t::on_removed(const std::string &name,
 
 void engine_manager_t::schedule_tick() {
   tick_timer = rtpmidid::poller.add_timer_event(kTickPeriod, [this]() {
-    process_sessions(true);
+    try {
+      process_sessions(true);
+    } catch (const std::exception &e) {
+      ERROR("RTP-MIDI bridge: tick failed: {}", e.what());
+    } catch (...) {
+      ERROR("RTP-MIDI bridge: tick failed with unknown error");
+    }
     if (!stop_requested.load(std::memory_order_relaxed)) {
-      schedule_tick();
+      try {
+        schedule_tick();
+      } catch (const std::exception &e) {
+        ERROR("RTP-MIDI bridge: could not reschedule tick: {}", e.what());
+      }
     }
   });
 }
 
 void engine_manager_t::handle_wake() {
-  uint64_t value = 0;
-  while (::read(wake_fd, &value, sizeof(value)) == sizeof(value)) {
+  const int fd = wake_fd.load(std::memory_order_acquire);
+  if (fd < 0) {
+    return;
   }
-  process_sessions(true);
+  uint64_t value = 0;
+  while (::read(fd, &value, sizeof(value)) == sizeof(value)) {
+  }
+  try {
+    process_sessions(true);
+  } catch (const std::exception &e) {
+    ERROR("RTP-MIDI bridge: wake handling failed: {}", e.what());
+  } catch (...) {
+    ERROR("RTP-MIDI bridge: wake handling failed with unknown error");
+  }
 }
 
 void engine_manager_t::worker_main() {
-  wake_listener =
-      rtpmidid::poller.add_fd_in(wake_fd, [this](int) { handle_wake(); });
+  bool ok = false;
+  try {
+    const int fd = wake_fd.load(std::memory_order_acquire);
+    wake_listener =
+        rtpmidid::poller.add_fd_in(fd, [this](int) { handle_wake(); });
 
-  if (discovery_enabled.load(std::memory_order_relaxed)) {
-    // A fresh Avahi client will re-announce every service. Drop the old list
-    // so names cannot resolve to stale addresses from a previous engine run.
-    discovered.clear();
-    try {
-      mdns = std::make_unique<rtpmidid::mdns_rtpmidi_t>();
-      mdns->address_from_mdns = true;
-      discover_conn = mdns->discover_event.connect(
-          [this](const std::string &name, const std::string &address,
-                 const std::string &port) {
-            on_discovered(name, address, port);
-          });
-      remove_conn = mdns->remove_event.connect(
-          [this](const std::string &name, const std::string &address,
-                 const std::string &port) { on_removed(name, address, port); });
-    } catch (const std::exception &e) {
-      ERROR("RTP-MIDI bridge: mDNS discovery unavailable: {}", e.what());
-      mdns.reset();
+    if (discovery_enabled.load(std::memory_order_relaxed)) {
+      // A fresh Avahi client will re-announce every service. Drop the old list
+      // so names cannot resolve to stale addresses from a previous engine run.
+      discovered.clear();
+      try {
+        mdns = std::make_unique<rtpmidid::mdns_rtpmidi_t>();
+        mdns->address_from_mdns = true;
+        discover_conn = mdns->discover_event.connect(
+            [this](const std::string &name, const std::string &address,
+                   const std::string &port) {
+              on_discovered(name, address, port);
+            });
+        remove_conn = mdns->remove_event.connect(
+            [this](const std::string &name, const std::string &address,
+                   const std::string &port) {
+              on_removed(name, address, port);
+            });
+      } catch (const std::exception &e) {
+        ERROR("RTP-MIDI bridge: mDNS discovery unavailable: {}", e.what());
+        mdns.reset();
+      }
     }
+
+    process_sessions(true);
+    schedule_tick();
+    running.store(true, std::memory_order_release);
+    ok = true;
+  } catch (const std::exception &e) {
+    ERROR("RTP-MIDI bridge: worker startup failed: {}", e.what());
+  } catch (...) {
+    ERROR("RTP-MIDI bridge: worker startup failed with unknown error");
   }
 
-  process_sessions(true);
-  schedule_tick();
-
-  running.store(true, std::memory_order_release);
   {
     std::lock_guard<std::mutex> lock(ready_mutex);
+    ready_ok = ok;
     ready = true;
   }
   ready_cv.notify_all();
 
-  while (!stop_requested.load(std::memory_order_acquire)) {
-    try {
-      rtpmidid::poller.wait();
-    } catch (const std::exception &e) {
-      ERROR("RTP-MIDI bridge: poller error: {}", e.what());
+  if (ok) {
+    while (!stop_requested.load(std::memory_order_acquire)) {
+      try {
+        rtpmidid::poller.wait();
+      } catch (const std::exception &e) {
+        ERROR("RTP-MIDI bridge: poller error: {}", e.what());
+      } catch (...) {
+        ERROR("RTP-MIDI bridge: poller unknown error");
+      }
     }
   }
 
@@ -766,6 +993,9 @@ void engine_manager_t::worker_main() {
     std::lock_guard<std::mutex> lock(sessions_mutex);
     for (auto &session : sessions) {
       session->teardown_client();
+      if (session->close_requested.load(std::memory_order_acquire)) {
+        session->closed.store(true, std::memory_order_release);
+      }
     }
     sessions.erase(
         std::remove_if(sessions.begin(), sessions.end(),
@@ -782,10 +1012,6 @@ void engine_manager_t::worker_main() {
   discovered.clear();
   wake_listener.stop();
   running.store(false, std::memory_order_release);
-  {
-    std::lock_guard<std::mutex> lock(ready_mutex);
-    ready = false;
-  }
 }
 
 bool engine_manager_t::start() {
@@ -793,13 +1019,23 @@ bool engine_manager_t::start() {
   if (thread.joinable() || running.load()) {
     return true;
   }
-  const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  int fd = wake_fd.load(std::memory_order_acquire);
   if (fd < 0) {
-    ERROR("RTP-MIDI bridge: could not create wake eventfd: {}",
-          strerror(errno));
-    return false;
+    fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (fd < 0) {
+      ERROR("RTP-MIDI bridge: could not create wake eventfd: {}",
+            strerror(errno));
+      return false;
+    }
+    wake_fd.store(fd, std::memory_order_release);
+  } else {
+    // Drop any wakeup left over from a previous run before starting the
+    // worker; the fd is kept open across stop/start so writers never race
+    // with close().
+    uint64_t value = 0;
+    while (::read(fd, &value, sizeof(value)) == sizeof(value)) {
+    }
   }
-  wake_fd = fd;
   stop_requested.store(false, std::memory_order_release);
   {
     std::lock_guard<std::mutex> sessions_lock(sessions_mutex);
@@ -810,20 +1046,28 @@ bool engine_manager_t::start() {
   {
     std::lock_guard<std::mutex> ready_lock(ready_mutex);
     ready = false;
+    ready_ok = false;
   }
 
   try {
     thread = std::thread([this]() { worker_main(); });
   } catch (const std::exception &e) {
     ERROR("RTP-MIDI bridge: could not start worker thread: {}", e.what());
-    ::close(wake_fd);
-    wake_fd = -1;
     return false;
   }
 
+  bool ok = false;
   {
     std::unique_lock<std::mutex> ready_lock(ready_mutex);
     ready_cv.wait(ready_lock, [this]() { return ready; });
+    ok = ready_ok;
+  }
+  if (!ok) {
+    if (thread.joinable()) {
+      thread.join();
+    }
+    running.store(false, std::memory_order_release);
+    return false;
   }
   return true;
 }
@@ -837,11 +1081,24 @@ void engine_manager_t::stop() {
   write_eventfd(wake_fd);
   thread.join();
   stop_requested.store(false, std::memory_order_release);
-  if (wake_fd >= 0) {
-    ::close(wake_fd);
-    wake_fd = -1;
-  }
   running.store(false, std::memory_order_release);
+  // close_session() may have raced with the worker's final sweep: finalize
+  // any session that asked to close while the worker was exiting.
+  {
+    std::lock_guard<std::mutex> sessions_lock(sessions_mutex);
+    for (auto &session : sessions) {
+      if (session->close_requested.load(std::memory_order_acquire)) {
+        session->teardown_client();
+        session->closed.store(true, std::memory_order_release);
+      }
+    }
+    sessions.erase(
+        std::remove_if(sessions.begin(), sessions.end(),
+                       [](const std::shared_ptr<session_impl_t> &session) {
+                         return session->closed.load(std::memory_order_acquire);
+                       }),
+        sessions.end());
+  }
 }
 
 std::shared_ptr<session_t> engine_manager_t::create_session() {
@@ -868,10 +1125,10 @@ void engine_manager_t::close_session(std::shared_ptr<session_t> &session) {
     write_eventfd(wake_fd);
     return;
   }
+  std::lock_guard<std::mutex> lock(sessions_mutex);
   impl->close_requested.store(true, std::memory_order_release);
   impl->teardown_client();
   impl->closed.store(true, std::memory_order_release);
-  std::lock_guard<std::mutex> lock(sessions_mutex);
   sessions.erase(
       std::remove_if(sessions.begin(), sessions.end(),
                      [&](const std::shared_ptr<session_impl_t> &other) {
@@ -961,19 +1218,13 @@ param_values_t session_t::param_values() const {
   return values;
 }
 
-bool session_t::pop_received_midi(uint8_t *data, size_t max_size,
-                                  size_t &size_out) {
-  if (!impl_ || !data || max_size == 0) {
+bool session_t::pop_received_midi(const uint8_t *&data, size_t &size) {
+  if (!impl_) {
+    data = nullptr;
+    size = 0;
     return false;
   }
-  session_impl_t::midi_event_t event;
-  if (!impl_->pop_received_midi(event)) {
-    return false;
-  }
-  size_t copy = std::min<size_t>(event.size, max_size);
-  std::memcpy(data, event.data.data(), copy);
-  size_out = copy;
-  return true;
+  return impl_->pop_received_midi(data, size);
 }
 
 engine_t::engine_t() : impl_(std::make_unique<impl_t>()) {}
@@ -1023,10 +1274,8 @@ param_values_t engine_t::param_values() const {
   return session_t(impl_->default_session).param_values();
 }
 
-bool engine_t::pop_received_midi(uint8_t *data, size_t max_size,
-                                 size_t &size_out) {
-  return session_t(impl_->default_session)
-      .pop_received_midi(data, max_size, size_out);
+bool engine_t::pop_received_midi(const uint8_t *&data, size_t &size) {
+  return session_t(impl_->default_session).pop_received_midi(data, size);
 }
 
 std::shared_ptr<session_t> engine_t::create_session() {

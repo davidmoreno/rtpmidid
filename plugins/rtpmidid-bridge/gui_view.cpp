@@ -310,42 +310,42 @@ void gui_view_t::draw_discovery_unavailable(const rect_t &content) {
                    std::max(40.0, content.height - 8.0)};
   canvas_.fill_rect(box, kErrorBg);
   canvas_.stroke_rect(box, kDanger, 2.0);
-  double ty = box.y + 18.0;
+  double ty = box.y + 16.0;
   const double tx = box.x + 10.0;
-  canvas_.draw_text(tx, ty, "mDNS DISCOVERY UNAVAILABLE (FLATPAK SANDBOX)", 9.5,
+  canvas_.draw_text(tx, ty, "mDNS DISCOVERY UNAVAILABLE (FLATPAK SANDBOX)", 9.0,
                     true, kDanger);
-  ty += 15.0;
+  ty += 13.0;
   canvas_.draw_text(
       tx, ty, "Bitwig's Flatpak sandbox has no access to the system D-Bus.",
-      9.0, false, kInk);
-  ty += 13.0;
+      8.5, false, kInk);
+  ty += 11.0;
   canvas_.draw_text(
       tx, ty, "Avahi uses the system D-Bus to discover RTP-MIDI endpoints,",
-      9.0, false, kInk);
-  ty += 13.0;
+      8.5, false, kInk);
+  ty += 11.0;
   canvas_.draw_text(tx, ty,
                     "so discovery cannot work until the permission is granted.",
-                    9.0, false, kInk);
-  ty += 17.0;
-  canvas_.draw_text(tx, ty, "Run this on the host, then restart Bitwig:", 9.0,
+                    8.5, false, kInk);
+  ty += 14.0;
+  canvas_.draw_text(tx, ty, "Run this on the host, then restart Bitwig:", 8.5,
                     true, kAccent2);
-  ty += 8.0;
+  ty += 5.0;
   draw_flatpak_command(box, tx, ty);
-  ty += 45.0;
+  ty += 35.0;
   canvas_.draw_text(tx, ty,
-                    "Manual host:port entry below still works without it.", 9.0,
+                    "Manual host:port entry below still works without it.", 8.5,
                     false, kMuted);
 }
 
 void gui_view_t::draw_flatpak_command(const rect_t &box, double x, double y) {
-  const rect_t command_box{x, y, std::max(20.0, box.width - 20.0), 34.0};
+  const rect_t command_box{x, y, std::max(20.0, box.width - 20.0), 30.0};
   canvas_.fill_rect(command_box, kBg);
   canvas_.stroke_rect(command_box, kLine);
-  canvas_.draw_text(command_box.x + 6.0, y + 13.0,
-                    "flatpak override --user --system-talk-name=", 8.5, false,
+  canvas_.draw_text(command_box.x + 6.0, y + 12.0,
+                    "flatpak override --user --system-talk-name=", 8.0, false,
                     kAccent2);
-  canvas_.draw_text(command_box.x + 6.0, y + 26.0,
-                    "  org.freedesktop.Avahi com.bitwig.BitwigStudio", 8.5,
+  canvas_.draw_text(command_box.x + 6.0, y + 24.0,
+                    "  org.freedesktop.Avahi com.bitwig.BitwigStudio", 8.0,
                     false, kAccent2);
 }
 

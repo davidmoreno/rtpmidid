@@ -36,20 +36,6 @@
 using namespace rtpmidid::bridge;
 
 namespace {
-std::optional<endpoint_t> parse_host_port(const std::string &value) {
-  if (value.empty()) {
-    return std::nullopt;
-  }
-  auto colon = value.rfind(':');
-  if (colon == std::string::npos) {
-    return endpoint_t{"", value, "5004"};
-  }
-  if (colon == 0 || colon + 1 >= value.size()) {
-    return std::nullopt;
-  }
-  return endpoint_t{"", value.substr(0, colon), value.substr(colon + 1)};
-}
-
 void print_help() {
   std::cout
       << "Usage: rtpmidid-bridge-cli [options]\n"
@@ -304,7 +290,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  std::cout << "RTP-MIDI CLAP headless engine. Type 'help' for commands.\n";
+  std::cout << "RTP-MIDI bridge headless engine. Type 'help' for commands.\n";
   if (peer) {
     std::cout << "Active peer: " << peer->host << ":" << peer->port << "\n";
   }

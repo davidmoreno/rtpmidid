@@ -46,6 +46,10 @@ struct discovered_endpoint_t {
   int port = 5004;
 };
 
+/// Parse HOST, HOST:PORT or [IPv6]:PORT. The default port is 5004. Returns
+/// nullopt for malformed values or a port outside 1..65535.
+std::optional<endpoint_t> parse_host_port(const std::string &value);
+
 /// A point-in-time view of the engine. Updated by the worker thread and copied
 /// under a lock for the CLI / GUI / diagnostics.
 struct snapshot_t {
@@ -144,7 +148,9 @@ public:
   std::optional<endpoint_t> target() const;
   snapshot_t snapshot() const;
   param_values_t param_values() const;
-  bool pop_received_midi(uint8_t *data, size_t max_size, size_t &size_out);
+  /// Returns a view of the next received MIDI command. The pointer stays
+  /// valid until the next pop_received_midi() call (or session close).
+  bool pop_received_midi(const uint8_t *&data, size_t &size);
 
 private:
   friend class engine_t;
@@ -166,7 +172,11 @@ private:
  */
 class engine_t {
 public:
-  static constexpr size_t max_midi_event_size = 256;
+  /// Events up to this size use a small inline ring; larger ones (up to
+  /// max_midi_event_size, matching rtppeer_t's 4 MiB SysEx limit) use
+  /// the per-session large-message slots.
+  static constexpr size_t inline_midi_event_size = 256;
+  static constexpr size_t max_midi_event_size = 4 * 1024 * 1024;
 
   engine_t();
   ~engine_t();
@@ -182,9 +192,9 @@ public:
   void stop();
   bool is_running() const;
 
-  /// Audio-thread safe. Copies up to max_midi_event_size bytes into the
-  /// lock-free queue and wakes the worker. Returns false if not running or the
-  /// queue is full (the event is dropped and counted).
+  /// Audio-thread safe. Copies up to max_midi_event_size bytes (4 MiB) into
+  /// the lock-free queue and wakes the worker. Returns false if not running,
+  /// too long, or the queue is full (the event is dropped and counted).
   bool send_midi(const uint8_t *data, size_t size);
 
   /// Thread-safe. Changes the single active RTP-MIDI peer. Applied on the
@@ -205,7 +215,9 @@ public:
   param_values_t param_values() const;
   /// Audio-thread safe. Drains one MIDI command received from the active
   /// RTP-MIDI peer. Returns false when the incoming queue is empty.
-  bool pop_received_midi(uint8_t *data, size_t max_size, size_t &size_out);
+  /// Returns a view of the next received MIDI command. The pointer stays
+  /// valid until the next pop_received_midi() call (or session close).
+  bool pop_received_midi(const uint8_t *&data, size_t &size);
 
   /// Create/close an independent plugin-instance session. close_session()
   /// must be called while the engine is running or stopped; the worker thread

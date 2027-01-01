@@ -151,6 +151,30 @@ struct gui_t::impl_t {
     return true;
   }
 
+  void destroy_window_resources() {
+    if (cr) {
+      cairo_destroy(cr);
+      cr = nullptr;
+    }
+    if (back_surface) {
+      cairo_surface_destroy(back_surface);
+      back_surface = nullptr;
+    }
+    if (window_cr) {
+      cairo_destroy(window_cr);
+      window_cr = nullptr;
+    }
+    if (surface) {
+      cairo_surface_destroy(surface);
+      surface = nullptr;
+    }
+    window = 0;
+    parent = 0;
+    parent_width = 0;
+    parent_height = 0;
+    shown = false;
+  }
+
   void handle_event(const XEvent &event) {
     switch (event.type) {
     case ConfigureNotify:
@@ -169,8 +193,13 @@ struct gui_t::impl_t {
       // which already update the size.
       break;
     case DestroyNotify:
-      if (event.xdestroywindow.window == parent) {
-        parent = 0;
+      if (event.xdestroywindow.window == parent ||
+          event.xdestroywindow.window == window) {
+        // The host destroy the embed window (or destroyed the child through
+        // its parent). Drop our drawable immediately: drawing to a destroyed
+        // Window raises BadDrawable, which Xlib's default handler turns into
+        // a host process exit.
+        destroy_window_resources();
       }
       break;
     case ButtonPress:
@@ -267,47 +296,44 @@ void gui_t::destroy() {
   if (!impl_) {
     return;
   }
-  if (impl_->cr) {
-    cairo_destroy(impl_->cr);
-    impl_->cr = nullptr;
-  }
-  if (impl_->back_surface) {
-    cairo_surface_destroy(impl_->back_surface);
-    impl_->back_surface = nullptr;
-  }
-  if (impl_->window_cr) {
-    cairo_destroy(impl_->window_cr);
-    impl_->window_cr = nullptr;
-  }
-  if (impl_->surface) {
-    cairo_surface_destroy(impl_->surface);
-    impl_->surface = nullptr;
-  }
   if (impl_->created) {
     impl_->persist_window_size();
   }
+  impl_->destroy_window_resources();
   if (impl_->display) {
     // Closing the display releases the child window created on it.
     XCloseDisplay(impl_->display);
     impl_->display = nullptr;
   }
-  impl_->window = 0;
-  impl_->parent = 0;
-  impl_->parent_width = 0;
-  impl_->parent_height = 0;
-  impl_->shown = false;
   impl_->created = false;
 }
 
 bool gui_t::set_parent(unsigned long x11_parent) {
-  if (!impl_->display || x11_parent == 0) {
+  if (!impl_->display) {
     return false;
   }
+  if (x11_parent == 0) {
+    // Unparent: release our child window; a later set_parent() can recreate
+    // it for a new host window.
+    impl_->destroy_window_resources();
+    return true;
+  }
   if (impl_->window != 0) {
+    if (impl_->parent == Window(x11_parent)) {
+      return true;
+    }
+    impl_->parent = Window(x11_parent);
+    impl_->parent_width = 0;
+    impl_->parent_height = 0;
+    XSelectInput(impl_->display, impl_->parent, StructureNotifyMask);
+    XReparentWindow(impl_->display, impl_->window, impl_->parent, 0, 0);
+    XFlush(impl_->display);
     return true;
   }
   const int screen = DefaultScreen(impl_->display);
   impl_->parent = Window(x11_parent);
+  impl_->parent_width = 0;
+  impl_->parent_height = 0;
   // Watch the host's embed window so we can follow a host that resizes it
   // directly (Bitwig) rather than driving the plugin resize API. This is
   // per-connection, so it does not disturb the host's own event mask.

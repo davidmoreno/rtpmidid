@@ -183,20 +183,6 @@ void release_engine() {
   }
 }
 
-std::optional<endpoint_t> parse_host_port(const std::string &value) {
-  if (value.empty()) {
-    return std::nullopt;
-  }
-  auto colon = value.rfind(':');
-  if (colon == std::string::npos) {
-    return endpoint_t{"", value, "5004"};
-  }
-  if (colon == 0 || colon + 1 >= value.size()) {
-    return std::nullopt;
-  }
-  return endpoint_t{"", value.substr(0, colon), value.substr(colon + 1)};
-}
-
 bool write_stream(const clap_ostream_t *stream, const std::string &data) {
   size_t offset = 0;
   while (offset < data.size()) {
@@ -315,6 +301,8 @@ public:
   std::string target_host;
   std::string target_port;
   uint64_t last_discovered_count = 0;
+  std::mutex pending_peer_mutex;
+  std::optional<endpoint_t> pending_manual_peer;
   double last_param_values[kParamCount];
 
   explicit rtpmidid_bridge_plugin_t(const clap_host_t *host_) : host(host_) {
@@ -410,6 +398,15 @@ public:
       return 2;
     default:
       return -1;
+    }
+  }
+
+  void remember_param_value(clap_id id, double value) {
+    for (uint32_t i = 0; i < kParamCount; i++) {
+      if (kParams[i].id == id) {
+        last_param_values[i] = value;
+        return;
+      }
     }
   }
 
@@ -560,14 +557,27 @@ public:
       if (!std::isnan(last) && last == value) {
         continue;
       }
-      last = value;
+
+      const bool writable =
+          desc.id == kParamChannel || behavior_index_for_param(desc.id) >= 0;
+      const bool gesture = writable && !std::isnan(last) && last != value;
+      if (gesture) {
+        clap_event_param_gesture_t begin{};
+        begin.header.size = sizeof(begin);
+        begin.header.time = 0;
+        begin.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        begin.header.type = CLAP_EVENT_PARAM_GESTURE_BEGIN;
+        begin.param_id = desc.id;
+        out_events->try_push(out_events, &begin.header);
+      }
 
       clap_event_param_value_t event{};
       event.header.size = sizeof(event);
       event.header.time = 0;
       event.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
       event.header.type = CLAP_EVENT_PARAM_VALUE;
-      event.header.flags = CLAP_EVENT_DONT_RECORD;
+      event.header.flags =
+          (desc.flags & CLAP_PARAM_IS_READONLY) ? CLAP_EVENT_DONT_RECORD : 0;
       event.param_id = desc.id;
       event.cookie = nullptr;
       event.note_id = -1;
@@ -575,7 +585,18 @@ public:
       event.channel = -1;
       event.key = -1;
       event.value = value;
-      out_events->try_push(out_events, &event.header);
+      if (out_events->try_push(out_events, &event.header)) {
+        last = value;
+      }
+      if (gesture) {
+        clap_event_param_gesture_t end{};
+        end.header.size = sizeof(end);
+        end.header.time = 0;
+        end.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        end.header.type = CLAP_EVENT_PARAM_GESTURE_END;
+        end.param_id = desc.id;
+        out_events->try_push(out_events, &end.header);
+      }
     }
   }
 
@@ -670,22 +691,40 @@ public:
     if (int behavior = behavior_index_for_param(event->param_id);
         behavior >= 0) {
       set_behavior(behavior, std::lround(event->value) != 0);
+      remember_param_value(event->param_id, get_behavior(behavior) ? 1.0 : 0.0);
       return;
     }
     if (event->param_id == kParamChannel) {
       set_output_channel(int(std::lround(event->value)));
+      remember_param_value(event->param_id, double(get_output_channel()));
       return;
     }
     if (event->param_id != kParamPeer) {
       return;
     }
     long selector = std::lround(event->value);
+    remember_param_value(event->param_id, double(selector));
     if (selector <= 0) {
       disconnect_peer();
       return;
     }
     if (selector >= 256) {
-      return; // manual target: configured through state/CLI/env
+      // Manual target: text_to_value() stored the parsed host:port and the
+      // host is now applying value 256; otherwise it comes from state/env.
+      std::optional<endpoint_t> pending;
+      {
+        std::lock_guard<std::mutex> lock(pending_peer_mutex);
+        pending = pending_manual_peer;
+        pending_manual_peer.reset();
+      }
+      if (pending) {
+        if (!pending->name.empty()) {
+          connect_to(pending->name, "", "");
+        } else {
+          connect_to("", pending->host, pending->port);
+        }
+      }
+      return;
     }
     auto snap = current_snapshot();
     size_t index = static_cast<size_t>(selector - 1);
@@ -779,11 +818,11 @@ public:
       return;
     }
     const bool source = get_behavior(1);
-    uint8_t buffer[engine_t::max_midi_event_size];
+    const uint8_t *data = nullptr;
     size_t size = 0;
-    while (session->pop_received_midi(buffer, sizeof(buffer), size)) {
+    while (session->pop_received_midi(data, size)) {
       if (source) {
-        emit_received_midi(out, buffer, size);
+        emit_received_midi(out, data, size);
       }
     }
   }
@@ -1089,8 +1128,10 @@ public:
   static bool gui_set_parent(const clap_plugin_t *plugin,
                              const clap_window_t *window) {
     auto *self = get(plugin);
-    if (!window || !window->api ||
-        std::strcmp(window->api, CLAP_WINDOW_API_X11) != 0) {
+    if (!window) {
+      return self->gui.set_parent(0);
+    }
+    if (!window->api || std::strcmp(window->api, CLAP_WINDOW_API_X11) != 0) {
       return false;
     }
     return self->gui.set_parent(window->x11);
@@ -1328,14 +1369,17 @@ public:
       return false;
     }
     if (param_id == kParamChannel) {
-      if (text.empty() || text == "as played" || text == "as-played" ||
-          text == "none") {
+      std::string lower = text;
+      std::transform(lower.begin(), lower.end(), lower.begin(),
+                     [](unsigned char c) { return char(std::tolower(c)); });
+      if (lower.empty() || lower == "as played" || lower == "as-played" ||
+          lower == "none") {
         *out_value = 0.0;
         return true;
       }
       char *end = nullptr;
-      unsigned long numeric = std::strtoul(text.c_str(), &end, 10);
-      if (end != text.c_str() && end && *end == '\0' && numeric <= 16) {
+      unsigned long numeric = std::strtoul(lower.c_str(), &end, 10);
+      if (end != lower.c_str() && end && *end == '\0' && numeric <= 16) {
         *out_value = double(numeric);
         return true;
       }
@@ -1343,7 +1387,6 @@ public:
     }
     if (text.empty() || text == "none") {
       *out_value = 0.0;
-      self->disconnect_peer();
       return true;
     }
     char *end = nullptr;
@@ -1352,11 +1395,37 @@ public:
       *out_value = double(numeric);
       return true;
     }
-    auto endpoint = parse_host_port(text);
+    std::string candidate = text;
+    std::string quoted_name;
+    if (candidate.rfind("manual ", 0) == 0) {
+      candidate = candidate.substr(7);
+    } else if (!candidate.empty() && candidate.front() == '"') {
+      const auto close = candidate.find('"', 1);
+      if (close == std::string::npos) {
+        return false;
+      }
+      quoted_name = candidate.substr(1, close - 1);
+      const auto space = candidate.find_first_not_of(" \t", close + 1);
+      candidate =
+          space == std::string::npos ? std::string() : candidate.substr(space);
+      if (candidate.empty() && !quoted_name.empty()) {
+        std::lock_guard<std::mutex> lock(self->pending_peer_mutex);
+        self->pending_manual_peer = endpoint_t{quoted_name, "", ""};
+        *out_value = 256.0;
+        return true;
+      }
+    }
+    auto endpoint = parse_host_port(candidate);
     if (!endpoint) {
       return false;
     }
-    self->connect_to("", endpoint->host, endpoint->port);
+    // Store the parsed target; the host will apply value 256 via a
+    // PARAM_VALUE event, which is where connect_to() happens.
+    {
+      std::lock_guard<std::mutex> lock(self->pending_peer_mutex);
+      self->pending_manual_peer =
+          endpoint_t{quoted_name, endpoint->host, endpoint->port};
+    }
     *out_value = 256.0;
     return true;
   }

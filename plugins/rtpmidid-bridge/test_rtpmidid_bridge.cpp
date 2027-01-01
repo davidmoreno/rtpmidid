@@ -23,16 +23,23 @@
 #include <X11/Xutil.h>
 #include <clap/clap.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <memory>
+#include <mutex>
 #include <poll.h>
 #include <thread>
 #include <vector>
 
+#include <rtpmidid/iobytes.hpp>
 #include <rtpmidid/logger.hpp>
+#include <rtpmidid/poller.hpp>
+#include <rtpmidid/rtpserver.hpp>
 
 using namespace std::chrono_literals;
 using namespace rtpmidid::bridge;
@@ -61,6 +68,16 @@ void test_engine_starts_sends_and_restarts() {
   ASSERT_TRUE(wait_until([]() {
     auto snap = engine().snapshot();
     return snap.midi_events_processed >= 1 && snap.tx_no_peer >= 1;
+  }));
+
+  // The maximum accepted event is 4 MiB (the librtpmidid SysEx limit).
+  std::vector<uint8_t> max_sysex(engine_t::max_midi_event_size, 0x01);
+  max_sysex.front() = 0xF0;
+  max_sysex.back() = 0xF7;
+  ASSERT_TRUE(engine().send_midi(max_sysex.data(), max_sysex.size()));
+  ASSERT_TRUE(wait_until([]() {
+    auto snap = engine().snapshot();
+    return snap.midi_events_processed >= 2 && snap.tx_no_peer >= 2;
   }));
 
   std::vector<uint8_t> too_long(engine_t::max_midi_event_size + 1, 0x90);
@@ -105,6 +122,160 @@ void test_engine_starts_sends_and_restarts() {
   ASSERT_TRUE(engine().is_running());
   engine().stop();
   ASSERT_TRUE(!engine().is_running());
+}
+
+void test_parse_host_port() {
+  auto endpoint = parse_host_port("192.168.1.4");
+  ASSERT_TRUE(endpoint.has_value());
+  ASSERT_EQUAL(endpoint->host, std::string("192.168.1.4"));
+  ASSERT_EQUAL(endpoint->port, std::string("5004"));
+
+  endpoint = parse_host_port("  example.local:5005 \t");
+  ASSERT_TRUE(endpoint.has_value());
+  ASSERT_EQUAL(endpoint->host, std::string("example.local"));
+  ASSERT_EQUAL(endpoint->port, std::string("5005"));
+
+  endpoint = parse_host_port("[::1]:5006");
+  ASSERT_TRUE(endpoint.has_value());
+  ASSERT_EQUAL(endpoint->host, std::string("::1"));
+  ASSERT_EQUAL(endpoint->port, std::string("5006"));
+
+  endpoint = parse_host_port("[fe80::1]");
+  ASSERT_TRUE(endpoint.has_value());
+  ASSERT_EQUAL(endpoint->host, std::string("fe80::1"));
+  ASSERT_EQUAL(endpoint->port, std::string("5004"));
+
+  ASSERT_FALSE(parse_host_port("").has_value());
+  ASSERT_FALSE(parse_host_port("host:0").has_value());
+  ASSERT_FALSE(parse_host_port("host:65536").has_value());
+  ASSERT_FALSE(parse_host_port("host:not-a-port").has_value());
+  ASSERT_FALSE(parse_host_port("::1").has_value());
+}
+
+// End-to-end through a real local RTP-MIDI server: note + long SysEx in both
+// directions, and NoteOffs for sounding notes when the plugin drops the peer.
+void test_engine_roundtrip_teardown_and_sysex() {
+  rtpmidid::logger2.disable();
+  engine().set_discovery_enabled(false);
+
+  rtpmidid::rtpserver_t server("bridge-test", "0");
+  const int server_port = server.port();
+
+  std::mutex received_mutex;
+  std::vector<uint8_t> server_received;
+  auto server_midi_connection = server.midi_event.connect(
+      [&](const rtpmidid::io_bytes_reader &data, rtpmidid::local_time_t) {
+        std::lock_guard<std::mutex> lock(received_mutex);
+        server_received.insert(server_received.end(), data.start,
+                               data.start + data.size());
+      });
+
+  std::vector<uint8_t> server_sysex(4096, 0x11);
+  server_sysex.front() = 0xF0;
+  server_sysex.back() = 0xF7;
+  auto server_sysex_ptr = std::make_shared<std::vector<uint8_t>>(server_sysex);
+  std::atomic<bool> server_connected{false};
+  auto note_timer = std::make_shared<rtpmidid::poller_t::timer_t>();
+  auto sysex_timer = std::make_shared<rtpmidid::poller_t::timer_t>();
+  auto server_status_connection = server.status_change_event.connect(
+      [&](std::shared_ptr<rtpmidid::rtppeer_t> peer,
+          rtpmidid::rtppeer_t::status_e status) {
+        if (status != rtpmidid::rtppeer_t::status_e::CONNECTED ||
+            server_connected.exchange(true)) {
+          return;
+        }
+        *note_timer = rtpmidid::poller.add_timer_event(
+            std::chrono::milliseconds(100), [peer]() {
+              if (!peer->is_connected()) {
+                return;
+              }
+              uint8_t note_on[3] = {0x90, 60, 100};
+              rtpmidid::io_bytes_reader reader(note_on, sizeof(note_on));
+              peer->send_midi(reader, rtpmidid::now_local());
+            });
+        *sysex_timer = rtpmidid::poller.add_timer_event(
+            std::chrono::milliseconds(300), [peer, server_sysex_ptr]() {
+              if (!peer->is_connected()) {
+                return;
+              }
+              rtpmidid::io_bytes_reader reader(server_sysex_ptr->data(),
+                                               server_sysex_ptr->size());
+              peer->send_midi(reader, rtpmidid::now_local());
+            });
+      });
+
+  ASSERT_TRUE(engine().start());
+  auto session = engine().create_session();
+  ASSERT_TRUE(session != nullptr);
+  session->select_peer("127.0.0.1", std::to_string(server_port));
+  ASSERT_TRUE(wait_until(
+      [&]() {
+        return session->snapshot().connection ==
+                   snapshot_t::connection_e::connected &&
+               server_connected.load();
+      },
+      5000ms));
+
+  auto wait_for_incoming = [&](const std::vector<uint8_t> &expected) {
+    return wait_until(
+        [&]() {
+          const uint8_t *data = nullptr;
+          size_t size = 0;
+          while (session->pop_received_midi(data, size)) {
+            if (size == expected.size() &&
+                std::memcmp(data, expected.data(), size) == 0) {
+              return true;
+            }
+          }
+          return false;
+        },
+        5000ms);
+  };
+
+  const std::vector<uint8_t> expected_note_on = {0x90, 60, 100};
+  ASSERT_TRUE(wait_for_incoming(expected_note_on));
+  ASSERT_TRUE(wait_for_incoming(server_sysex));
+
+  // Plugin -> server: a short note and a long segmented SysEx.
+  const std::vector<uint8_t> plugin_note = {0x90, 64, 90};
+  ASSERT_TRUE(session->send_midi(plugin_note.data(), plugin_note.size()));
+  std::vector<uint8_t> plugin_sysex(4096, 0x22);
+  plugin_sysex.front() = 0xF0;
+  plugin_sysex.back() = 0xF7;
+  ASSERT_TRUE(session->send_midi(plugin_sysex.data(), plugin_sysex.size()));
+  ASSERT_TRUE(wait_until(
+      [&]() {
+        std::lock_guard<std::mutex> lock(received_mutex);
+        auto contains = [&](const std::vector<uint8_t> &needle) {
+          return std::search(server_received.begin(), server_received.end(),
+                             needle.begin(),
+                             needle.end()) != server_received.end();
+        };
+        return contains(plugin_note) && contains(plugin_sysex);
+      },
+      5000ms));
+
+  // Dropping the peer must silence the note the server was still holding on
+  // to on the plugin side (the recovery journal's session_end NoteOff).
+  session->clear_peer();
+  const std::vector<uint8_t> expected_note_off = {0x80, 60, 0};
+  ASSERT_TRUE(wait_until(
+      [&]() {
+        const uint8_t *data = nullptr;
+        size_t size = 0;
+        while (session->pop_received_midi(data, size)) {
+          if (size == expected_note_off.size() &&
+              std::memcmp(data, expected_note_off.data(), size) == 0) {
+            return true;
+          }
+        }
+        return false;
+      },
+      5000ms));
+
+  engine().close_session(session);
+  engine().stop();
+  ASSERT_FALSE(engine().is_running());
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +444,7 @@ void test_clap_plugin_dso(const char *plugin_path) {
   ASSERT_TRUE(audio->get(plugin, 0, true, &audio_info));
   ASSERT_EQUAL(audio_info.channel_count, 2U);
 
-  // Notes: one input port, no output port.
+  // Notes: one input port and one output port.
   auto *notes = static_cast<const clap_plugin_note_ports_t *>(
       plugin->get_extension(plugin, CLAP_EXT_NOTE_PORTS));
   ASSERT_TRUE(notes != nullptr);
@@ -454,6 +625,7 @@ void test_clap_plugin_dso(const char *plugin_path) {
       ASSERT_EQUAL(after_echo_height, 600U);
     }
     ASSERT_TRUE(gui->hide(plugin));
+    ASSERT_TRUE(gui->set_parent(plugin, nullptr));
     gui->destroy(plugin);
     if (!parent_destroyed) {
       XDestroyWindow(x_display, parent);
@@ -505,6 +677,10 @@ void test_clap_plugin_dso(const char *plugin_path) {
   ASSERT_TRUE(
       params->text_to_value(plugin, channel_info.id, "12", &channel_value));
   ASSERT_EQUAL(channel_value, 12.0);
+  double as_played = -1.0;
+  ASSERT_TRUE(
+      params->text_to_value(plugin, channel_info.id, "As played", &as_played));
+  ASSERT_EQUAL(as_played, 0.0);
 
   // Sink / Source / Thru behavior toggles.
   const char *behavior_names[3] = {"Sink", "Source", "Thru"};
@@ -655,7 +831,9 @@ void test_clap_plugin_dso(const char *plugin_path) {
 
 int main(int argc, char **argv) {
   test_case_t tests{
+      TEST(test_parse_host_port),
       TEST(test_engine_starts_sends_and_restarts),
+      TEST(test_engine_roundtrip_teardown_and_sysex),
   };
   const char *plugin_path = std::getenv("RTPMIDID_CLAP_PLUGIN");
   if (plugin_path && *plugin_path) {

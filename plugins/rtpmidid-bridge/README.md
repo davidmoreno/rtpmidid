@@ -11,6 +11,27 @@ The visual language follows the web control UI (`www/ui/style.css`): dark navy
 panels, orange accents, monospace uppercase labels, square corners and 1–2 px
 outlines.
 
+## Screenshots
+
+The screenshots below use **fake demo data** rendered from the plugin's own
+Cairo view code (`docs/images/clap-bridge/`); they do not represent a live
+network session.
+
+<img src="../../docs/images/clap-bridge/main-window.png" alt="rtpmidid bridge main window with discovered peers and connection status" width="520">
+
+*Connected to a discovered peer: status/latency/journal/MIDI counters,
+discovered endpoints, output channel, behavior toggles and manual peer entry.*
+
+<img src="../../docs/images/clap-bridge/help.png" alt="rtpmidid bridge help modal with Bitwig recording steps" width="520">
+
+*The built-in `?` help modal: recording emitted notes in Bitwig and notes for
+other CLAP hosts.*
+
+<img src="../../docs/images/clap-bridge/discovery-unavailable.png" alt="rtpmidid bridge showing mDNS discovery unavailable inside a Flatpak sandbox" width="520">
+
+*Flatpak discovery unavailable: the GUI explains the Avahi D-Bus permission
+and reminds that manual `host:port` entry still works.*
+
 ## What is implemented
 
 - `rtpmidid-bridge.clap`: a CLAP 1.2 module that presents itself as an
@@ -33,7 +54,7 @@ outlines.
 - Embedded X11/Cairo GUI (`clap.gui`): shows the build version
   (`RTPMIDID_VERSION`, compiled into the `.clap`) and a clickable GitHub project
   link (opens via `xdg-open`/`gio open`), plus:
-  - resizable window: the logical 540x560 layout is uniformly scaled to fit
+  - resizable window: the logical 540x584 layout is uniformly scaled to fit
     any host-provided size (letterboxed when the aspect ratio differs); the
     first open picks a readable size from the screen resolution/Xft DPI
     (capped to 85% of the screen), and later opens remember the last size
@@ -68,6 +89,55 @@ outlines.
   automatically when that endpoint is discovered again, even if its IP/port
   changed.
 - CLI harness for testing the engine without a DAW.
+
+## Using the plugin (GUI)
+
+1. Build and install the `.clap` into `~/.clap/` (see [Build](#build)):
+   `make clap-install`.
+2. In your host, scan for CLAP plugins and load **rtpmidid bridge** on a track.
+   Use it as an audio effect (it passes stereo audio through untouched) or as a
+   note effect.
+3. Open the plugin GUI. The top bar shows the connection state badge
+   (`DISCONNECTED`, `CONNECTING`, `CONNECTED` or `ERROR`), the compiled version
+   and the `?` help button.
+4. Choose a peer:
+   - **Discovered endpoints**: click a row in `RTP-MIDI ENDPOINTS`. The active
+     peer is highlighted. Use `UP`/`DOWN`, the scrollbar (click/drag), or the
+     mouse wheel to scroll the list.
+   - **Manual peer**: type `host:port` (or `host`, default port `5004`) in
+     `MANUAL PEER (HOST:PORT)` and press `Enter` or click `CONNECT`. IPv6
+     addresses use brackets, e.g. `[fe80::1]:5004`.
+   - **CLAP parameters**: the host's generic parameter list exposes the
+     writable `Peer` enum when the GUI is hidden, plus `Channel`, `Sink`,
+     `Source` and `Thru`.
+5. Watch the `CONNECTION // STATUS` panel for target, latency
+   (last/average/stddev), journal/loss/out-of-order/repair counters, MIDI
+   sent/received/dropped counters, feedback (`RS`) counts, and the TX/RX
+   activity lamps. `DISCONNECT` drops the active peer after sending a proper
+   RTP-MIDI goodbye and NoteOffs for sounding notes.
+6. Pick the output MIDI channel with `<`/`>`. `AS PLAYED` preserves the host
+   channel; `1..16` forces notes, poly pressure and channel MIDI messages onto
+   that channel (SysEx is unchanged). Click the channel value box to return to
+   `AS PLAYED`.
+7. Choose what the plugin does with `SINK`, `SOURCE` and `THRU` (all enabled by
+   default; see below). The same toggles are available as CLAP parameters.
+8. Save the host project/preset. The selected peer (by discovered name, or
+   manual `host`/`port`), output channel and behavior toggles are stored in the
+   plugin state; name-based targets reconnect when the endpoint is discovered
+   again even if its IP changes.
+
+The three behavior toggles are independent:
+
+- **Sink** — send host notes/MIDI to the active RTP-MIDI peer.
+- **Source** — emit MIDI received from the peer on the host's `Notes Out` port
+  (NoteOn/NoteOff become CLAP notes, poly pressure becomes a note expression,
+  CC/pitch/program/SysEx become raw MIDI/SysEx events).
+- **Thru** — pass host input events straight to `Notes Out` unchanged, so the
+  plugin can sit in the middle of a chain without breaking it.
+
+For recording/instrument routing see [Recording emitted notes in Bitwig
+Studio](#recording-emitted-notes-in-bitwig-studio) and [Other CLAP-compatible
+Linux hosts](#other-clap-compatible-linux-hosts).
 
 ## Build
 
@@ -206,10 +276,12 @@ before granting the Avahi permission.
 
 `engine.cpp` owns the worker thread:
 
-- The audio thread (`process()`) only converts CLAP events and pushes them into
-  a fixed-capacity lock-free SPSC ring (`512` events, `256` bytes each) and
-  writes to an `eventfd`. It never touches sockets, Avahi, mutexes, or
-  `librtpmidid` signals.
+- The audio thread (`process()`) converts CLAP events and pushes them into a
+  fixed-capacity lock-free SPSC ring (`512` inline slots of `256` bytes each,
+  plus a small pool of large-message slots for SysEx up to 4 MiB) and writes
+  to an `eventfd`. It never touches sockets, Avahi, or `librtpmidid` signals.
+  The `Peer` parameter path still takes the snapshot mutex to resolve a
+  discovered endpoint; deferring that to the worker is a known follow-up.
 - The worker thread runs `rtpmidid::poller` (the library's process-wide poller)
   and owns the `mdns_rtpmidi_t` and `rtpclient_t` objects, so all library
   signals and timers run on that thread.
@@ -220,19 +292,78 @@ before granting the Avahi permission.
   Cairo. X events are polled and the status is redrawn by the host timer
   (`clap.timer-support`, 50 ms); there is no plugin-owned UI thread.
 
-## Known limitations (spike scope)
+## Known limitations
 
 - Linux only (the library uses epoll + Avahi).
 - Multiple plugin instances in one process each get an independent RTP-MIDI
   session (own active peer, MIDI queues, stats and parameters), while sharing
   one poller thread and one mDNS discovery service.
 - GUI is X11-only and embedded (no floating window and no native Wayland); it
-  relies on the host implementing `clap.timer-support` (Bitwig does). It draws
-  with Cairo’s toy text API, so endpoint names are assumed Latin-1.
-- Long SysEx over the CLAP transport is limited to `engine_t::max_midi_event_size`
-  (256 bytes per event) and dropped/counted beyond that; a long SysEx needs
-  splitting or a larger queue in the follow-up.
+  relies on the host implementing `clap.timer-support` (Bitwig does). Without
+  that extension the GUI is drawn on show but never processes input or
+  redraws. It draws with Cairo’s toy text API, so endpoint names are assumed
+  Latin-1.
+- SysEx up to 4 MiB per event is supported in both directions (matching
+  `librtpmidid`'s `max_sysex_bytes`); larger events are dropped and counted.
+  Long messages use a small per-direction FIFO of large-message slots, so a
+  burst of more than four pending oversized events can also drop/count.
+- MIDI timing is block-quantized: CLAP input event `time` offsets and
+  `librtpmidid` `play_at` timestamps are not forwarded through the queues.
+  Incoming events are emitted at `time = 0` of the next `process()` call and
+  outgoing events are sent as soon as the worker drains them. Manual peer
+  entry supports IPv4/hostnames and bracketed IPv6 (`[::1]:5004`).
 - Sender-side loss cannot be observed directly: RTP-MIDI `'RS'` feedback only
   reports the highest received sequence number. `Lost packets` shows losses
   detected on the incoming stream; the sender side reports pending journal
   entries and guard packets instead.
+- The plugin embeds `rtpclient_t` directly as a lightweight DAW bridge: it does
+  not use the daemon's ALSA router, `midi_normalizer`, ini settings or playout
+  configuration, and uses librtpmidid's defaults (journaling on).
+
+## Pending points to fix
+
+Known follow-ups, roughly in priority order. Items marked *(deferred)* were
+intentionally left out of the latest round of fixes.
+
+- **Audio-thread real-time safety** *(deferred)*: `process()`/`params_flush()`
+  still resolve `Peer` parameter changes by calling `current_snapshot()`
+  (`snapshot_mutex` + vector/string copies) and `connect_to()`
+  (`target_mutex` + string writes) on the audio thread. Move this to a small
+  lock-free command to the worker thread so the audio thread never blocks or
+  allocates.
+- **`Peer` enum automation stability**: `Peer` values `1..N` index into the
+  sorted discovered list, so automation recorded before a discovery change can
+  point at a different endpoint. The 256th discovered endpoint also collides
+  with `256 = manual target`, and the host text rescan currently keys off the
+  discovered count rather than endpoint/order changes. Add a discovery revision
+  and rescan, and use stable IDs (or mark the parameter non-automatable).
+- **Split `clap_plugin.cpp`**: the 1,600-line file mixes CLAP callbacks,
+  parameter text/value handling, state persistence and MIDI translation;
+  splitting it into params/state/MIDI modules would make review and testing
+  easier.
+- **Large SysEx bursts**: long events use a 4-slot per-direction large-message
+  FIFO. A burst of more than four pending oversized events drops/counts. If
+  that becomes common, use a dynamically sized bounded queue or expose the
+  in-flight limit.
+- **GUI without `clap.timer-support`**: the embedded GUI only drains X events
+  and redraws from the host timer callback; without that extension it renders
+  once on show and is unresponsive. Either document it as a hard host
+  requirement up front or add a fallback event/redraw mechanism.
+- **GUI resize workaround**: `gui_t::set_size()` lets the last known parent
+  window size win over the host's requested size to support Bitwig's direct
+  parent resizing; review whether this heuristic should be narrower for other
+  hosts. `gui_set_scale()` currently returns `false` (physical-pixel X11).
+- **Sample-accurate timing**: CLAP input event `time` offsets and
+  `librtpmidid` `play_at` timestamps are not forwarded through the engine
+  queues (block-quantized MIDI). Propagating them would improve DAW recording
+  and playback alignment.
+- **CI/packaging verification**: the new `clap` CI job and the packaging
+  `Dockerfile.clap` build still need a real CI/packaging run on the target
+  architectures (`amd64`, `armhf`, `arm64`); the plugin tests are not yet run
+  under ASan/TSan/UBSan.
+- **Additional GUI/lifecycle tests**: add automated coverage for
+  `DestroyNotify` parent teardown, reparenting and the fake-discovery/`Peer`
+  rescan path; the current tests cover the loopback RTP-MIDI path, long SysEx,
+  teardown NoteOffs, state/params and `set_parent(nullptr)`.
+- **State escaping**: state save/load writes peer names verbatim; reject or
+  escape names containing newlines/`=` if an mDNS service name can carry them.
