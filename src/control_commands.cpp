@@ -436,10 +436,4 @@ api_result_t execute_control_call(control_socket_t &control,
   return std::visit(
       [](auto &&value) -> api_result_t { return std::move(value); }, result);
 }
-
-api_result_t run_control_command(control_socket_t &control,
-                                 const std::string &method,
-                                 std::string_view params_json) {
-  return execute_control_call(control, parse_control_call(method, params_json));
-}
 } // namespace rtpmididns

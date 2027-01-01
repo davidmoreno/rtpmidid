@@ -138,6 +138,9 @@ entry updated with the test/check that proves it.
 - **Fix:** make tests go through the real `httplib::Server` (as
   `test_web_http_routes_through_poller` already does) or factor one pure
   dispatch function shared by both. Remove `route()` once tests use HTTP.
+- **Progress:**
+  - [x] Removed `web_api_t::route()` and the route-only query-string JSON
+    helper; `test_web_routes` now drives the real HTTP server.
 - **Verified by:** `route()` gone; all web tests perform real HTTP requests.
 
 ### CQ-2: Remove file-scope globals / singleton server state

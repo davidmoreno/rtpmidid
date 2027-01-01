@@ -18,12 +18,16 @@
 
 #pragma once
 #include "aseq.hpp"
+#include "command_queue.hpp"
 #include "control_commands.hpp"
 #include "midirouter.hpp"
 #include "rtpmidid/poller.hpp"
 #include "rtpmidid/utils.hpp"
 #include "settings.hpp"
+#include <atomic>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace rtpmidid {
@@ -45,18 +49,30 @@ class control_socket_t {
 
   struct client_t {
     int fd = -1;
-    rtpmidid::poller_t::listener_t listener;
   };
 
+  using queue_t = command_queue_t<control_call_t, api_result_t>;
+
+  /// Dedicated control worker: socket I/O and JSON parsing happen here, while
+  /// stateful commands are executed on the poller thread through
+  /// command_queue_.
+  std::thread worker_;
+  int wake_fd = -1;
+  std::atomic<bool> stopping_{false};
+  std::unique_ptr<queue_t> command_queue_;
+
+  void run();
+  void wake();
+  void drain_wake();
+
 public:
-  int socket;
+  int socket = -1;
   /// Upper bound on concurrent control socket clients. Local misbehaving or
   /// abandoned clients cannot grow the daemon without limit; excess
   /// connections are closed immediately.
   size_t max_clients = 32;
   std::vector<client_t> clients;
-  rtpmidid::poller_t::listener_t connection_listener;
-  time_t start_time;
+  time_t start_time = 0;
   std::shared_ptr<midirouter_t> router = nullptr;
   std::shared_ptr<aseq_t> aseq = nullptr;
   std::shared_ptr<rtpmidid::mdns_rtpmidi_t> mdns = nullptr;
@@ -71,8 +87,12 @@ public:
   control_socket_t();
   ~control_socket_t() noexcept;
 
+  /// Run on the control worker thread.
   void connection_ready();
   void data_ready(int fd);
+  /// Handle one request from the control worker thread: parse and serialize
+  /// JSON here, and execute the typed command on the poller thread through
+  /// command_queue_.
   std::string parse_command(const std::string &command);
 };
 } // namespace rtpmididns

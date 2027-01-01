@@ -123,32 +123,6 @@ template <typename Map> std::string params_to_json(const Map &params) {
   return out;
 }
 
-std::string query_string_to_json(std::string_view query) {
-  std::string out = "{";
-  bool first = true;
-  size_t pos = 0;
-  while (pos <= query.size()) {
-    const size_t end = query.find('&', pos);
-    const auto part =
-        query.substr(pos, end == std::string_view::npos ? std::string_view::npos
-                                                        : end - pos);
-    const auto eq = part.find('=');
-    if (eq != std::string_view::npos) {
-      if (!first)
-        out += ',';
-      first = false;
-      json::quote_string(out, part.substr(0, eq));
-      out += ':';
-      json::quote_string(out, part.substr(eq + 1));
-    }
-    if (end == std::string_view::npos)
-      break;
-    pos = end + 1;
-  }
-  out += '}';
-  return out;
-}
-
 template <typename T>
 void set_json(httplib::Response &res, int status, const T &body) {
   res.status = status;
@@ -642,70 +616,6 @@ web_api_t::run_on_poller(request_t request,
     return result;
   }
   return command_queue_->send_and_wait(std::move(request), timeout);
-}
-
-std::string web_api_t::route(const std::string &method,
-                             const std::string &raw_path,
-                             const std::string &body) {
-  const auto question = raw_path.find('?');
-  const std::string path =
-      question == std::string::npos ? raw_path : raw_path.substr(0, question);
-  const std::string_view query =
-      question == std::string::npos
-          ? std::string_view{}
-          : std::string_view(raw_path).substr(question + 1);
-
-  auto serialize_error = [](const std::string &message) {
-    return json::serialize(error_result_t{message});
-  };
-
-  if (method == "GET" && path.rfind("/api/v1/health", 0) == 0)
-    return json::serialize(health_t{"ok", VERSION});
-
-  if (method == "GET" && path.rfind("/api/v1/peers", 0) == 0 &&
-      path.find("/api/v1/peers/") == std::string::npos) {
-    auto control = control_snapshot();
-    if (!control)
-      return serialize_error("control socket unavailable");
-    auto reply = run_on_poller([control]() -> web_reply_t {
-      return web_reply_t{200, web_body_t{control->router->status()}};
-    });
-    if (!reply.ok)
-      return serialize_error(reply.error.empty() ? "command queue error"
-                                                 : reply.error);
-    return json::serialize(reply.value.body);
-  }
-
-  if (const auto *command = find_command_for_path(path)) {
-    if (method != command->method)
-      return serialize_error("method not allowed");
-    auto control = control_snapshot();
-    if (!control)
-      return serialize_error("control socket unavailable");
-    try {
-      const std::string params_json =
-          method == "POST" ? (body.empty() ? std::string("{}") : body)
-                           : query_string_to_json(query);
-      auto call = parse_control_command(*command, params_json);
-      auto reply =
-          run_on_poller([control, call = std::move(call)]() -> web_reply_t {
-            try {
-              return web_reply_t{
-                  200, to_web_body(execute_control_command(*control, call))};
-            } catch (const std::exception &e) {
-              return web_reply_t{
-                  400, to_web_body(api_result_t{error_result_t{e.what()}})};
-            }
-          });
-      if (!reply.ok)
-        return serialize_error(reply.error.empty() ? "command queue error"
-                                                   : reply.error);
-      return json::serialize(reply.value.body);
-    } catch (const std::exception &e) {
-      return serialize_error(e.what());
-    }
-  }
-  return serialize_error("not found");
 }
 
 } // namespace rtpmididns

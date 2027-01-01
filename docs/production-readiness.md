@@ -92,14 +92,14 @@ correct state, covered by tests.
 Playout scheduling and stats are already on `master` (`lib/playout.cpp`, exposed
 through the CLI and `docs/CONTROL.md`; the old `bounded-latency` branch was
 rebased onto `master` and its remaining ref is superseded). The default strategy
-is still `none` (timestamped and measured only), and the README roadmap still
-lists RTP timestamp use as open.
+is `none` in both `playout_config_t` and `default.ini` (events are timestamped
+and measured, but play at arrival), and the README roadmap still lists RTP
+timestamp use as open.
 
 - [ ] Validate playout strategies on real hardware/DAWs: `none`, `fixed`,
       `adaptive-resync`, `adaptive-slew`, `adaptive-both`.
-- [ ] Choose a default that is safe for a typical LAN (likely `fixed` with a
-      small buffer or a conservative adaptive preset), and document how to
-      disable it.
+- [x] Keep `none` as the default strategy (`default.ini` documents the opt-in
+      strategies); revisit a buffered default after hardware validation.
 - [ ] Resolve/document accepted limitations: no cancellation of already
       handed-off future events, SysEx bypassing queueing, RTP forwarding of
       future timestamps.
