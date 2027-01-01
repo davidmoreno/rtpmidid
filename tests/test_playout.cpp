@@ -242,6 +242,7 @@ void test_per_stream_monotonic_clamp() {
   playout.start_packet(arrival2, 1000);
   auto r2 = playout.on_event(arrival2, 0);
   ASSERT_TRUE(r2.play_at == r1.play_at);
+  ASSERT_TRUE(r2.monotonic_clamp);
   ASSERT_EQUAL(playout.stats().late_events, 1u);
 }
 

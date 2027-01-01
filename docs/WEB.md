@@ -127,9 +127,9 @@ The **EXPORT** tab shows local export candidates:
 - raw-MIDI devices (`type=rawmidi`) known from the INI file or created at
   runtime.
 
-Each device row shows its name, ID (`alsa-seq:CLIENT:PORT` or
-`rawmidi:/dev/...`), type, location, configuration (`client=... port=...`,
-`device=...`, and raw-MIDI remote/port settings when present), and its state:
+Each device row shows its name, a green `LOCAL alsa-seq CLIENT:PORT` or
+`LOCAL rawmidi /dev/...` line, remaining configuration (raw-MIDI name/port
+settings when present), and its state:
 
 | Badge | Meaning | Actions |
 |---|---|---|
@@ -138,10 +138,11 @@ Each device row shows its name, ID (`alsa-seq:CLIENT:PORT` or
 
 When a device is exported, the row also shows:
 
-- `SHARE address:port` — this host's local IP address(es) and the RTP-MIDI
-  control port remote peers can connect to;
-- for raw-MIDI devices configured to connect to a remote host, `REMOTE
-  host:port`.
+- `SHARE rtpmidi address:port` — this host's local IP address(es) and the
+  RTP-MIDI control port remote peers can connect to. Each `address:port` is
+  clickable and copies its value to the clipboard;
+- for raw-MIDI devices configured to connect to a remote host, `REMOTE rtpmidi
+  host:port` (also clickable to copy).
 
 The **EXPORT** action calls `POST /api/v1/device/export` with `{"id":"..."}`;
 **UNEXPORT** calls `POST /api/v1/device/unexport`. The daemon connects the
@@ -152,8 +153,9 @@ RTP-MIDI pair.
 
 The **IMPORT** tab shows network endpoints: mDNS-discovered RTP-MIDI services,
 statically configured `connect_to` endpoints, and imported listeners. Each row
-shows its name, ID, type `rtpmidi`, location `network`, and configured
-`hostname`/`port`.
+shows its name and the remote endpoint as a `REMOTE rtpmidi host:port` line
+(orange and clickable to copy, like the manual import address) instead of
+separate `hostname=`/`port=` configuration fields.
 
 | Status badge | Meaning | Actions shown |
 |---|---|---|
@@ -174,13 +176,11 @@ Actions map to:
 
 Imported entries also display their local endpoint information:
 
-- `LOCAL <name> // <address>` (and the connected local name, when known), for
-  example `LOCAL Office MacBook // 128:1 // Studio Keys // MIDI Out`;
+- a green `LOCAL alsa-seq CLIENT:PORT` line (without peer or first-connection
+  names), matching the local device format in the Export tab;
 - an **ALSA SEQUENCER CONNECTIONS** block below the connection statistics,
   with one row per connected target (name/address column and **DISCONNECT**
-  action column);
-- when an ALSA sink playout status is available, `ALSA SINK exec N // missed N
-  // p95 Xms // dropped N`.
+  action column).
 
 #### Manual import
 
@@ -239,6 +239,8 @@ is shown as a nested `CONNECTION i/N` panel:
   guard packets and `RS` feedback sent/received.
 - `RTP OUT` — forwarded events, monotonic clamps and maximum forwarded delay
   in milliseconds.
+- `RTP IN` — received events, playout monotonic clamps and maximum playout
+  delay in milliseconds.
 
 Metric lines are coloured red when the journal has losses, out-of-order or
 malformed packets or unknown notes, or when playout has late or dropped

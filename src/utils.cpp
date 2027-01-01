@@ -55,6 +55,11 @@ rtp_peer_detail_t peer_status(rtpmidid::rtppeer_t &peer) {
       peer.out_stats.monotonic_clamps,
       peer.out_stats.max_forwarded_delay_ms,
   };
+  out.rtp_input = {
+      peer.in_stats.received_events,
+      peer.in_stats.monotonic_clamps,
+      peer.in_stats.max_playout_delay_ms,
+  };
   journal_status_t &j = out.journal;
   j.enabled = peer.recovery_journal.enabled;
   j.journals_received = journal.journals_received;

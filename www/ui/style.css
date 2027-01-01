@@ -43,13 +43,16 @@ h1 { font-size: clamp(2.2rem, 8vw, 5.8rem); line-height: .95; margin: .3rem 0 .8
 .small-button { background: var(--panel-2); color: var(--ink); border-color: var(--line); }
 .small-button:hover { background: var(--accent); color: var(--bg); }
 .device-list { display: grid; gap: .7rem; }
-.device { display: grid; grid-template-columns: 1.2fr .8fr 2fr auto; gap: .8rem; align-items: center; padding: .9rem; background: var(--panel-2); border: .12rem solid var(--line); }
+.device { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .8rem; align-items: center; padding: .9rem; background: var(--panel-2); border: .12rem solid var(--line); }
 .device:hover { border-color: var(--accent); }
+.device-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
 .device-name { font-weight: bold; overflow-wrap: anywhere; }
-.device-id { color: var(--muted); font-size: .75rem; margin-top: .25rem; overflow-wrap: anywhere; }
-.device-type { color: var(--accent-2); font-size: .8rem; }
 .device-config { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
 .device-share { margin-top: .35rem; color: var(--accent-2); font-weight: bold; letter-spacing: .03em; }
+.device-share.local { color: var(--ok); }
+.copy-button { background: transparent; border: 0; border-bottom: .08rem dashed currentColor; color: inherit; padding: 0; margin: 0; font: inherit; letter-spacing: inherit; text-transform: none; cursor: pointer; }
+.copy-button:hover { background: var(--accent); color: var(--bg); border-color: transparent; }
+.copy-button:focus-visible { outline: .1rem solid var(--accent); outline-offset: .15rem; }
 .device-alsa-links { grid-column: 1 / -1; display: grid; gap: .3rem; padding: .65rem; border: .12rem solid var(--line); background: var(--bg); }
 .device-alsa-title { color: var(--accent); font-size: .72rem; font-weight: bold; letter-spacing: .08em; }
 .device-alsa-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: .08rem solid rgba(102, 129, 168, .35); }

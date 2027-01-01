@@ -129,8 +129,10 @@ rtpmidid-cli /tmp/rtpmidid.sock status | jq -r "[\"id\", \"name\", \"type\", \"r
 - `resizes`, `resyncs`, `events_timed`, `events_immediate`
 
 RTP output stats are under `peer.rtp_output` (`forwarded_events`,
-`monotonic_clamps`, `max_forwarded_delay_ms`). ALSA and rawmidi sink statuses
-also include their own `playout` object with executed/missed/lateness metrics.
+`monotonic_clamps`, `max_forwarded_delay_ms`); incoming RTP stats are under
+`peer.rtp_input` (`received_events`, `monotonic_clamps`,
+`max_playout_delay_ms`). ALSA and rawmidi sink statuses also include their own
+`playout` object with executed/missed/lateness metrics.
 
 The CLI top view shows the playout buffer and p95/p99 playout latency, plus the
 late event count/percentage/max lateness. The periodic daemon log also emits one

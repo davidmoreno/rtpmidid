@@ -83,6 +83,13 @@ struct rtp_output_status_t {
 };
 
 /// [[json/wo]]
+struct rtp_input_status_t {
+  uint64_t received_events = 0;
+  uint64_t monotonic_clamps = 0;
+  double max_playout_delay_ms = 0.0;
+};
+
+/// [[json/wo]]
 struct journal_status_t {
   bool enabled = false;
   uint32_t journals_received = 0;
@@ -128,6 +135,7 @@ struct rtp_peer_detail_t {
   std::string status;
   playout_status_t playout;
   rtp_output_status_t rtp_output;
+  rtp_input_status_t rtp_input;
   journal_status_t journal;
   peer_local_t local;
   peer_remote_t remote;
@@ -181,6 +189,7 @@ struct peer_status_t {
   std::optional<std::string> owner_name;
   std::optional<latency_ms_t> latency_ms;
   std::optional<rtp_output_status_t> rtp_output;
+  std::optional<rtp_input_status_t> rtp_input;
   std::optional<journal_status_t> journal;
   std::optional<peer_local_t> local;
   std::optional<peer_remote_t> remote;

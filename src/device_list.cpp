@@ -62,6 +62,7 @@ peer_status_t connection_info(const rtp_peer_detail_t &detail,
   connection.status = detail.status;
   connection.playout = detail.playout;
   connection.rtp_output = detail.rtp_output;
+  connection.rtp_input = detail.rtp_input;
   connection.journal = detail.journal;
   connection.local = detail.local;
   connection.remote = detail.remote;

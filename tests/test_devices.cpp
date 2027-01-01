@@ -324,6 +324,7 @@ void test_alsa_export_unexport_and_internal_rejected() {
       ASSERT_TRUE(connection.playout.has_value());
       ASSERT_TRUE(connection.journal.has_value());
       ASSERT_TRUE(connection.rtp_output.has_value());
+      ASSERT_TRUE(connection.rtp_input.has_value());
     }
   }
 

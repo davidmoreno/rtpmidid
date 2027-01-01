@@ -723,7 +723,7 @@ void rtppeer_t::parse_midi(io_bytes_reader &buffer) {
           playout.max_late_ms());
     }
     if (!result.drop) {
-      emit_midi(midi, result.play_at);
+      emit_midi(midi, arrival, result.play_at, result.monotonic_clamp);
     }
   };
 
@@ -838,7 +838,7 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
       const auto result =
           playout.on_event(arrival, cumulative_delta_ticks, false, true);
       if (!result.drop) {
-        emit_midi(sysexreader, result.play_at);
+        emit_midi(sysexreader, arrival, result.play_at, result.monotonic_clamp);
       }
       sysex.clear();
 
@@ -863,7 +863,7 @@ void rtppeer_t::parse_sysex(io_bytes_reader &buffer, int16_t length,
       const auto result =
           playout.on_event(arrival, cumulative_delta_ticks, false, false);
       if (!result.drop) {
-        emit_midi(midi, result.play_at);
+        emit_midi(midi, arrival, result.play_at, result.monotonic_clamp);
       }
     } else {
       // DEBUG("First part");
@@ -892,7 +892,16 @@ uint64_t rtppeer_t::get_timestamp() {
   return (now - timestamp_start);
 }
 
-void rtppeer_t::emit_midi(const io_bytes_reader &events, local_time_t play_at) {
+void rtppeer_t::emit_midi(const io_bytes_reader &events, local_time_t arrival,
+                          local_time_t play_at, bool monotonic_clamp) {
+  in_stats.received_events++;
+  if (monotonic_clamp) {
+    in_stats.monotonic_clamps++;
+  }
+  const auto delay_ms =
+      std::chrono::duration<double, std::milli>(play_at - arrival).count();
+  in_stats.max_playout_delay_ms =
+      std::max(in_stats.max_playout_delay_ms, std::max(0.0, delay_ms));
   recovery_journal.midi_played(events, uint32_t(get_timestamp()));
   midi_event(events, play_at);
 }

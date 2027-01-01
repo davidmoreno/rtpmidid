@@ -56,6 +56,52 @@ function escapeHtml(value) {
   }[c]));
 }
 
+function copyableText(value) {
+  const text = String(value ?? '');
+  return `<button type="button" class="copy-button" data-copy="${escapeHtml(text)}" title="Copy to clipboard">${escapeHtml(text)}</button>`;
+}
+
+async function copyToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      // Fall through to the selection-based fallback.
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch (_) {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
+async function runCopy(button) {
+  const text = button.dataset.copy || '';
+  if (!text)
+    return;
+  const copied = await copyToClipboard(text);
+  if (copied) {
+    clearError();
+    statusLine.classList.remove('error');
+    statusLine.textContent = `COPIED ${text}`;
+  } else {
+    statusLine.classList.add('error');
+    statusLine.textContent = `ERROR: COULD NOT COPY ${text}`;
+  }
+}
+
 function statusLabel(status, statusText) {
   if (status === 401) return 'AUTHENTICATION REQUIRED';
   if (status === 403) return 'ACCESS DENIED';
@@ -207,6 +253,7 @@ function renderConnection(connection, index, total) {
   const playout = connection.playout || {};
   const journal = connection.journal || {};
   const rtpOutput = connection.rtp_output || {};
+  const rtpInput = connection.rtp_input || {};
   const remoteName = remote.name || connection.owner_name || connection.peer_type || 'connection';
   const remoteEndpoint = remote.hostname ? `${remote.hostname}:${remote.port ?? ''}` : '';
   const localEndpoint = local.hostname ? `${local.hostname}:${local.port ?? ''}` : '';
@@ -226,7 +273,9 @@ function renderConnection(connection, index, total) {
       `${journal.enabled ? 'ON' : 'OFF'} // loss ${count(journal.losses)} // ooo ${count(journal.out_of_order)} // malformed ${count(journal.malformed)} // repairs N ${count(journal.notes_repaired_on)}/${count(journal.notes_repaired_off)} C ${count(journal.controllers_repaired)} W ${count(journal.pitch_bends_repaired)} P ${count(journal.program_changes_repaired)} // skipped ${count(journal.notes_skipped)} unknown ${count(journal.notes_unknown)} // journals ${count(journal.journals_received)}/${count(journal.journals_sent)} // guard ${count(journal.guard_packets)} // RS ${count(journal.feedback_sent)}/${count(journal.feedback_received)}`,
       journalBad),
     metricRow('RTP OUT',
-      `forwarded ${count(rtpOutput.forwarded_events)} // clamps ${count(rtpOutput.monotonic_clamps)} // max delay ${ms(rtpOutput.max_forwarded_delay_ms, 2)}`)
+      `forwarded ${count(rtpOutput.forwarded_events)} // clamps ${count(rtpOutput.monotonic_clamps)} // max delay ${ms(rtpOutput.max_forwarded_delay_ms, 2)}`),
+    metricRow('RTP IN',
+      `received ${count(rtpInput.received_events)} // clamps ${count(rtpInput.monotonic_clamps)} // max delay ${ms(rtpInput.max_playout_delay_ms, 2)}`)
   ];
   const endpoints = [];
   if (remoteEndpoint) endpoints.push('remote ' + remoteEndpoint);
@@ -278,38 +327,69 @@ function renderAlsaLinks(device) {
   </section>`;
 }
 
+function remoteEndpoint(device) {
+  const config = device.config || {};
+  if (!config.hostname)
+    return '';
+  const port = config.port;
+  if (port === undefined || port === null || String(port) === '')
+    return String(config.hostname);
+  return `${config.hostname}:${port}`;
+}
+
+function localIdentity(device) {
+  if (tab === 'export') {
+    const config = device.config || {};
+    if (device.type === 'alsa-seq') {
+      if (config.client !== undefined && config.port !== undefined)
+        return `alsa-seq ${config.client}:${config.port}`;
+      return '';
+    }
+    if (device.type === 'rawmidi' && config.device)
+      return `rawmidi ${config.device}`;
+    return device.type || '';
+  }
+  const local = device.local || {};
+  if (local.address) {
+    const type = local.type || 'alsa-seq';
+    return `${type} ${local.address}`;
+  }
+  if (local.device) {
+    const type = local.type || 'rawmidi';
+    return `${type} ${local.device}`;
+  }
+  return '';
+}
+
+function localShareLine(device) {
+  const local = localIdentity(device);
+  if (!local)
+    return '';
+  return `<div class="device-share local">LOCAL ${escapeHtml(local)}</div>`;
+}
+
 function shareLine(device) {
   if (tab === 'export') {
+    let html = localShareLine(device);
     if (device.share && Array.isArray(device.share.addresses) &&
         device.share.addresses.length) {
       const endpoints = device.share.addresses
-        .map((address) => `${address}:${device.share.port}`)
+        .map((address) => copyableText(`${address}:${device.share.port}`))
         .join(' // ');
-      return `<div class="device-share">SHARE ${escapeHtml(endpoints)}</div>`;
-    }
-    if (device.type === 'rawmidi' && device.config && device.config.hostname) {
+      html += `<div class="device-share">SHARE rtpmidi ${endpoints}</div>`;
+    } else if (device.type === 'rawmidi' && device.config &&
+               device.config.hostname) {
       const port = device.config.remote_udp_port || device.config.port || '';
       const remote = device.config.hostname + (port ? ':' + port : '');
-      return `<div class="device-share">REMOTE ${escapeHtml(remote)}</div>`;
-    }
-    return '';
-  }
-  if (device.local && device.local.address) {
-    let local = device.local.name
-      ? `${device.local.name} // ${device.local.address}`
-      : device.local.address;
-    if (device.local.connected_name)
-      local += ` // ${device.local.connected_name}`;
-    let html = `<div class="device-share">LOCAL ${escapeHtml(local)}</div>`;
-    const lp = device.local.playout;
-    if (lp && typeof lp === 'object') {
-      html += `<div class="device-share">ALSA SINK exec ${count(lp.executed_events)} // missed ${count(lp.missed_deadlines)} // p95 ${ms(lp.execute_lateness_p95_ms, 2)} // dropped ${count(lp.dropped_events)}</div>`;
+      html += `<div class="device-share">REMOTE rtpmidi ${copyableText(remote)}</div>`;
     }
     return html;
   }
-  if (device.local && device.local.device)
-    return `<div class="device-share">LOCAL ${escapeHtml(device.local.device)}</div>`;
-  return '';
+  const remote = remoteEndpoint(device);
+  const remoteHtml = remote
+    ? `<div class="device-share">REMOTE rtpmidi ${copyableText(remote)}</div>`
+    : '';
+  return remoteHtml + localShareLine(device);
 }
 
 function render() {
@@ -326,7 +406,18 @@ function render() {
           actions: exportActions(device)
         }
       : importState(device);
-    const config = Object.entries(device.config || {}).map(([key, value]) => `${key}=${value}`).join(' ');
+    const config = Object.entries(device.config || {})
+      .filter(([key]) => {
+        if (tab === 'import')
+          return key !== 'hostname' && key !== 'port';
+        if (device.type === 'alsa-seq')
+          return key !== 'client' && key !== 'port';
+        if (device.type === 'rawmidi')
+          return key !== 'device';
+        return true;
+      })
+      .map(([key, value]) => `${key}=${value}`)
+      .join(' ');
     const details = shareLine(device);
     const connections = renderConnections(device.connections);
     const alsaLinks = renderAlsaLinks(device);
@@ -334,11 +425,12 @@ function render() {
       `<button class="action-button" data-action="${item.action}" data-id="${escapeHtml(device.id)}">${item.label}</button>`
     ).join('');
     return `<article class="device">
-      <div><div class="device-name">${escapeHtml(device.name)}</div><div class="device-id">${escapeHtml(device.id)}</div></div>
-      <div class="device-type">${escapeHtml(device.type)}<br><span class="muted">${escapeHtml(device.location)}</span></div>
+      <div class="device-head">
+        <div class="device-name">${escapeHtml(device.name)}</div>
+        <span class="badge ${state.badgeClass}">${state.badge}</span>
+      </div>
       <div class="device-config">${escapeHtml(config)}${details}</div>
       <div class="device-actions">
-        <span class="badge ${state.badgeClass}">${state.badge}</span>
         ${actions}
       </div>
       ${connections}
@@ -623,6 +715,11 @@ async function runAction(button) {
 }
 
 list.addEventListener('click', (event) => {
+  const copyButton = event.target.closest('button[data-copy]');
+  if (copyButton) {
+    runCopy(copyButton);
+    return;
+  }
   const linkButton = event.target.closest('button[data-alsa-disconnect-from]');
   if (linkButton) {
     runListAlsaDisconnect(linkButton.dataset.alsaDisconnectFrom,

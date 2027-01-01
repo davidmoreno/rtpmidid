@@ -84,6 +84,7 @@ struct playout_result_t {
   bool drop = false;
   bool late = false;
   local_time_t play_at{};
+  bool monotonic_clamp = false;
 };
 
 /// Sliding-window sample buffer with nearest-rank percentiles (same definition

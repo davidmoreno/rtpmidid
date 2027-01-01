@@ -275,6 +275,9 @@ void test_peer_status_includes_playout_stats() {
   ASSERT_EQUAL(status.rtp_output.forwarded_events, 0u);
   ASSERT_EQUAL(status.rtp_output.monotonic_clamps, 0u);
   ASSERT_EQUAL(status.rtp_output.max_forwarded_delay_ms, 0.0);
+  ASSERT_EQUAL(status.rtp_input.received_events, 0u);
+  ASSERT_EQUAL(status.rtp_input.monotonic_clamps, 0u);
+  ASSERT_EQUAL(status.rtp_input.max_playout_delay_ms, 0.0);
 
   auto &journal = peer.recovery_journal.stats;
   journal.journals_received = 3;

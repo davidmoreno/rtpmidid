@@ -113,6 +113,14 @@ public:
     double max_forwarded_delay_ms = 0.0;
   };
   out_playout_stats_t out_stats;
+  /// Incoming RTP stream delivery stats (delivered events, monotonic
+  /// playout deadline clamps, maximum event lead time).
+  struct in_playout_stats_t {
+    uint64_t received_events = 0;
+    uint64_t monotonic_clamps = 0;
+    double max_playout_delay_ms = 0.0;
+  };
+  in_playout_stats_t in_stats;
   int64_t last_sent_out_ts = 0; // extended 0.1 ms outgoing wire timestamp
   bool has_last_sent_out_ts = false;
   /// Recovery journal state: incoming journals repair lost note on/off
@@ -196,7 +204,8 @@ public:
   /// Emit an incoming MIDI event: records it in the recovery journal receiver
   /// state (at arrival time) and forwards it to the midi_event subscribers with
   /// its local play deadline.
-  void emit_midi(const io_bytes_reader &, local_time_t play_at);
+  void emit_midi(const io_bytes_reader &, local_time_t arrival,
+                 local_time_t play_at, bool monotonic_clamp = false);
 
   /// Build and send an RTP MIDI packet with these events, plus the recovery
   /// journal section (J=1) when journaling is enabled.

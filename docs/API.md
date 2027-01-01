@@ -129,7 +129,9 @@ Imported network entries include `local` (`{"type":"alsa-seq","name":"...",
 active RTP-MIDI connections include a `connections` array (one item per
 connected peer, even when one exported server has several remote clients) with
 each peer's latency (`latency_ms`), playout/latency compensation (`playout`),
-recovery journal counters (`journal`) and outgoing RTP stats (`rtp_output`).
+recovery journal counters (`journal`), outgoing RTP stats (`rtp_output`) and
+incoming RTP stats (`rtp_input`, with `received_events`, `monotonic_clamps` and
+`max_playout_delay_ms`).
 
 Local `alsa-seq` and `rawmidi` devices can be exported or unexported:
 

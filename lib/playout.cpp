@@ -407,8 +407,10 @@ playout_result_t playout_t::on_event(local_time_t arrival,
 
   // Per-stream monotonicity: never hand a sink a deadline earlier than one
   // already dispatched for this stream.
+  bool monotonic_clamp = false;
   if (have_last_emitted_play_at_ && play_at < last_emitted_play_at_) {
     play_at = last_emitted_play_at_;
+    monotonic_clamp = true;
   }
   last_emitted_play_at_ = play_at;
   have_last_emitted_play_at_ = true;
@@ -422,7 +424,7 @@ playout_result_t playout_t::on_event(local_time_t arrival,
   }
   events_timed_++;
   record_event(arrival, play_at);
-  return {false, late, play_at};
+  return {false, late, play_at, monotonic_clamp};
 }
 
 playout_stats_t playout_t::stats() {

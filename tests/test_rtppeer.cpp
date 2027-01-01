@@ -924,6 +924,9 @@ void test_parse_midi_playout_and_delta_time() {
   auto stats = peer.playout_stats();
   ASSERT_EQUAL(stats.events_timed, 2u);
   ASSERT_EQUAL(stats.late_events, 0u);
+  ASSERT_EQUAL(peer.in_stats.received_events, 2u);
+  ASSERT_EQUAL(peer.in_stats.monotonic_clamps, 0u);
+  ASSERT_GTE(peer.in_stats.max_playout_delay_ms, 999.0);
 }
 
 static uint32_t rtp_timestamp_of(const std::vector<uint8_t> &packet) {
