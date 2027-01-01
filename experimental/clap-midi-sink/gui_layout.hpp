@@ -24,7 +24,7 @@
 namespace rtpmidid::clapsink {
 
 constexpr uint32_t kDefaultWidth = 540;
-constexpr uint32_t kDefaultHeight = 560;
+constexpr uint32_t kDefaultHeight = 584;
 constexpr uint32_t kMinWidth = 360;
 constexpr uint32_t kMinHeight = 374;
 constexpr uint32_t kMaxWidth = 2160;
@@ -64,7 +64,7 @@ struct viewport_t {
   view_transform_t transform;
 };
 
-/// Geometry of the fixed 540x560 logical canvas. Resizing scales this canvas as
+/// Geometry of the fixed 540x584 logical canvas. Resizing scales this canvas as
 /// a whole instead of reflowing individual widgets.
 class layout_t {
 public:
@@ -78,11 +78,13 @@ public:
   static constexpr int list_header_h = 28;
   static constexpr int row_height = 22;
   static constexpr int bottom_area_h = 132;
+  static constexpr int footer_h = 24;
   static constexpr int manual_field_h = 24;
   static constexpr int channel_controls_h = 24;
   static constexpr int checkbox_size = 16;
   static constexpr int scrollbar_w = 10;
 
+  int footer_y() const;
   int list_height() const;
   int list_content_y() const;
   int list_content_height() const;
@@ -92,7 +94,8 @@ public:
   int status_inner_x() const;
   double status_inner_right() const;
   rect_t disconnect_button() const;
-  rect_t project_link(double link_baseline, double text_width) const;
+  rect_t project_link(double link_x, double link_baseline,
+                      double text_width) const;
 
   rect_t list_panel() const;
   rect_t list_content() const;
@@ -115,6 +118,8 @@ public:
   rect_t manual_field() const;
   rect_t connect_button() const;
 
+  rect_t footer() const;
+
   rect_t help_modal() const;
   rect_t help_toggle_button() const;
   rect_t help_close_button() const;
@@ -132,15 +137,13 @@ private:
   int scroll_track_height() const {
     return std::max(20, list_content_height() - 8);
   }
-  int channel_row_y() const { return int(kDefaultHeight) - bottom_area_h + 4; }
+  int channel_row_y() const { return footer_y() - bottom_area_h + 4; }
   int channel_prev_x() const { return margin + 108; }
   int channel_value_x() const { return channel_prev_x() + 32; }
   int channel_next_x() const { return channel_value_x() + 100; }
-  int checkbox_row_y() const {
-    return int(kDefaultHeight) - bottom_area_h + 40;
-  }
+  int checkbox_row_y() const { return footer_y() - bottom_area_h + 40; }
   int checkbox_x(int index) const { return margin + index * 120; }
-  int manual_block_y() const { return int(kDefaultHeight) - 68; }
+  int manual_block_y() const { return footer_y() - 8 - 60; }
   int manual_field_x() const { return margin + 8; }
   int manual_field_y() const { return manual_block_y() + 28; }
   int connect_button_w() const { return 90; }

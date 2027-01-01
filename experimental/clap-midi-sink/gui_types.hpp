@@ -46,6 +46,10 @@ struct gui_callbacks_t {
   snapshot_getter_t snapshot_getter;
 };
 
+inline bool peer_connected(const snapshot_t &snap) {
+  return snap.connection == snapshot_t::connection_e::connected;
+}
+
 /// Mutable widget state shared by the input controller and the renderer.
 struct ui_state_t {
   bool manual_focused = false;

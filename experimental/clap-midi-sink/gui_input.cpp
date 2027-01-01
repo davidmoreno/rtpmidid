@@ -260,9 +260,11 @@ void gui_input_t::handle_button_press(Display *display, Window window, int x,
     return;
   }
   if (layout_.disconnect_button().contains(x, y)) {
-    state_.manual_error.clear();
-    if (callbacks_.on_disconnect) {
-      callbacks_.on_disconnect();
+    if (peer_connected(current_snapshot())) {
+      state_.manual_error.clear();
+      if (callbacks_.on_disconnect) {
+        callbacks_.on_disconnect();
+      }
     }
     return;
   }

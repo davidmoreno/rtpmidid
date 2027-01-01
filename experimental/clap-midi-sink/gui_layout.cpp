@@ -41,8 +41,10 @@ void view_transform_t::to_logical(int window_x, int window_y, int &logical_x,
   logical_y = int(std::lround((double(window_y) - offset_y) / scale));
 }
 
+int layout_t::footer_y() const { return int(kDefaultHeight) - footer_h; }
+
 int layout_t::list_height() const {
-  return std::max(40, int(kDefaultHeight) - list_y - bottom_area_h);
+  return std::max(40, footer_y() - list_y - bottom_area_h);
 }
 
 int layout_t::list_content_y() const { return list_y + list_header_h + 2; }
@@ -71,9 +73,9 @@ rect_t layout_t::disconnect_button() const {
           20.0};
 }
 
-rect_t layout_t::project_link(double link_baseline, double text_width) const {
-  return {status_inner_right() - text_width - 4.0, link_baseline - 10.0,
-          text_width + 8.0, 14.0};
+rect_t layout_t::project_link(double link_x, double link_baseline,
+                              double text_width) const {
+  return {link_x - 4.0, link_baseline - 10.0, text_width + 8.0, 14.0};
 }
 
 rect_t layout_t::list_panel() const {
@@ -162,6 +164,10 @@ rect_t layout_t::manual_field() const {
 rect_t layout_t::connect_button() const {
   return {double(connect_button_x()), double(manual_field_y()),
           double(connect_button_w()), double(manual_field_h)};
+}
+
+rect_t layout_t::footer() const {
+  return {0.0, double(footer_y()), double(kDefaultWidth), double(footer_h)};
 }
 
 rect_t layout_t::help_modal() const {

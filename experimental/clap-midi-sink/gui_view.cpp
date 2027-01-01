@@ -82,6 +82,7 @@ void gui_view_t::draw(const snapshot_t &snap, int channel,
   draw_channel_controls(channel);
   draw_behavior_checkboxes(behavior_enabled);
   draw_manual_peer();
+  draw_footer();
   if (state_.help_visible) {
     draw_help_modal();
   }
@@ -131,6 +132,7 @@ void gui_view_t::draw_intro() {
 }
 
 void gui_view_t::draw_status_panel(const snapshot_t &snap) {
+  const bool enabled = peer_connected(snap);
   const rect_t panel = layout_.status_panel();
   canvas_.fill_rect(panel, kPanel);
   canvas_.stroke_rect(panel, kLine, 2.0);
@@ -138,40 +140,45 @@ void gui_view_t::draw_status_panel(const snapshot_t &snap) {
   const double inner_left = double(layout_.status_inner_x());
   const double inner_right = layout_.status_inner_right();
   canvas_.draw_text(inner_left, double(layout_t::status_y) + 18.0,
-                    "CONNECTION // STATUS", 10.5, true, kAccent);
+                    "CONNECTION // STATUS", 10.5, true,
+                    enabled ? kAccent : kLine);
 
   const rect_t disconnect = layout_.disconnect_button();
-  canvas_.draw_button(disconnect, "DISCONNECT", kPanel, kInk, kAccent,
-                      disconnect.contains(state_.mouse_x, state_.mouse_y), 8.0);
+  const bool disconnect_hover =
+      enabled && disconnect.contains(state_.mouse_x, state_.mouse_y);
+  canvas_.draw_button(disconnect, "DISCONNECT", kPanel, enabled ? kInk : kLine,
+                      enabled ? kAccent : kLine, disconnect_hover, 8.0);
   canvas_.draw_line(inner_left, double(layout_t::status_y) + 27.0, inner_right,
                     double(layout_t::status_y) + 27.0, kLine);
 
   const double value_x = inner_left + 66.0;
   const double value_max_w = std::max(40.0, inner_right - value_x);
-  draw_status_metrics(snap, inner_left, value_x, value_max_w);
-  draw_status_activity(snap, inner_left);
+  draw_status_metrics(snap, inner_left, value_x, value_max_w, enabled);
+  draw_status_activity(snap, inner_left, enabled);
   const double bottom_y = double(layout_t::status_y + layout_t::status_h) - 9.0;
-  draw_status_link(snap, inner_left, inner_right, bottom_y);
+  draw_status_error(snap, inner_left, inner_right, bottom_y, enabled);
 }
 
 void gui_view_t::draw_metric_row(double label_x, double value_x, double line_y,
                                  const std::string &label,
                                  const std::string &value, double value_max_w,
-                                 uint32_t value_color) {
+                                 uint32_t value_color, bool enabled) {
   constexpr double metric_size = 9.0;
-  canvas_.draw_text(label_x, line_y, label, metric_size, true, kAccent2);
+  canvas_.draw_text(label_x, line_y, label, metric_size, true,
+                    enabled ? kAccent2 : kLine);
   canvas_.draw_text(value_x, line_y,
                     canvas_.truncate(value, metric_size, value_max_w),
-                    metric_size, false, value_color);
+                    metric_size, false, enabled ? value_color : kLine);
 }
 
 void gui_view_t::draw_status_metrics(const snapshot_t &snap, double label_x,
-                                     double value_x, double value_max_w) {
+                                     double value_x, double value_max_w,
+                                     bool enabled) {
   constexpr double row_step = 17.0;
   double line_y = double(layout_t::status_y) + 44.0;
 
   draw_metric_row(label_x, value_x, line_y, "TARGET", target_text(snap),
-                  value_max_w, snap.has_target ? kInk : kMuted);
+                  value_max_w, snap.has_target ? kInk : kMuted, enabled);
   line_y += row_step;
 
   char latency[192];
@@ -179,7 +186,7 @@ void gui_view_t::draw_status_metrics(const snapshot_t &snap, double label_x,
                 "last %.1fms // avg %.1fms // sd %.1fms", snap.latency_ms,
                 snap.latency_avg_ms, snap.latency_stddev_ms);
   draw_metric_row(label_x, value_x, line_y, "LATENCY", latency, value_max_w,
-                  kMuted);
+                  kMuted, enabled);
   line_y += row_step;
 
   char journal[256];
@@ -193,7 +200,7 @@ void gui_view_t::draw_status_metrics(const snapshot_t &snap, double label_x,
   const bool journal_bad =
       snap.lost_packets > 0 || snap.out_of_order > 0 || snap.malformed > 0;
   draw_metric_row(label_x, value_x, line_y, "JOURNAL", journal, value_max_w,
-                  journal_bad ? kDanger : kMuted);
+                  journal_bad ? kDanger : kMuted, enabled);
   line_y += row_step;
 
   const unsigned long long dropped =
@@ -208,54 +215,47 @@ void gui_view_t::draw_status_metrics(const snapshot_t &snap, double label_x,
                 static_cast<unsigned long long>(snap.rx_midi_events), dropped,
                 snap.feedback_sent, snap.feedback_received);
   draw_metric_row(label_x, value_x, line_y, "MIDI", midi_counts, value_max_w,
-                  kMuted);
+                  kMuted, enabled);
 }
 
-void gui_view_t::draw_status_activity(const snapshot_t &snap, double label_x) {
+void gui_view_t::draw_status_activity(const snapshot_t &snap, double label_x,
+                                      bool enabled) {
   constexpr double metric_size = 9.0;
   constexpr double dot = 7.0;
   const double activity_y = double(layout_t::status_y) + 114.0;
   const auto now = std::chrono::steady_clock::now();
-  const bool tx_active = recent_activity(snap.last_midi_sent, now);
-  const bool rx_active = recent_activity(snap.last_incoming_activity, now);
+  const bool tx_active = enabled && recent_activity(snap.last_midi_sent, now);
+  const bool rx_active =
+      enabled && recent_activity(snap.last_incoming_activity, now);
 
   canvas_.fill_rect(label_x, activity_y - 7.0, dot, dot,
                     tx_active ? kOk : kLine);
   canvas_.draw_text(label_x + 12.0, activity_y, "TX", metric_size, true,
-                    kAccent2);
+                    enabled ? kAccent2 : kLine);
   canvas_.draw_text(label_x + 34.0, activity_y, age_text(snap.last_midi_sent),
-                    metric_size, false, kMuted);
+                    metric_size, false, enabled ? kMuted : kLine);
 
   canvas_.fill_rect(label_x + 94.0, activity_y - 7.0, dot, dot,
                     rx_active ? kOk : kLine);
   canvas_.draw_text(label_x + 106.0, activity_y, "RX", metric_size, true,
-                    kAccent2);
+                    enabled ? kAccent2 : kLine);
   canvas_.draw_text(label_x + 128.0, activity_y,
                     age_text(snap.last_incoming_activity), metric_size, false,
-                    kMuted);
+                    enabled ? kMuted : kLine);
 }
 
-void gui_view_t::draw_status_link(const snapshot_t &snap, double inner_left,
-                                  double inner_right, double bottom_y) {
-  const double url_w = canvas_.text_width(kProjectUrl, 8.5);
-  const double link_x = inner_right - url_w;
-  state_.link_hit_rect = layout_.project_link(bottom_y, url_w);
-  const bool link_hover =
-      state_.link_hit_rect.contains(state_.mouse_x, state_.mouse_y);
-  canvas_.draw_text(link_x, bottom_y, kProjectUrl, 8.5, false,
-                    link_hover ? kAccent2 : kAccent);
-  if (link_hover) {
-    canvas_.draw_line(link_x, bottom_y + 2.5, link_x + url_w, bottom_y + 2.5,
-                      kAccent2);
-  }
+void gui_view_t::draw_status_error(const snapshot_t &snap, double inner_left,
+                                   double inner_right, double bottom_y,
+                                   bool enabled) {
   if (snap.error.empty()) {
     return;
   }
-  const double max_error_w = std::max(40.0, link_x - 12.0 - inner_left);
+  const double max_error_w = std::max(40.0, inner_right - inner_left);
   const std::string error_text = canvas_.truncate(snap.error, 8.5, max_error_w);
   const bool error_state = snap.connection == snapshot_t::connection_e::error;
-  canvas_.draw_text(inner_left, bottom_y, error_text, 8.5, error_state,
-                    error_state ? kDanger : kAccent2);
+  canvas_.draw_text(inner_left, bottom_y, error_text, 8.5,
+                    enabled && error_state,
+                    enabled ? (error_state ? kDanger : kAccent2) : kLine);
 }
 
 void gui_view_t::draw_endpoint_list(const snapshot_t &snap) {
@@ -473,6 +473,22 @@ void gui_view_t::draw_manual_peer() {
   const rect_t connect = layout_.connect_button();
   canvas_.draw_button(connect, "CONNECT", kPanel, kInk, kAccent,
                       connect.contains(state_.mouse_x, state_.mouse_y), 9.0);
+}
+
+void gui_view_t::draw_footer() {
+  const rect_t footer = layout_.footer();
+  canvas_.fill_rect(footer, kPanel);
+  canvas_.draw_line(0.0, footer.y, double(kDefaultWidth), footer.y, kLine);
+
+  constexpr double link_size = 8.5;
+  const double link_baseline = footer.y + 16.0;
+  const double url_w = canvas_.text_width(kProjectUrl, link_size);
+  const double link_x = footer.right() - layout_t::margin - url_w;
+  state_.link_hit_rect = layout_.project_link(link_x, link_baseline, url_w);
+  const bool hover =
+      state_.link_hit_rect.contains(state_.mouse_x, state_.mouse_y);
+  canvas_.draw_text(link_x, link_baseline, kProjectUrl, link_size, false,
+                    hover ? kAccent2 : kAccent);
 }
 
 void gui_view_t::draw_help_modal() {

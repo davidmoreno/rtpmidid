@@ -41,12 +41,13 @@ private:
   void draw_status_panel(const snapshot_t &snap);
   void draw_metric_row(double label_x, double value_x, double line_y,
                        const std::string &label, const std::string &value,
-                       double value_max_w, uint32_t value_color);
+                       double value_max_w, uint32_t value_color, bool enabled);
   void draw_status_metrics(const snapshot_t &snap, double label_x,
-                           double value_x, double value_max_w);
-  void draw_status_activity(const snapshot_t &snap, double label_x);
-  void draw_status_link(const snapshot_t &snap, double inner_left,
-                        double inner_right, double bottom_y);
+                           double value_x, double value_max_w, bool enabled);
+  void draw_status_activity(const snapshot_t &snap, double label_x,
+                            bool enabled);
+  void draw_status_error(const snapshot_t &snap, double inner_left,
+                         double inner_right, double bottom_y, bool enabled);
   void draw_endpoint_list(const snapshot_t &snap);
   void draw_empty_endpoint_list(const snapshot_t &snap, const rect_t &content);
   void draw_discovery_unavailable(const rect_t &content);
@@ -56,6 +57,7 @@ private:
   void draw_channel_controls(int channel);
   void draw_behavior_checkboxes(const std::array<bool, 3> &enabled);
   void draw_manual_peer();
+  void draw_footer();
   void draw_help_modal();
   void draw_help_intro(double tx, double &ty);
   void draw_help_notes_out(double tx, double &ty);
