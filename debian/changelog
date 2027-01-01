@@ -1,8 +1,8 @@
-rtpmidid (26.12~2~g78d3e) stable; urgency=medium
+rtpmidid (26.12~74~g8f10e) stable; urgency=medium
 
   * Development version. Check `git log`.
 
- -- David Moreno <dmoreno@coralbits.com>  Sat, 26 Dec 2026 22:33:17 +0100
+ -- David Moreno <dmoreno@coralbits.com>  Fri, 01 Jan 2027 23:21:09 +0100
 
 rtpmidid (26.12) stable; urgency=medium
 

@@ -5,6 +5,12 @@ The web application is served by the daemon itself, uses no external frontend
 framework, and is the browser front end for the same device/list/ALSA commands
 that the control socket exposes.
 
+**Default address:** <http://127.0.0.1:5004/ui/>. The web server listens on
+**localhost only** (`127.0.0.1`, TCP port `5004`) by default and requires HTTP
+Basic authentication (default login `admin` / `rtpmidid`). To reach it from
+another machine, bind it to all interfaces with `--web-address 0.0.0.0` or
+`web_address=0.0.0.0` in the INI file.
+
 It can:
 
 - export local ALSA sequencer and raw-MIDI devices to RTP-MIDI;
@@ -26,8 +32,10 @@ rtpmidid --web-port 5004 --web-address 127.0.0.1 --web-root www
 ```
 
 Open <http://127.0.0.1:5004/ui/> (or <http://127.0.0.1:5004/>, which redirects
-to `/ui/`). The browser asks for HTTP Basic authentication. With the shipped
-`default.ini` the account is `admin` / `rtpmidid`.
+to `/ui/`). This is localhost-only unless you change `web_address` or
+`--web-address`; `0.0.0.0` binds on every IPv4 interface. The browser asks for
+HTTP Basic authentication. With the shipped `default.ini` the account is
+`admin` / `rtpmidid`.
 
 From the source tree, `make run` already passes `--web-root www`; installed
 packages place the assets in `/usr/share/rtpmidid` and set `web_root` in the

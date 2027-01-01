@@ -20,10 +20,13 @@ With optional web control application.
 
 `rtpmidid` is the main daemon: a user-space ALSA sequencer to RTP-MIDI driver
 for Linux. It includes an optional built-in web control application and
-HTTP/JSON management API, served by the daemon on TCP port 5004 by default
-(loopback only, HTTP Basic authentication). The web application shows local
-devices that can be exported, network endpoints that can be imported, live
-connection telemetry, and an `aconnect`-style ALSA sequencer patching modal.
+HTTP/JSON management API. By default it is reachable at
+<http://127.0.0.1:5004/ui/> and listens on **localhost only**
+(`127.0.0.1:5004`) with HTTP Basic authentication (default login
+`admin` / `rtpmidid`). To expose it on the LAN, set `web_address=0.0.0.0` or
+pass `--web-address 0.0.0.0`. The web application shows local devices that can
+be exported, network endpoints that can be imported, live connection
+telemetry, and an `aconnect`-style ALSA sequencer patching modal.
 
 <p>
 <img src="docs/images/web/export.png" alt="Web UI Export tab showing local ALSA and raw-MIDI devices with an active RTP-MIDI connection (fake demo data)" width="720">
