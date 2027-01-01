@@ -219,7 +219,7 @@ implementation. Config keys are illustrative — settle names before coding.
 
 | Prototype key | Default | Meaning / notes |
 |---|---:|---|
-| `strategy` (`reconcileStrategy`) | `resync` in simulator; production suggestion `none` default | `none` / `fixed` / `adaptive-resync` / `adaptive-slew` / `adaptive-both` |
+| `strategy` (`reconcileStrategy`) | `resync` in simulator; production default `none` | `none` / `fixed` / `adaptive-resync` / `adaptive-slew` / `adaptive-both` |
 | `fixedBufferMs` | 1000 | Constant buffer for `fixed`. Range experiment 50…2000 ms |
 | `adaptivePercentile` | 0.92 | Percentile of excess delay in sliding window. ~64 samples per 10 s at 125 ms; p92 ≈ 6th-worst sample. |
 | `adaptiveMarginPct` | 10 | Relative margin: `target = p × (1 + rel/100) + fixed`. Covers tail estimation noise. |
