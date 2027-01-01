@@ -98,9 +98,6 @@ public:
   reply_t run_on_poller(request_t request,
                         std::optional<std::chrono::milliseconds> timeout =
                             std::chrono::milliseconds{5000});
-
-  std::string route(const std::string &method, const std::string &path,
-                    const std::string &body);
 };
 } // namespace rtpmididns
 

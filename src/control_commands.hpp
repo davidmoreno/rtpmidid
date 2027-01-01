@@ -204,11 +204,6 @@ api_result_t execute_control_command(control_socket_t &control,
                                      const typed_control_command_t &call);
 api_result_t execute_control_call(control_socket_t &control,
                                   const control_call_t &call);
-
-/// Convenience wrapper: parse the method+params and execute it.
-api_result_t run_control_command(control_socket_t &control,
-                                 const std::string &method,
-                                 std::string_view params_json = "{}");
 } // namespace rtpmididns
 
 // Generated serializer/deserializer specializations for these models.

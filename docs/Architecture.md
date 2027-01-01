@@ -165,8 +165,12 @@ per-connection state bounded:
   a rate-limited warning. Incomplete two-port `IN` handshakes are reaped by
   `handshake_timeout` (5 s), so they can never wait forever; connected peers
   are reaped by `ck_timeout` (60 s).
-- **Control socket** accepts at most `control_socket_t::max_clients` (32)
-  concurrent clients; excess connections are closed.
+- **Control socket** runs accept, socket I/O and JSON parsing on its own
+  worker thread; stateful commands are serialized onto the poller thread via
+  the same command queue mechanism as the web API, so slow or malformed
+  clients cannot block RTP-MIDI timing. It accepts at most
+  `control_socket_t::max_clients` (32) concurrent clients; excess connections
+  are closed.
 - **mDNS** is unauthenticated: `mdns_rtpmidi_t::max_remote_announcements`
   (256), `rtpmidi_remote_handler_t::max_peers` (64) and
   `local_alsa_listener_t::max_endpoints` (32) bound the remote peer/endpoint

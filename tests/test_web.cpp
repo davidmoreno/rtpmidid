@@ -217,41 +217,66 @@ void test_web_routes() {
   rtpmididns::settings.control_filename = "/tmp/rtpmidid-test-web.sock";
   ASSERT_EQUAL(rtpmididns::settings.web_port, 5004);
   ASSERT_FALSE(rtpmididns::settings.web_swagger);
+  auto port = find_free_port();
+  ASSERT_TRUE(port != 0);
   auto router = std::make_shared<rtpmididns::midirouter_t>();
   auto control = std::make_shared<rtpmididns::control_socket_t>();
   control->router = router;
-  rtpmididns::web_api_t web(control, 0, "127.0.0.1");
-  web.set_control(control);
+  rtpmididns::web_api_t web(control, port, "127.0.0.1");
 
-  auto health = web.route("GET", "/api/v1/health", "");
-  ASSERT_TRUE(health.find("\"status\":\"ok\"") != std::string::npos);
-  ASSERT_TRUE(health.find("\"version\":\"TEST\"") != std::string::npos);
+  http_response_t health;
+  http_response_t peers;
+  http_response_t status;
+  http_response_t wrong_status;
+  http_response_t help;
+  http_response_t list;
+  http_response_t wrong_help;
+  http_response_t swagger;
+  http_response_t missing;
+  std::atomic<bool> done{false};
+  std::thread client([&] {
+    health = http_request(port, "GET", "/api/v1/health");
+    peers = http_request(port, "GET", "/api/v1/peers");
+    status = http_request(port, "GET", "/api/v1/status");
+    wrong_status = http_request(port, "POST", "/api/v1/status", "{}");
+    help = http_request(port, "GET", "/api/v1/help");
+    list = http_request(port, "GET", "/api/v1/list?location=local");
+    wrong_help = http_request(port, "POST", "/api/v1/help", "{}");
+    swagger = http_request(port, "GET", "/swagger/");
+    missing = http_request(port, "GET", "/api/v1/peers/99");
+    done = true;
+  });
+  pump_until([&] { return done.load(); });
+  client.join();
+  ASSERT_TRUE(done.load());
 
-  auto peers = web.route("GET", "/api/v1/peers", "");
-  ASSERT_TRUE(peers.find("[]") != std::string::npos);
+  ASSERT_EQUAL(health.status, 200);
+  ASSERT_TRUE(health.body.find("\"status\":\"ok\"") != std::string::npos);
+  ASSERT_TRUE(health.body.find("\"version\":\"TEST\"") != std::string::npos);
 
-  auto status = web.route("GET", "/api/v1/status", "");
-  ASSERT_TRUE(status.find("\"router\"") != std::string::npos);
-  auto wrong_status = web.route("POST", "/api/v1/status", "{}");
-  ASSERT_TRUE(wrong_status.find("method not allowed") != std::string::npos);
+  ASSERT_EQUAL(peers.status, 200);
+  ASSERT_TRUE(peers.body.find("[]") != std::string::npos);
 
-  auto help = web.route("GET", "/api/v1/help", "");
-  ASSERT_TRUE(help.find("list") != std::string::npos);
+  ASSERT_EQUAL(status.status, 200);
+  ASSERT_TRUE(status.body.find("\"router\"") != std::string::npos);
+  ASSERT_EQUAL(wrong_status.status, 405);
+  ASSERT_TRUE(wrong_status.body.find("method not allowed") !=
+              std::string::npos);
 
-  auto list = web.route("GET", "/api/v1/list?location=local", "");
-  ASSERT_TRUE(list.find("[") != std::string::npos);
-  ASSERT_TRUE(list.find("network") == std::string::npos);
+  ASSERT_EQUAL(help.status, 200);
+  ASSERT_TRUE(help.body.find("list") != std::string::npos);
+  ASSERT_EQUAL(wrong_help.status, 405);
+  ASSERT_TRUE(wrong_help.body.find("method not allowed") != std::string::npos);
 
-  auto dynamic = web.route("GET", "/api/v1/help", "");
-  ASSERT_TRUE(dynamic.find("list") != std::string::npos);
-  auto wrong_help = web.route("POST", "/api/v1/help", "{}");
-  ASSERT_TRUE(wrong_help.find("method not allowed") != std::string::npos);
+  ASSERT_EQUAL(list.status, 200);
+  ASSERT_TRUE(list.body.find("[") != std::string::npos);
+  ASSERT_TRUE(list.body.find("network") == std::string::npos);
 
-  auto swagger = web.route("GET", "/swagger/", "");
-  ASSERT_TRUE(swagger.find("not found") != std::string::npos);
+  ASSERT_EQUAL(swagger.status, 404);
+  ASSERT_TRUE(swagger.body.find("Swagger UI is disabled") != std::string::npos);
 
-  auto missing = web.route("GET", "/api/v1/peers/99", "");
-  ASSERT_TRUE(missing.find("not found") != std::string::npos);
+  ASSERT_EQUAL(missing.status, 404);
+  ASSERT_TRUE(missing.body.find("not found") != std::string::npos);
 }
 
 void test_web_http_routes_through_poller() {

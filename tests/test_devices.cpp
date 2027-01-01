@@ -11,11 +11,18 @@
 #include "../tests/test_case.hpp"
 #include "test_utils.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
 #include <memory>
 #include <rtpmidid/mdns_rtpmidi.hpp>
 #include <rtpmidid/rtpclient.hpp>
 #include <string>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
 #include <variant>
 
 using namespace std::chrono_literals;
@@ -31,6 +38,12 @@ const char *VERSION = "TEST";
 
 namespace {
 using namespace rtpmididns;
+
+api_result_t run_control_command(control_socket_t &control,
+                                 const std::string &method,
+                                 std::string_view params_json = "{}") {
+  return execute_control_call(control, parse_control_call(method, params_json));
+}
 
 api_result_t run_safe(control_socket_t &control, const std::string &method,
                       std::string_view params = "{}") {
@@ -109,6 +122,50 @@ void setup_control(std::shared_ptr<midirouter_t> &router,
   control->aseq = nullptr;
   control->mdns = nullptr;
   control->remote_handler = nullptr;
+}
+
+std::string control_socket_request(const std::string &socketfile,
+                                   const std::string &request) {
+  int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0)
+    return {};
+  struct timeval timeout = {2, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  struct sockaddr_un addr = {};
+  addr.sun_family = AF_UNIX;
+  std::strncpy(addr.sun_path, socketfile.c_str(), sizeof(addr.sun_path) - 1);
+  if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) !=
+      0) {
+    ::close(fd);
+    return {};
+  }
+  const std::string data = request + "\n";
+  size_t sent = 0;
+  while (sent < data.size()) {
+    const auto n =
+        ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+    if (n <= 0)
+      break;
+    sent += static_cast<size_t>(n);
+  }
+  std::string response;
+  char buf[4096];
+  while (response.find('\n') == std::string::npos) {
+    const auto n = ::recv(fd, buf, sizeof(buf), 0);
+    if (n <= 0)
+      break;
+    response.append(buf, static_cast<size_t>(n));
+  }
+  ::close(fd);
+  return response;
+}
+
+void pump_poller_until(const std::function<bool()> &condition,
+                       std::chrono::milliseconds timeout = 2s) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!condition() && std::chrono::steady_clock::now() < deadline)
+    rtpmidid::poller.wait(std::chrono::milliseconds{5});
 }
 } // namespace
 
@@ -665,7 +722,15 @@ void test_malformed_command_params_do_not_crash() {
         R"({"method":"router.remove","params":{}})",
         R"({"method":"router.connect","params":{}})",
         R"({"method":"router.disconnect","params":{}})"}) {
-    auto response = control->parse_command(line);
+    std::string response;
+    std::atomic<bool> response_done{false};
+    std::thread client([&] {
+      response = control_socket_request(settings.control_filename, line);
+      response_done = true;
+    });
+    pump_poller_until([&] { return response_done.load(); });
+    client.join();
+    ASSERT_TRUE(response_done.load());
     ASSERT_TRUE(response.find("\"error\"") != std::string::npos);
   }
 
@@ -723,6 +788,93 @@ void test_control_socket_permissions() {
   ::unlink(settings.control_filename.c_str());
 }
 
+/// The control socket owns a worker thread for socket I/O and JSON parsing,
+/// but stateful commands must still execute on the poller thread.
+void test_control_socket_worker_dispatches_to_poller() {
+  settings.rawmidi.clear();
+  settings.control_group.clear();
+  settings.control_filename = "/tmp/rtpmidid-test-devices-thread.sock";
+  std::shared_ptr<midirouter_t> router;
+  std::shared_ptr<control_socket_t> control;
+  setup_control(router, control);
+  const std::string socketfile = settings.control_filename;
+
+  std::atomic<bool> malformed_done{false};
+  std::atomic<bool> status_sent{false};
+  std::atomic<bool> status_done{false};
+  std::string malformed_response;
+  std::string status_response;
+  std::thread client([&] {
+    malformed_response = control_socket_request(socketfile, "{}");
+    malformed_done = true;
+    status_sent = true;
+    status_response = control_socket_request(
+        socketfile, R"({"id":7,"method":"status","params":{}})");
+    status_done = true;
+  });
+
+  // Invalid requests are rejected by the worker without touching the poller.
+  auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (!malformed_done.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(5ms);
+  ASSERT_TRUE(malformed_done.load());
+  ASSERT_TRUE(malformed_response.find("\"error\"") != std::string::npos);
+
+  // A valid command must wait until the poller thread runs its queue.
+  while (!status_sent.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(5ms);
+  ASSERT_TRUE(status_sent.load());
+  std::this_thread::sleep_for(100ms);
+  ASSERT_FALSE(status_done.load());
+
+  pump_poller_until([&] { return status_done.load(); });
+  client.join();
+
+  ASSERT_TRUE(status_done.load());
+  ASSERT_TRUE(status_response.find("\"result\"") != std::string::npos);
+  ASSERT_TRUE(status_response.find("\"id\":7") != std::string::npos);
+  control.reset();
+  ::unlink(socketfile.c_str());
+}
+
+/// Destroying the control socket must wake a worker blocked on a poller
+/// response instead of deadlocking shutdown.
+void test_control_socket_shutdown_unblocks_worker() {
+  settings.rawmidi.clear();
+  settings.control_group.clear();
+  settings.control_filename = "/tmp/rtpmidid-test-devices-shutdown.sock";
+  std::shared_ptr<midirouter_t> router;
+  std::shared_ptr<control_socket_t> control;
+  setup_control(router, control);
+  const std::string socketfile = settings.control_filename;
+
+  std::atomic<bool> sent{false};
+  std::atomic<bool> done{false};
+  std::string response;
+  std::thread client([&] {
+    sent = true;
+    response = control_socket_request(socketfile,
+                                      R"({"method":"status","params":{}})");
+    done = true;
+  });
+
+  auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (!sent.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(5ms);
+  // Give the worker time to accept and block waiting for the poller.
+  std::this_thread::sleep_for(100ms);
+
+  const auto start = std::chrono::steady_clock::now();
+  control.reset();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start);
+  ASSERT_LT(elapsed.count(), 1000);
+  client.join();
+  ASSERT_TRUE(done.load());
+  ASSERT_TRUE(response.find("\"error\"") != std::string::npos);
+  ::unlink(socketfile.c_str());
+}
+
 int main(int argc, char **argv) {
   test_case_t tests{
       TEST(test_rawmidi_export_unexport),
@@ -733,6 +885,8 @@ int main(int argc, char **argv) {
       TEST(test_alsa_list_connect_disconnect),
       TEST(test_malformed_command_params_do_not_crash),
       TEST(test_control_socket_permissions),
+      TEST(test_control_socket_worker_dispatches_to_poller),
+      TEST(test_control_socket_shutdown_unblocks_worker),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

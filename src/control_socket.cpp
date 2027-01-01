@@ -19,9 +19,13 @@
 #include "control_commands.hpp"
 #include "factory.hpp"
 #include "settings.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <grp.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -44,7 +48,38 @@ const char *const MSG_TOO_LONG =
 
 static const std::regex PEER_COMMAND_RE = std::regex("^(\\d*)\\.(.*)");
 
+namespace {
+bool send_all(int fd, const char *data, size_t size) {
+  size_t sent = 0;
+  while (sent < size) {
+    const auto n = ::send(fd, data + sent, size - sent, MSG_NOSIGNAL);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (n == 0)
+      return false;
+    sent += static_cast<size_t>(n);
+  }
+  return true;
+}
+} // namespace
+
 control_socket_t::control_socket_t() {
+  // Stateful commands must run on the poller thread, just like the web API.
+  // socket I/O and JSON parsing stay here on the dedicated control thread.
+  command_queue_ = std::make_unique<queue_t>(
+      [this](const control_call_t &call) -> api_result_t {
+        return execute_control_call(*this, call);
+      });
+
+  wake_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (wake_fd < 0) {
+    ERROR("Could not create control socket eventfd: {}", strerror(errno));
+    return;
+  }
+
   std::string &socketfile = settings.control_filename;
 
   int ret = unlink(socketfile.c_str());
@@ -97,30 +132,114 @@ control_socket_t::control_socket_t() {
     WARNING("Could not set control socket permissions to 0660: {}",
             strerror(errno));
   }
-  connection_listener = rtpmidid::poller.add_fd_in(
-      socket, [this](int fd) { this->connection_ready(); });
-  INFO("Control socket ready at {}", socketfile);
   start_time = time(NULL);
+  stopping_.store(false);
+  worker_ = std::thread([this] { this->run(); });
+  INFO("Control socket ready at {}", socketfile);
 }
 
 // NOLINTNEXTLINE(bugprone-exception-escape)
 rtpmididns::control_socket_t::~control_socket_t() noexcept {
-  for (auto &client : clients) {
-    client.listener.stop();
+  // Wake a control worker blocked on the poller before joining it.
+  if (command_queue_)
+    command_queue_->close("control socket shutting down");
+  stopping_.store(true);
+  wake();
+  if (worker_.joinable())
+    worker_.join();
 
-    auto n = write(client.fd, MSG_CLOSE_CONN, strlen(MSG_CLOSE_CONN));
-    if (n < 0) {
-      DEBUG("Could not send goodbye packet to control.");
+  for (auto &client : clients) {
+    if (client.fd >= 0) {
+      if (!send_all(client.fd, MSG_CLOSE_CONN, strlen(MSG_CLOSE_CONN)))
+        DEBUG("Could not send goodbye packet to control.");
+      ::close(client.fd);
+      client.fd = -1;
     }
-    close(client.fd);
   }
-  connection_listener.stop();
-  close(socket);
+  clients.clear();
+  if (socket >= 0) {
+    ::close(socket);
+    socket = -1;
+  }
+  if (wake_fd >= 0) {
+    ::close(wake_fd);
+    wake_fd = -1;
+  }
+  command_queue_.reset();
   DEBUG("Closed control socket");
 }
 
+void control_socket_t::wake() {
+  if (wake_fd < 0)
+    return;
+  const uint64_t one = 1;
+  ssize_t written;
+  do {
+    written = ::write(wake_fd, &one, sizeof(one));
+  } while (written < 0 && errno == EINTR);
+  if (written < 0 && errno != EAGAIN)
+    WARNING("Control socket eventfd write failed: {}", strerror(errno));
+}
+
+void control_socket_t::drain_wake() {
+  if (wake_fd < 0)
+    return;
+  uint64_t value = 0;
+  for (;;) {
+    const auto n = ::read(wake_fd, &value, sizeof(value));
+    if (n > 0)
+      continue;
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+      WARNING("Control socket eventfd read failed: {}", strerror(errno));
+    return;
+  }
+}
+
+void control_socket_t::run() {
+  while (!stopping_.load(std::memory_order_relaxed)) {
+    std::vector<struct pollfd> pfds;
+    pfds.reserve(2 + clients.size());
+    pfds.push_back({wake_fd, POLLIN, 0});
+    if (socket >= 0)
+      pfds.push_back({socket, POLLIN, 0});
+    const size_t client_start = pfds.size();
+    for (const auto &client : clients)
+      pfds.push_back({client.fd, POLLIN, 0});
+
+    const auto n = ::poll(pfds.data(), pfds.size(), -1);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      ERROR("Control socket poll failed: {}", strerror(errno));
+      break;
+    }
+    if (stopping_.load(std::memory_order_relaxed))
+      break;
+    if (pfds[0].revents & POLLIN)
+      drain_wake();
+
+    const bool listener_ready =
+        socket >= 0 &&
+        (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL));
+    std::vector<int> ready_clients;
+    for (size_t i = client_start; i < pfds.size(); i++) {
+      if (pfds[i].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))
+        ready_clients.push_back(pfds[i].fd);
+    }
+    if (listener_ready)
+      connection_ready();
+    for (int fd : ready_clients)
+      data_ready(fd);
+  }
+}
+
 void rtpmididns::control_socket_t::connection_ready() {
-  int fd = accept(socket, NULL, NULL);
+  int fd;
+  do {
+    fd = accept(socket, nullptr, nullptr);
+  } while (fd == -1 && errno == EINTR);
 
   if (fd != -1) {
     if (clients.size() >= max_clients) {
@@ -131,11 +250,7 @@ void rtpmididns::control_socket_t::connection_ready() {
       ::close(fd);
       return;
     }
-    client_t client;
-    client.listener = rtpmidid::poller.add_fd_in(
-        fd, [this](int fd) { this->data_ready(fd); });
-    client.fd = fd;
-    clients.push_back(std::move(client));
+    clients.push_back(client_t{fd});
     // DEBUG("Added control connection: {}", fd);
   } else {
     ERROR("\"accept()\" failed, continuing...");
@@ -143,16 +258,18 @@ void rtpmididns::control_socket_t::connection_ready() {
 }
 
 void control_socket_t::data_ready(int fd) {
-  char buf[1024];                           // NOLINT
-  size_t l = recv(fd, buf, sizeof(buf), 0); // NOLINT
+  char buf[1024]; // NOLINT
+  ssize_t l;
+  do {
+    l = recv(fd, buf, sizeof(buf), 0); // NOLINT
+  } while (l < 0 && errno == EINTR);
   auto remove_client = [&](int client_fd) {
     auto it =
         std::find_if(clients.begin(), clients.end(), [client_fd](auto &client) {
           return client.fd == client_fd;
         });
     if (it != clients.end()) {
-      it->listener.stop();
-      close(it->fd);
+      ::close(it->fd);
       clients.erase(it);
     } else if (client_fd >= 0) {
       ::close(client_fd);
@@ -162,9 +279,8 @@ void control_socket_t::data_ready(int fd) {
     remove_client(fd);
     return;
   }
-  if (l >= sizeof(buf) - 1) {
-    auto w = write(fd, MSG_TOO_LONG, strlen(MSG_TOO_LONG));
-    if (w < 0) {
+  if (l >= static_cast<ssize_t>(sizeof(buf) - 1)) {
+    if (!send_all(fd, MSG_TOO_LONG, strlen(MSG_TOO_LONG))) {
       ERROR(
           "Could not send msg too long to control socket! Closing connection.");
       remove_client(fd);
@@ -174,8 +290,7 @@ void control_socket_t::data_ready(int fd) {
   buf[l] = 0;                               // NOLINT
   auto ret = parse_command(trim_copy(buf)); // NOLINT
   ret += "\n";
-  auto w = write(fd, ret.c_str(), ret.length());
-  if (w < 0) {
+  if (!send_all(fd, ret.c_str(), ret.length())) {
     ERROR("Could not send msg to control socket! Closing Connection.");
     remove_client(fd);
   }
@@ -228,20 +343,36 @@ std::string control_socket_t::parse_command(const std::string &command) {
 
   control_response_t response;
   response.id = request.id;
+  if (!command_queue_) {
+    response.error = "control command queue unavailable";
+    return json::serialize(response);
+  }
+  auto result = command_queue_->send_and_wait(call);
+  if (!result.ok) {
+    if (result.timed_out) {
+      response.error = "control command timed out";
+    } else {
+      response.error =
+          result.error.empty() ? "control command failed" : result.error;
+      if (!result.closed)
+        ERROR("Error running method: {}", *response.error);
+    }
+    return json::serialize(response);
+  }
   try {
-    api_result_t result = execute_control_call(*this, call);
     if (std::holds_alternative<peer_command_call_t>(call)) {
-      if (auto *error = std::get_if<error_result_t>(&result)) {
+      if (auto *error = std::get_if<error_result_t>(&result.value)) {
         response.error = error->error;
       } else {
-        response.result = std::move(result);
+        response.result = std::move(result.value);
       }
     } else {
-      response.result = std::move(result);
+      response.result = std::move(result.value);
     }
     return json::serialize(response);
   } catch (const std::exception &e) {
     ERROR("Error running method: {}", e.what());
+    response.result.reset();
     response.error = e.what();
     return json::serialize(response);
   }
