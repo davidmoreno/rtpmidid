@@ -7,7 +7,9 @@ The plugin currently uses a minimal native **X11 + Cairo** GUI embedded through
 the CLAP `clap.gui` extension. This was chosen over ImGui for the first
 functional UI because it needs no OpenGL/Vulkan context, no second toolkit
 event loop, and only uses X11/Cairo (both present in Bitwig’s Flatpak runtime).
-Styling can be revisited later; the functional controls are already there.
+The visual language follows the web control UI (`www/ui/style.css`): dark navy
+panels, orange accents, monospace uppercase labels, square corners and 1–2 px
+outlines.
 
 ## What is implemented
 
@@ -31,10 +33,13 @@ Styling can be revisited later; the functional controls are already there.
 - Embedded X11/Cairo GUI (`clap.gui`): shows the build version
   (`RTPMIDID_VERSION`, compiled into the `.clap`) and a clickable GitHub project
   link (opens via `xdg-open`/`gio open`), plus:
+  - resizable window: the logical 540x560 layout is uniformly scaled to the
+    host-provided size, preserving aspect ratio
   - connection status, active target, latency, loss/out-of-order/repairs,
     MIDI counters, journal/guard counters and TX/RX activity indicators
-  - discovered endpoint list with click-to-connect, scrolling (mouse wheel or
-    `Up`/`Down` buttons) and active-peer highlight
+  - discovered endpoint list with click-to-connect, mouse-drag scrollbar
+    (click the track to jump, drag the thumb), mouse wheel and `Up`/`Down`
+    buttons, plus active-peer highlight
   - `Disconnect` button
   - output MIDI channel selector (`As played`, or channels `1..16`)
   - `Sink`, `Source` and `Thru` checkboxes
@@ -87,8 +92,19 @@ From the repository root you can also use:
 
 ```sh
 make clap          # build rtpmidid-clap-midi-sink.clap
+make clap-test     # build and open an interactive X11 test window (close it to exit)
 make clap-install  # build and atomically replace ~/.clap/rtpmidid-clap-midi-sink.clap
 ```
+
+`make clap-test` runs `test_clap_midi_sink` with
+`RTPMIDID_CLAP_TEST_INTERACTIVE=1`, so the X11 GUI stays open for resizing,
+scrolling, help and control tinkering without a DAW. Discovery is disabled in
+this mode and no MIDI is required; close the window (WM close / Alt+F4) to
+finish the test run. The last window size (zoom) is remembered in
+`$XDG_CONFIG_HOME/rtpmidid/clap-midi-sink-window` (or
+`~/.config/rtpmidid/clap-midi-sink-window`); set
+`RTPMIDID_CLAP_WINDOW_STATE=0` to disable loading/saving it, or
+`RTPMIDID_CLAP_WINDOW_STATE_DIR=...` to use another directory.
 
 `clap-install` writes a temporary file and renames it into place, so a host
 that still has the previous `.clap` mapped (Bitwig keeps plugin instances in a
@@ -210,8 +226,7 @@ before granting the Avahi permission.
   one poller thread and one mDNS discovery service.
 - GUI is X11-only and embedded (no floating window and no native Wayland); it
   relies on the host implementing `clap.timer-support` (Bitwig does). It draws
-  with Cairo’s toy text API, so endpoint names are assumed Latin-1; visual
-  styling is intentionally minimal for now.
+  with Cairo’s toy text API, so endpoint names are assumed Latin-1.
 - Long SysEx over the CLAP transport is limited to `engine_t::max_midi_event_size`
   (256 bytes per event) and dropped/counted beyond that; a long SysEx needs
   splitting or a larger queue in the follow-up.

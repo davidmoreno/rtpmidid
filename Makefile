@@ -55,6 +55,7 @@ help:
 	@echo "                  (LIBFUZZER_SECONDS=30 LIBFUZZER_JOBS=$(JOBS) LIBFUZZER_ARGS=...)"
 	@echo " install   -- Installs to PREFIX or DESTDIR (default /usr/local/)"
 	@echo " clap      -- Builds the experimental CLAP MIDI sink plugin"
+	@echo " clap-test -- Builds and opens test_clap_midi_sink's interactive GUI window"
 	@echo " clap-install -- Builds and installs it to ~/.clap/ (override with CLAP_DIR=...)"
 	@echo " man       -- Generate man pages"
 	@echo
@@ -262,14 +263,21 @@ docker-mpc:
 docker-push:
 	docker push ghcr.io/davidmoreno/rtpmidid:latest
 
-.PHONY: clap clap-install
+.PHONY: clap clap-test clap-install
 CLAP_DIR ?= $(HOME)/.clap
 CLAP_PLUGIN := build/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap
 
 clap:
 	mkdir -p build
-	cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_CLAP_MIDI_SINK=ON -DENABLE_PCH=OFF $(if $(CXX),-DCMAKE_CXX_COMPILER=$(CXX))
+	cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_CLAP_MIDI_SINK=ON -DENABLE_TESTS=ON -DENABLE_PCH=OFF $(if $(CXX),-DCMAKE_CXX_COMPILER=$(CXX))
 	cmake --build build --target rtpmidid-clap-midi-sink -j$(JOBS)
+
+clap-test: clap
+	cmake --build build --target test_clap_midi_sink -j$(JOBS)
+	@echo "Opening interactive CLAP GUI test window (close it to exit)..."
+	cd build && RTPMIDID_CLAP_TEST_INTERACTIVE=1 \
+		RTPMIDID_CLAP_PLUGIN="$$PWD/experimental/clap-midi-sink/rtpmidid-clap-midi-sink.clap" \
+		./experimental/clap-midi-sink/test_clap_midi_sink
 
 clap-install: clap
 	mkdir -p "$(CLAP_DIR)"

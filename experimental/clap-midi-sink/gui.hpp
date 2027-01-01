@@ -67,8 +67,9 @@ public:
   bool hide();
   bool set_size(uint32_t width, uint32_t height);
   void get_size(uint32_t &width, uint32_t &height) const;
-  static bool can_resize() { return false; }
+  static bool can_resize() { return true; }
   static bool adjust_size(uint32_t &width, uint32_t &height);
+  static void get_resize_aspect(uint32_t &width, uint32_t &height);
   void on_timer();
   bool visible() const;
 

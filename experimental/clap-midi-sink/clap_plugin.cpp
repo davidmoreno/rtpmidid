@@ -1065,7 +1065,12 @@ public:
       return false;
     }
     std::memset(hints, 0, sizeof(*hints));
-    return false;
+    hints->can_resize_horizontally = true;
+    hints->can_resize_vertically = true;
+    hints->preserve_aspect_ratio = true;
+    gui_t::get_resize_aspect(hints->aspect_ratio_width,
+                             hints->aspect_ratio_height);
+    return true;
   }
 
   static bool gui_adjust_size(const clap_plugin_t *plugin, uint32_t *width,

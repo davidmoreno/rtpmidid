@@ -20,12 +20,15 @@
 #include "test_case.hpp"
 
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <clap/clap.h>
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <poll.h>
 #include <thread>
 #include <vector>
 
@@ -108,16 +111,54 @@ void test_engine_starts_sends_and_restarts() {
 // CLAP DSO test
 // ---------------------------------------------------------------------------
 
-const void *fake_get_extension(const clap_host_t *, const char *) {
-  return nullptr;
-}
 void fake_request_restart(const clap_host_t *) {}
 void fake_request_process(const clap_host_t *) {}
 void fake_request_callback(const clap_host_t *) {}
 
 struct fake_host_t {
   clap_host_t host{};
+  clap_host_timer_support_t timer_support{};
+  clap_id timer_id = 0;
+  bool timer_registered = false;
 };
+
+const void *fake_get_extension(const clap_host_t *host, const char *id) {
+  auto *self = host && host->host_data
+                   ? static_cast<fake_host_t *>(host->host_data)
+                   : nullptr;
+  if (self && id && std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0) {
+    return &self->timer_support;
+  }
+  return nullptr;
+}
+
+bool fake_register_timer(const clap_host_t *host, uint32_t period_ms,
+                         clap_id *timer_id) {
+  (void)period_ms;
+  auto *self = host && host->host_data
+                   ? static_cast<fake_host_t *>(host->host_data)
+                   : nullptr;
+  if (!self || !timer_id) {
+    return false;
+  }
+  self->timer_id = 1;
+  self->timer_registered = true;
+  *timer_id = self->timer_id;
+  return true;
+}
+
+bool fake_unregister_timer(const clap_host_t *host, clap_id timer_id) {
+  auto *self = host && host->host_data
+                   ? static_cast<fake_host_t *>(host->host_data)
+                   : nullptr;
+  if (!self) {
+    return false;
+  }
+  if (self->timer_id == timer_id) {
+    self->timer_registered = false;
+  }
+  return true;
+}
 
 struct input_events_t {
   const clap_event_header_t *events[4]{};
@@ -173,7 +214,13 @@ int64_t mem_read(const clap_istream_t *stream, void *buffer, uint64_t size) {
 
 void test_clap_plugin_dso(const char *plugin_path) {
   ASSERT_TRUE(plugin_path != nullptr && *plugin_path != '\0');
+  const char *interactive_env = std::getenv("RTPMIDID_CLAP_TEST_INTERACTIVE");
+  const bool interactive = interactive_env && *interactive_env &&
+                           std::strcmp(interactive_env, "0") != 0;
   setenv("RTPMIDID_CLAP_NO_DISCOVERY", "1", 1);
+  if (!interactive) {
+    setenv("RTPMIDID_CLAP_WINDOW_STATE", "0", 1);
+  }
   unsetenv("RTPMIDID_CLAP_PEER");
 
   void *handle = dlopen(plugin_path, RTLD_NOW | RTLD_LOCAL);
@@ -199,6 +246,7 @@ void test_clap_plugin_dso(const char *plugin_path) {
 
   fake_host_t fake_host;
   fake_host.host.clap_version = CLAP_VERSION;
+  fake_host.host.host_data = &fake_host;
   fake_host.host.name = "fake-host";
   fake_host.host.vendor = "test";
   fake_host.host.url = "http://example.invalid";
@@ -207,6 +255,8 @@ void test_clap_plugin_dso(const char *plugin_path) {
   fake_host.host.request_restart = &fake_request_restart;
   fake_host.host.request_process = &fake_request_process;
   fake_host.host.request_callback = &fake_request_callback;
+  fake_host.timer_support.register_timer = &fake_register_timer;
+  fake_host.timer_support.unregister_timer = &fake_unregister_timer;
 
   const clap_plugin_t *plugin =
       factory->create_plugin(factory, &fake_host.host, desc->id);
@@ -254,11 +304,51 @@ void test_clap_plugin_dso(const char *plugin_path) {
   ASSERT_TRUE(gui->get_size(plugin, &gui_width, &gui_height));
   ASSERT_GT(gui_width, 0U);
   ASSERT_GT(gui_height, 0U);
+  ASSERT_TRUE(gui->can_resize(plugin));
+  clap_gui_resize_hints_t hints{};
+  ASSERT_TRUE(gui->get_resize_hints(plugin, &hints));
+  ASSERT_TRUE(hints.can_resize_horizontally);
+  ASSERT_TRUE(hints.can_resize_vertically);
+  ASSERT_TRUE(hints.preserve_aspect_ratio);
+  ASSERT_EQUAL(hints.aspect_ratio_width, 540U);
+  ASSERT_EQUAL(hints.aspect_ratio_height, 560U);
+  uint32_t adjusted_width = 1000;
+  uint32_t adjusted_height = 600;
+  ASSERT_TRUE(gui->adjust_size(plugin, &adjusted_width, &adjusted_height));
+  ASSERT_TRUE(adjusted_width <= 1000U);
+  ASSERT_TRUE(adjusted_height <= 600U);
+  ASSERT_TRUE(adjusted_width >= 360U);
+  ASSERT_TRUE(adjusted_height >= 374U);
 
   // Exercise actual window creation when an X display is available.
   if (Display *x_display = XOpenDisplay(nullptr)) {
-    Window parent = XCreateSimpleWindow(x_display, DefaultRootWindow(x_display),
-                                        0, 0, 640, 480, 0, 0, 0);
+    const uint32_t parent_width = interactive ? gui_width : 640;
+    const uint32_t parent_height = interactive ? gui_height : 480;
+    Window parent =
+        XCreateSimpleWindow(x_display, DefaultRootWindow(x_display), 0, 0,
+                            parent_width, parent_height, 0, 0, 0);
+    Atom wm_protocols = None;
+    Atom wm_delete = None;
+    if (interactive) {
+      XStoreName(x_display, parent, "rtpmidid sink - interactive test");
+      wm_protocols = XInternAtom(x_display, "WM_PROTOCOLS", False);
+      wm_delete = XInternAtom(x_display, "WM_DELETE_WINDOW", False);
+      XSetWMProtocols(x_display, parent, &wm_delete, 1);
+      XSelectInput(x_display, parent, StructureNotifyMask);
+      XSizeHints size_hints{};
+      size_hints.flags = PAspect | PMinSize | PMaxSize;
+      size_hints.min_width = 360;
+      size_hints.min_height = 374;
+      size_hints.max_width = 2160;
+      size_hints.max_height = 2240;
+      size_hints.min_aspect.x = int(hints.aspect_ratio_width);
+      size_hints.min_aspect.y = int(hints.aspect_ratio_height);
+      size_hints.max_aspect.x = int(hints.aspect_ratio_width);
+      size_hints.max_aspect.y = int(hints.aspect_ratio_height);
+      XSetWMNormalHints(x_display, parent, &size_hints);
+      XMapWindow(x_display, parent);
+      XFlush(x_display);
+    }
     XSync(x_display, False);
     ASSERT_TRUE(gui->create(plugin, CLAP_WINDOW_API_X11, false));
     clap_window_t clap_window{};
@@ -266,10 +356,76 @@ void test_clap_plugin_dso(const char *plugin_path) {
     clap_window.x11 = parent;
     ASSERT_TRUE(gui->set_parent(plugin, &clap_window));
     ASSERT_TRUE(gui->show(plugin));
-    ASSERT_TRUE(gui->set_size(plugin, 480, 360));
+    bool parent_destroyed = false;
+    if (interactive) {
+      std::fprintf(stderr, "Interactive CLAP GUI: close the window to exit.\n");
+      ASSERT_TRUE(plugin->activate(plugin, 48000.0, 1, 512));
+      auto *plugin_timer = static_cast<const clap_plugin_timer_support_t *>(
+          plugin->get_extension(plugin, CLAP_EXT_TIMER_SUPPORT));
+      double auto_close_seconds = 0.0;
+      if (const char *seconds =
+              std::getenv("RTPMIDID_CLAP_TEST_INTERACTIVE_SECONDS")) {
+        auto_close_seconds = std::atof(seconds);
+      }
+      const auto deadline =
+          std::chrono::steady_clock::now() +
+          std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+              std::chrono::duration<double>(auto_close_seconds));
+      bool closed = false;
+      while (!closed) {
+        while (XPending(x_display) > 0) {
+          XEvent event{};
+          XNextEvent(x_display, &event);
+          if (event.type == ClientMessage &&
+              event.xclient.message_type == wm_protocols &&
+              Atom(event.xclient.data.l[0]) == wm_delete) {
+            closed = true;
+          } else if (event.type == DestroyNotify &&
+                     event.xdestroywindow.window == parent) {
+            parent_destroyed = true;
+            closed = true;
+          } else if (event.type == ConfigureNotify &&
+                     event.xconfigure.window == parent &&
+                     event.xconfigure.width > 0 &&
+                     event.xconfigure.height > 0) {
+            uint32_t width = uint32_t(event.xconfigure.width);
+            uint32_t height = uint32_t(event.xconfigure.height);
+            if (gui->adjust_size(plugin, &width, &height)) {
+              gui->set_size(plugin, width, height);
+            }
+          }
+        }
+        if (closed) {
+          break;
+        }
+        if (auto_close_seconds > 0.0 &&
+            std::chrono::steady_clock::now() >= deadline) {
+          closed = true;
+          break;
+        }
+        if (plugin_timer && plugin_timer->on_timer &&
+            fake_host.timer_registered) {
+          plugin_timer->on_timer(plugin, fake_host.timer_id);
+        }
+        struct pollfd pfd{};
+        pfd.fd = ConnectionNumber(x_display);
+        pfd.events = POLLIN;
+        ::poll(&pfd, 1, 25);
+      }
+      plugin->deactivate(plugin);
+    } else {
+      ASSERT_TRUE(gui->set_size(plugin, 480, 360));
+      uint32_t resized_width = 0;
+      uint32_t resized_height = 0;
+      ASSERT_TRUE(gui->get_size(plugin, &resized_width, &resized_height));
+      ASSERT_EQUAL(resized_width, 480U);
+      ASSERT_EQUAL(resized_height, 374U);
+    }
     ASSERT_TRUE(gui->hide(plugin));
     gui->destroy(plugin);
-    XDestroyWindow(x_display, parent);
+    if (!parent_destroyed) {
+      XDestroyWindow(x_display, parent);
+    }
     XCloseDisplay(x_display);
   }
 
