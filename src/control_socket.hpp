@@ -18,6 +18,7 @@
 
 #pragma once
 #include "aseq.hpp"
+#include "control_commands.hpp"
 #include "midirouter.hpp"
 #include "rtpmidid/poller.hpp"
 #include "rtpmidid/utils.hpp"
@@ -32,17 +33,10 @@ class mdns_rtpmidi_t;
 namespace rtpmididns {
 class rtpmidi_remote_handler_t;
 
-/// [[json]]
-struct control_request_t {
-  std::optional<std::string> method;
-  std::optional<json::value_t> params;
-  std::optional<json::value_t> id;
-};
-
-/// [[json]]
+/// [[json/wo]]
 struct control_response_t {
-  json::value_t id = nullptr;
-  std::optional<json::value_t> result;
+  request_id_t id = nullptr;
+  std::optional<api_result_t> result;
   std::optional<std::string> error;
 };
 

@@ -17,6 +17,7 @@
  */
 #pragma once
 
+#include "command_results.hpp"
 #include "json.hpp"
 #include <cstdint>
 #include <optional>
@@ -26,7 +27,7 @@
 namespace rtpmididns {
 class control_socket_t;
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_capabilities_t {
   bool read = false;
   bool write = false;
@@ -34,13 +35,13 @@ struct alsa_capabilities_t {
   bool subs_write = false;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_port_connections_t {
   std::vector<std::string> to;
   std::vector<std::string> from;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_port_t {
   int id = 0;
   std::string name;
@@ -52,7 +53,7 @@ struct alsa_port_t {
   std::optional<std::string> role_name;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_client_t {
   int id = 0;
   std::string name;
@@ -61,13 +62,13 @@ struct alsa_client_t {
   std::vector<alsa_port_t> ports;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_list_t {
   int daemon_client = 0;
   std::vector<alsa_client_t> clients;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_operation_item_t {
   std::string from;
   std::string to;
@@ -77,7 +78,7 @@ struct alsa_operation_item_t {
   std::optional<std::string> error;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_operation_result_t {
   std::optional<std::string> from;
   std::optional<std::string> to;
@@ -88,18 +89,30 @@ struct alsa_operation_result_t {
   std::optional<std::vector<std::string>> warnings;
 };
 
+/// [[json/ro]]
+struct alsa_endpoint_params_t {
+  std::optional<std::string> from;
+  std::optional<std::string> to;
+  std::optional<std::variant<bool, int64_t, std::string>> bidirectional;
+};
+
+using alsa_list_result_t = std::variant<alsa_list_t, error_result_t>;
+using alsa_operation_command_result_t =
+    std::variant<alsa_operation_result_t, error_result_t>;
+
 /// List ALSA sequencer clients, ports, capabilities and connections, with
 /// daemon-owned ports tagged with their role (network export, remote peer...).
-json::value_t alsa_list(control_socket_t &control, const json::value_t &params);
+alsa_list_result_t alsa_list(control_socket_t &control);
 
 /// Connect two ALSA sequencer ports. By default connects both directions, or
 /// as many directions as the ports permit.
-json::value_t alsa_connect(control_socket_t &control,
-                           const json::value_t &params);
+alsa_operation_command_result_t
+alsa_connect(control_socket_t &control, const alsa_endpoint_params_t &params);
 
 /// Disconnect two ALSA sequencer ports. By default disconnects both directions.
-json::value_t alsa_disconnect(control_socket_t &control,
-                              const json::value_t &params);
+alsa_operation_command_result_t
+alsa_disconnect(control_socket_t &control,
+                const alsa_endpoint_params_t &params);
 } // namespace rtpmididns
 
 // Generated serializer/deserializer specializations for these models.

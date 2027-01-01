@@ -19,8 +19,6 @@
 #include "midipeer.hpp"
 #include "midirouter.hpp"
 
-#include "json.hpp"
-
 namespace rtpmididns {
 
 midipeer_t::~midipeer_t() {
@@ -28,18 +26,16 @@ midipeer_t::~midipeer_t() {
     router->remove_peer(peer_id);
   }
 }
-json::value_t midipeer_t::command(const std::string &cmd,
-                                  const json::value_t &data) {
+peer_command_result_t midipeer_t::command(const std::string &cmd,
+                                          const peer_command_params_t &) {
   ERROR("Unknown command: {}", cmd);
   if (cmd == "help") {
-    return json::value_t::object();
+    return empty_result_t{};
   }
   if (cmd == "status") {
-    return json::to_value(status());
+    return status();
   }
-  json::value_t result = json::value_t::object();
-  result["error"] = "Command not implemented";
-  return result;
+  return error_result_t{"Command not implemented"};
 }
 } // namespace rtpmididns
 

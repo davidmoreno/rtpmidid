@@ -30,14 +30,14 @@ namespace rtpmididns {
 /// device-listing and web boundaries, so they live in one small header rather
 /// than in any single owner module.
 
-/// [[json]]
+/// [[json/wo]]
 struct latency_ms_t {
   double last = 0.0;
   double average = 0.0;
   double stddev = 0.0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct playout_status_t {
   std::optional<std::string> strategy;
   std::optional<double> offset_ms;
@@ -75,14 +75,14 @@ struct playout_status_t {
   std::optional<uint64_t> late_writes;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct rtp_output_status_t {
   uint64_t forwarded_events = 0;
   uint64_t monotonic_clamps = 0;
   double max_forwarded_delay_ms = 0.0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct journal_status_t {
   bool enabled = false;
   uint32_t journals_received = 0;
@@ -103,7 +103,7 @@ struct journal_status_t {
   uint32_t feedback_received = 0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct peer_local_t {
   uint16_t sequence_number = 0;
   uint16_t sequence_number_ack = 0;
@@ -113,7 +113,7 @@ struct peer_local_t {
   std::string hostname;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct peer_remote_t {
   std::string name;
   uint16_t sequence_number = 0;
@@ -122,7 +122,7 @@ struct peer_remote_t {
   std::string hostname;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct rtp_peer_detail_t {
   latency_ms_t latency_ms;
   std::string status;
@@ -133,32 +133,32 @@ struct rtp_peer_detail_t {
   peer_remote_t remote;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct peer_stats_t {
   int recv = 0;
   int sent = 0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct listener_endpoint_t {
   std::string hostname;
   std::string port;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct alsa_connection_t {
   std::string alsa;
   uint32_t local = 0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct rtp_listening_t {
   std::string name;
   int control_port = 0;
   int midi_port = 0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct peer_status_t {
   std::optional<std::string> name;
   std::optional<rtp_peer_detail_t> peer;

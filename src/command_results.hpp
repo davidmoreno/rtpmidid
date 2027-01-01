@@ -15,16 +15,42 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #pragma once
 
 #include "json.hpp"
+#include <optional>
 #include <string>
+#include <variant>
 
 namespace rtpmididns {
-/// Return the scalar at @p key as a string, or @p def when missing or not a
-/// scalar.
-std::string maybe_string(const json::value_t &j, const char *key,
-                         const char *def = "");
-/// Convert a JSON scalar to a string; other JSON types become an empty string.
-std::string json_to_string(const json::value_t &value);
+
+/// Generic result shapes shared by the control protocol, peer commands and
+/// HTTP replies.
+
+/// [[json/wo]]
+struct error_result_t {
+  std::string error;
+};
+
+/// [[json/wo]]
+struct ok_result_t {
+  bool ok = true;
+  std::optional<bool> already;
+};
+
+/// [[json/wo]]
+struct empty_result_t {};
+
+/// [[json/wo]]
+struct help_entry_t {
+  std::string name;
+  std::string description;
+};
+
+using status_result_t = std::variant<ok_result_t, error_result_t>;
+
 } // namespace rtpmididns
+
+// Generated serializer/deserializer specializations for these models.
+#include "command_results_json.hpp"

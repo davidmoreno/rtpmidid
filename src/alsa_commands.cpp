@@ -17,8 +17,6 @@
  */
 #include "alsa_commands.hpp"
 
-#include "control_commands.hpp"
-
 #include "aseq.hpp"
 #include "control_socket.hpp"
 #include "local_alsa_listener.hpp"
@@ -41,8 +39,16 @@ namespace rtpmididns {
 
 namespace {
 
-json::value_t error_json(const std::string &message) {
-  return json::to_value(error_result_t{message});
+bool params_bidirectional(const alsa_endpoint_params_t &params) {
+  if (!params.bidirectional)
+    return true;
+  if (auto *flag = std::get_if<bool>(&*params.bidirectional))
+    return *flag;
+  if (auto *number = std::get_if<int64_t>(&*params.bidirectional))
+    return *number != 0;
+  if (auto *text = std::get_if<std::string>(&*params.bidirectional))
+    return *text == "true" || *text == "1";
+  return true;
 }
 
 std::string port_address(const aseq_t::port_t &port) {
@@ -99,22 +105,6 @@ std::string client_type_string(aseq_t::client_type_e type) {
   default:
     return "software";
   }
-}
-
-bool json_bool(const json::value_t &params, const char *key,
-               bool default_value) {
-  if (!params.is_object() || !params.contains(key))
-    return default_value;
-  const auto &value = params[key];
-  if (value.is_boolean())
-    return value.get<bool>();
-  if (value.is_number_integer())
-    return value.get<int64_t>() != 0;
-  if (value.is_string()) {
-    const auto text = value.get<std::string>();
-    return text == "true" || text == "1";
-  }
-  return default_value;
 }
 
 struct daemon_role_t {
@@ -197,13 +187,11 @@ struct endpoint_pair_t {
 };
 
 std::pair<std::optional<endpoint_pair_t>, std::string>
-parse_endpoint_pair(const json::value_t &params) {
-  if (!params.is_object() || !params.contains("from") ||
-      !params["from"].is_string() || !params.contains("to") ||
-      !params["to"].is_string())
+parse_endpoint_pair(const alsa_endpoint_params_t &params) {
+  if (!params.from || !params.to)
     return {std::nullopt, "Need 'from' and 'to' as ALSA addresses CLIENT:PORT"};
-  auto from = parse_port_address(params["from"].get<std::string>());
-  auto to = parse_port_address(params["to"].get<std::string>());
+  auto from = parse_port_address(*params.from);
+  auto to = parse_port_address(*params.to);
   if (!from || !to)
     return {std::nullopt,
             "Invalid ALSA address; use CLIENT:PORT (for example 24:0)"};
@@ -215,9 +203,9 @@ parse_endpoint_pair(const json::value_t &params) {
 
 } // namespace
 
-json::value_t alsa_list(control_socket_t &control, const json::value_t &) {
+alsa_list_result_t alsa_list(control_socket_t &control) {
   if (!control.aseq)
-    return error_json("ALSA sequencer unavailable");
+    return error_result_t{"ALSA sequencer unavailable"};
 
   auto &aseq = *control.aseq;
   const auto roles = daemon_roles(control);
@@ -277,20 +265,20 @@ json::value_t alsa_list(control_socket_t &control, const json::value_t &) {
     result.clients.push_back(std::move(client));
   });
 
-  return json::to_value(result);
+  return result;
 }
 
-json::value_t alsa_connect(control_socket_t &control,
-                           const json::value_t &params) {
+alsa_operation_command_result_t
+alsa_connect(control_socket_t &control, const alsa_endpoint_params_t &params) {
   auto [endpoints, error] = parse_endpoint_pair(params);
   if (!endpoints)
-    return error_json(error);
+    return error_result_t{error};
   if (!control.aseq)
-    return error_json("ALSA sequencer unavailable");
+    return error_result_t{"ALSA sequencer unavailable"};
 
   const auto source = endpoints->from;
   const auto dest = endpoints->to;
-  const bool bidirectional = json_bool(params, "bidirectional", true);
+  const bool bidirectional = params_bidirectional(params);
 
   std::vector<std::pair<aseq_t::port_t, aseq_t::port_t>> directions;
   directions.emplace_back(source, dest);
@@ -338,20 +326,21 @@ json::value_t alsa_connect(control_socket_t &control,
     if (!errors.empty())
       result.warnings = errors;
   }
-  return json::to_value(result);
+  return result;
 }
 
-json::value_t alsa_disconnect(control_socket_t &control,
-                              const json::value_t &params) {
+alsa_operation_command_result_t
+alsa_disconnect(control_socket_t &control,
+                const alsa_endpoint_params_t &params) {
   auto [endpoints, error] = parse_endpoint_pair(params);
   if (!endpoints)
-    return error_json(error);
+    return error_result_t{error};
   if (!control.aseq)
-    return error_json("ALSA sequencer unavailable");
+    return error_result_t{"ALSA sequencer unavailable"};
 
   const auto source = endpoints->from;
   const auto dest = endpoints->to;
-  const bool bidirectional = json_bool(params, "bidirectional", true);
+  const bool bidirectional = params_bidirectional(params);
 
   std::vector<std::pair<aseq_t::port_t, aseq_t::port_t>> directions;
   directions.emplace_back(source, dest);
@@ -400,7 +389,7 @@ json::value_t alsa_disconnect(control_socket_t &control,
     if (!errors.empty())
       result.warnings = errors;
   }
-  return json::to_value(result);
+  return result;
 }
 
 } // namespace rtpmididns

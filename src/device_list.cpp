@@ -403,11 +403,9 @@ bool rawmidi_is_exported(control_socket_t &control, const std::string &device) {
 }
 
 std::vector<device_entry_t> list_devices(control_socket_t &control,
-                                         const json::value_t &params) {
-  const std::string location = params.is_object()
-                                   ? params.value("location", "local,network")
-                                   : "local,network";
-  const std::string type = params.is_object() ? params.value("type", "") : "";
+                                         const list_params_t &params) {
+  const std::string location = params.location.value_or("local,network");
+  const std::string type = params.type.value_or("");
   const bool want_local = location.find("local") != std::string::npos ||
                           location == "all" || location.empty();
   const bool want_network = location.find("network") != std::string::npos ||
@@ -580,8 +578,8 @@ std::vector<device_entry_t> list_devices(control_socket_t &control,
 
 std::optional<device_entry_t> find_device_entry(control_socket_t &control,
                                                 const std::string &id) {
-  json::value_t params = json::value_t::object();
-  params["location"] = "local,network";
+  list_params_t params;
+  params.location = "local,network";
   auto entries = list_devices(control, params);
   for (const auto &entry : entries) {
     if (entry.id == id)

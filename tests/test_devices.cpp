@@ -10,16 +10,17 @@
 #include "../src/settings.hpp"
 #include "../tests/test_case.hpp"
 #include "test_utils.hpp"
+#include <algorithm>
 #include <memory>
 #include <rtpmidid/mdns_rtpmidi.hpp>
 #include <rtpmidid/rtpclient.hpp>
 #include <string>
 #include <sys/stat.h>
+#include <variant>
 
 using namespace std::chrono_literals;
 
 namespace rtpmididns {
-using json_t = json::value_t;
 // NOLINTNEXTLINE
 settings_t settings;
 // NOLINTNEXTLINE
@@ -31,18 +32,73 @@ const char *VERSION = "TEST";
 namespace {
 using namespace rtpmididns;
 
-json_t find_device(const json_t &entries, const std::string &id) {
-  if (entries.is_array()) {
-    for (const auto &entry : entries) {
-      if (entry.value("id", "") == id)
-        return entry;
-    }
+api_result_t run_safe(control_socket_t &control, const std::string &method,
+                      std::string_view params = "{}") {
+  try {
+    return run_control_command(control, method, params);
+  } catch (const std::exception &e) {
+    return error_result_t{e.what()};
   }
-  return json_t::object();
 }
 
-json_t list(control_socket_t &control, const std::string &location) {
-  return run_control_command(control, "list", json_t{{"location", location}});
+bool is_error(const api_result_t &result) {
+  return std::holds_alternative<error_result_t>(result);
+}
+
+bool is_ok(const api_result_t &result) {
+  if (auto *ok = std::get_if<ok_result_t>(&result))
+    return ok->ok;
+  if (auto *connect = std::get_if<connect_result_t>(&result))
+    return connect->ok.value_or(false);
+  if (auto *op = std::get_if<alsa_operation_result_t>(&result))
+    return op->ok.value_or(false);
+  return false;
+}
+
+bool is_already(const api_result_t &result) {
+  if (auto *ok = std::get_if<ok_result_t>(&result))
+    return ok->already.value_or(false);
+  if (auto *connect = std::get_if<connect_result_t>(&result))
+    return connect->already.value_or(false);
+  return false;
+}
+
+std::vector<device_entry_t> list(control_socket_t &control,
+                                 const std::string &location) {
+  auto result = run_safe(control, "list",
+                         FMT::format(R"({{"location":"{}"}})", location));
+  auto *entries = std::get_if<std::vector<device_entry_t>>(&result);
+  ASSERT_TRUE(entries != nullptr);
+  return *entries;
+}
+
+device_entry_t find_device(const std::vector<device_entry_t> &entries,
+                           const std::string &id) {
+  for (const auto &entry : entries) {
+    if (entry.id == id)
+      return entry;
+  }
+  return device_entry_t{};
+}
+
+const alsa_operation_result_t *as_alsa_operation(const api_result_t &result) {
+  return std::get_if<alsa_operation_result_t>(&result);
+}
+
+std::optional<alsa_port_t> find_alsa_port(const alsa_list_t &listing,
+                                          const std::string &address) {
+  for (const auto &client : listing.clients) {
+    for (const auto &port : client.ports) {
+      if (port.address == address)
+        return port;
+    }
+  }
+  return std::nullopt;
+}
+
+bool string_list_contains(const std::vector<std::string> &values,
+                          const std::string &value) {
+  return std::find(values.begin(), values.end(), value) != values.end();
 }
 
 void setup_control(std::shared_ptr<midirouter_t> &router,
@@ -73,44 +129,44 @@ void test_rawmidi_export_unexport() {
 
   const std::string id = "rawmidi:/dev/snd/midiC0D0";
   auto before = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(before.value("type", "") == "rawmidi");
-  ASSERT_FALSE(before.value("exported", true));
-  ASSERT_TRUE(before.value("status", "") == "available");
-  ASSERT_EQUAL(before["peer_ids"].size(), 0u);
+  ASSERT_TRUE(before.type == "rawmidi");
+  ASSERT_FALSE(before.exported);
+  ASSERT_TRUE(before.status == "available");
+  ASSERT_EQUAL(before.peer_ids.size(), 0u);
 
   auto exported =
-      run_control_command(*control, "device.export", json_t{{"id", id}});
-  ASSERT_TRUE(exported.value("ok", false));
+      run_safe(*control, "device.export", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(exported));
   ASSERT_EQUAL(router->peers.size(), 2u);
   auto after_export = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(after_export.value("exported", false));
-  ASSERT_TRUE(after_export.value("status", "") == "exported");
-  ASSERT_GT(after_export["peer_ids"].size(), 0u);
-  ASSERT_TRUE(after_export["share"].is_object());
-  ASSERT_GT(after_export["share"]["port"].get<int>(), 0);
-  ASSERT_GT(after_export["share"]["addresses"].size(), 0u);
+  ASSERT_TRUE(after_export.exported);
+  ASSERT_TRUE(after_export.status == "exported");
+  ASSERT_GT(after_export.peer_ids.size(), 0u);
+  ASSERT_TRUE(std::holds_alternative<share_info_t>(after_export.share));
+  const auto &share = std::get<share_info_t>(after_export.share);
+  ASSERT_GT(share.port, 0);
+  ASSERT_GT(share.addresses.size(), 0u);
 
   auto again =
-      run_control_command(*control, "device.export", json_t{{"id", id}});
-  ASSERT_TRUE(again.value("ok", false));
-  ASSERT_TRUE(again.value("already", false));
+      run_safe(*control, "device.export", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(again));
+  ASSERT_TRUE(is_already(again));
   ASSERT_EQUAL(router->peers.size(), 2u);
 
-  auto unexported =
-      run_control_command(*control, "device.unexport", json_t{{"id", id}});
-  ASSERT_TRUE(unexported.value("ok", false));
+  auto unexported = run_safe(*control, "device.unexport",
+                             FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(unexported));
   ASSERT_EQUAL(router->peers.size(), 0u);
   auto after_unexport = find_device(list(*control, "local"), id);
-  ASSERT_FALSE(after_unexport.value("exported", true));
-  ASSERT_TRUE(after_unexport.value("status", "") == "available");
-  ASSERT_TRUE(after_unexport["share"].is_null());
+  ASSERT_FALSE(after_unexport.exported);
+  ASSERT_TRUE(after_unexport.status == "available");
+  ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(after_unexport.share));
 
-  // Can be exported again from the same configuration.
   auto reexported =
-      run_control_command(*control, "device.export", json_t{{"id", id}});
-  ASSERT_TRUE(reexported.value("ok", false));
+      run_safe(*control, "device.export", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(reexported));
   ASSERT_EQUAL(router->peers.size(), 2u);
-  run_control_command(*control, "device.unexport", json_t{{"id", id}});
+  run_safe(*control, "device.unexport", FMT::format(R"({{"id":"{}"}})", id));
   ASSERT_EQUAL(router->peers.size(), 0u);
   settings.rawmidi.clear();
 }
@@ -123,20 +179,19 @@ void test_rawmidi_runtime_export_command() {
   std::shared_ptr<control_socket_t> control;
   setup_control(router, control);
 
-  auto result = run_control_command(*control, "export.rawmidi",
-                                    json_t{{"device", "/dev/snd/midiC0D0"},
-                                           {"name", "Runtime Raw"},
-                                           {"local_udp_port", "0"}});
-  ASSERT_TRUE(result.value("ok", false));
+  auto result = run_safe(
+      *control, "export.rawmidi",
+      R"({"device":"/dev/snd/midiC0D0","name":"Runtime Raw","local_udp_port":"0"})");
+  ASSERT_TRUE(is_ok(result));
   const std::string id = "rawmidi:/dev/snd/midiC0D0";
   auto entry = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(entry.value("name", "") == "Runtime Raw");
-  ASSERT_TRUE(entry.value("exported", false));
+  ASSERT_TRUE(entry.name == "Runtime Raw");
+  ASSERT_TRUE(entry.exported);
 
-  run_control_command(*control, "device.unexport", json_t{{"id", id}});
+  run_safe(*control, "device.unexport", FMT::format(R"({{"id":"{}"}})", id));
   auto available = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(available.value("name", "") == "Runtime Raw");
-  ASSERT_FALSE(available.value("exported", true));
+  ASSERT_TRUE(available.name == "Runtime Raw");
+  ASSERT_FALSE(available.exported);
   settings.rawmidi.clear();
 }
 
@@ -168,28 +223,27 @@ void test_alsa_export_unexport_and_internal_rejected() {
   const std::string id =
       FMT::format("alsa-seq:{}:{}", external->client_id, external_port);
   auto before = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(before.value("type", "") == "alsa-seq");
-  ASSERT_FALSE(before.value("exported", true));
+  ASSERT_TRUE(before.type == "alsa-seq");
+  ASSERT_FALSE(before.exported);
 
   auto exported =
-      run_control_command(*control, "device.export", json_t{{"id", id}});
-  ASSERT_TRUE(exported.value("ok", false));
+      run_safe(*control, "device.export", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(exported));
   poller_wait_until([&] {
     return multi->aseqpeers.find(aseq_t::port_t{
                external->client_id, external_port}) != multi->aseqpeers.end();
   });
   ASSERT_EQUAL(multi->aseqpeers.size(), 1u);
   auto after_export = find_device(list(*control, "local"), id);
-  ASSERT_TRUE(after_export.value("exported", false));
-  ASSERT_TRUE(after_export.value("status", "") == "exported");
-  ASSERT_TRUE(after_export["share"].is_object());
-  ASSERT_GT(after_export["share"]["port"].get<int>(), 0);
-  ASSERT_EQUAL(after_export["connections"].size(), 0u);
+  ASSERT_TRUE(after_export.exported);
+  ASSERT_TRUE(after_export.status == "exported");
+  ASSERT_TRUE(std::holds_alternative<share_info_t>(after_export.share));
+  const auto &share = std::get<share_info_t>(after_export.share);
+  ASSERT_GT(share.port, 0);
+  ASSERT_EQUAL(after_export.connections.size(), 0u);
 
-  // Several remote clients on one exported peer produce one connection entry
-  // each, with latency/playout/journal info.
   {
-    const auto port = after_export["share"]["port"].get<int>();
+    const auto port = share.port;
     rtpmidid::rtpclient_t client1("Conn1");
     client1.add_server_address("127.0.0.1", std::to_string(port));
     rtpmidid::rtpclient_t client2("Conn2");
@@ -207,32 +261,30 @@ void test_alsa_export_unexport_and_internal_rejected() {
     ASSERT_TRUE(client2.peer.status ==
                 rtpmidid::rtppeer_t::status_e::CONNECTED);
     auto with_connections = find_device(list(*control, "local"), id);
-    ASSERT_EQUAL(with_connections["connections"].size(), 2u);
-    for (const auto &connection : with_connections["connections"]) {
-      ASSERT_TRUE(connection.contains("latency_ms"));
-      ASSERT_TRUE(connection.contains("playout"));
-      ASSERT_TRUE(connection.contains("journal"));
-      ASSERT_TRUE(connection.contains("rtp_output"));
+    ASSERT_EQUAL(with_connections.connections.size(), 2u);
+    for (const auto &connection : with_connections.connections) {
+      ASSERT_TRUE(connection.latency_ms.has_value());
+      ASSERT_TRUE(connection.playout.has_value());
+      ASSERT_TRUE(connection.journal.has_value());
+      ASSERT_TRUE(connection.rtp_output.has_value());
     }
   }
 
-  // The daemon's own Network Export port must not be exportable.
   const std::string internal_id =
       FMT::format("alsa-seq:{}:{}", internal->client_id, 0);
-  auto rejected = run_control_command(*control, "device.export",
-                                      json_t{{"id", internal_id}});
-  ASSERT_TRUE(rejected.contains("error"));
+  auto rejected = run_safe(*control, "device.export",
+                           FMT::format(R"({{"id":"{}"}})", internal_id));
+  ASSERT_TRUE(is_error(rejected));
 
-  auto unexported =
-      run_control_command(*control, "device.unexport", json_t{{"id", id}});
-  ASSERT_TRUE(unexported.value("ok", false));
+  auto unexported = run_safe(*control, "device.unexport",
+                             FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(unexported));
   poller_wait_until([&] { return multi->aseqpeers.empty(); });
   ASSERT_TRUE(multi->aseqpeers.empty());
   auto after_unexport = find_device(list(*control, "local"), id);
-  ASSERT_FALSE(after_unexport.value("exported", true));
-  ASSERT_TRUE(after_unexport.value("status", "") == "available");
-  ASSERT_TRUE(after_unexport["share"].is_null());
-  // Disconnect the external port cleanup.
+  ASSERT_FALSE(after_unexport.exported);
+  ASSERT_TRUE(after_unexport.status == "available");
+  ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(after_unexport.share));
   external->disconnect_port(external_port);
   poller_wait_for(20ms);
 }
@@ -260,69 +312,67 @@ void test_network_import_states_and_disconnect() {
 
   const std::string id = "connect:127.0.0.1:5999";
   auto discovered = find_device(list(*control, "network"), id);
-  ASSERT_TRUE(discovered.value("status", "") == "discovered");
-  ASSERT_TRUE(discovered["local"].is_null());
-  ASSERT_FALSE(discovered.value("imported", true));
-  ASSERT_FALSE(discovered.value("connected", true));
+  ASSERT_TRUE(discovered.status == "discovered");
+  ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(discovered.local));
+  ASSERT_FALSE(discovered.imported);
+  ASSERT_FALSE(discovered.connected);
   auto network_export =
-      run_control_command(*control, "device.export", json_t{{"id", id}});
-  ASSERT_TRUE(network_export.contains("error"));
+      run_safe(*control, "device.export", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_error(network_export));
 
   auto imported =
-      run_control_command(*control, "device.import", json_t{{"id", id}});
-  ASSERT_TRUE(imported.value("ok", false));
+      run_safe(*control, "device.import", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(imported));
   auto available = find_device(list(*control, "network"), id);
-  ASSERT_TRUE(available.value("status", "") == "available");
-  ASSERT_TRUE(available.value("imported", false));
-  ASSERT_FALSE(available.value("connected", true));
-  ASSERT_EQUAL(available["peer_ids"].size(), 1u);
-  ASSERT_TRUE(available["local"].is_object());
-  ASSERT_TRUE(available["local"].value("name", "") == "Remote Synth");
-  ASSERT_TRUE(available["local"]["address"].is_string());
-  ASSERT_TRUE(available["local"].contains("playout"));
-  ASSERT_EQUAL(available["connections"].size(), 0u);
+  ASSERT_TRUE(available.status == "available");
+  ASSERT_TRUE(available.imported);
+  ASSERT_FALSE(available.connected);
+  ASSERT_EQUAL(available.peer_ids.size(), 1u);
+  ASSERT_TRUE(std::holds_alternative<local_device_info_t>(available.local));
+  const auto &local_info = std::get<local_device_info_t>(available.local);
+  ASSERT_TRUE(local_info.name == "Remote Synth");
+  ASSERT_FALSE(local_info.address.empty());
+  ASSERT_TRUE(local_info.playout.has_value());
+  ASSERT_EQUAL(available.connections.size(), 0u);
 
-  // available -> discovered -> available again
-  auto unimported =
-      run_control_command(*control, "device.unimport", json_t{{"id", id}});
-  ASSERT_TRUE(unimported.value("ok", false));
-  ASSERT_TRUE(find_device(list(*control, "network"), id).value("status", "") ==
+  auto unimported = run_safe(*control, "device.unimport",
+                             FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(unimported));
+  ASSERT_TRUE(find_device(list(*control, "network"), id).status ==
               "discovered");
   auto reimported =
-      run_control_command(*control, "device.import", json_t{{"id", id}});
-  ASSERT_TRUE(reimported.value("ok", false));
+      run_safe(*control, "device.import", FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(reimported));
   available = find_device(list(*control, "network"), id);
-  ASSERT_TRUE(available.value("status", "") == "available");
-  ASSERT_EQUAL(available["peer_ids"].size(), 1u);
+  ASSERT_TRUE(available.status == "available");
+  ASSERT_EQUAL(available.peer_ids.size(), 1u);
 
-  auto listener_peer =
-      router->get_peer_by_id(available["peer_ids"][0].get<peer_id_t>());
+  auto listener_peer = router->get_peer_by_id(available.peer_ids[0]);
   auto *listener = dynamic_cast<local_alsa_listener_t *>(listener_peer.get());
   ASSERT_TRUE(listener != nullptr);
   auto external_port = external->create_port("Net Client");
   external->connect(aseq_t::port_t{external->client_id, external_port},
                     aseq_t::port_t{internal->client_id, listener->alsaport});
   poller_wait_until([&] {
-    return find_device(list(*control, "network"), id).value("status", "") ==
-           "connected";
+    return find_device(list(*control, "network"), id).status == "connected";
   });
   auto connected = find_device(list(*control, "network"), id);
-  ASSERT_TRUE(connected.value("status", "") == "connected");
-  ASSERT_TRUE(connected.value("connected", false));
-  ASSERT_GT(connected["peer_ids"].size(), 1u);
-  ASSERT_GT(connected["connections"].size(), 0u);
-  ASSERT_TRUE(connected["connections"][0].contains("latency_ms"));
-  ASSERT_TRUE(connected["connections"][0].contains("playout"));
-  ASSERT_TRUE(connected["connections"][0].contains("journal"));
+  ASSERT_TRUE(connected.status == "connected");
+  ASSERT_TRUE(connected.connected);
+  ASSERT_GT(connected.peer_ids.size(), 1u);
+  ASSERT_GT(connected.connections.size(), 0u);
+  ASSERT_TRUE(connected.connections[0].latency_ms.has_value());
+  ASSERT_TRUE(connected.connections[0].playout.has_value());
+  ASSERT_TRUE(connected.connections[0].journal.has_value());
 
-  auto disconnected =
-      run_control_command(*control, "device.disconnect", json_t{{"id", id}});
-  ASSERT_TRUE(disconnected.value("ok", false));
+  auto disconnected = run_safe(*control, "device.disconnect",
+                               FMT::format(R"({{"id":"{}"}})", id));
+  ASSERT_TRUE(is_ok(disconnected));
   poller_wait_for(20ms);
   auto after = find_device(list(*control, "network"), id);
-  ASSERT_TRUE(after.value("status", "") == "discovered");
-  ASSERT_FALSE(after.value("imported", true));
-  ASSERT_FALSE(after.value("connected", true));
+  ASSERT_TRUE(after.status == "discovered");
+  ASSERT_FALSE(after.imported);
+  ASSERT_FALSE(after.connected);
   settings.connect_to.clear();
   external->disconnect_port(external_port);
   poller_wait_for(20ms);
@@ -346,61 +396,41 @@ void test_connect_by_address() {
   }
   control->aseq = internal;
 
-  auto result = run_control_command(*control, "connect",
-                                    json_t{{"address", "127.0.0.1:5999"}});
-  ASSERT_TRUE(result.value("ok", false));
-  ASSERT_TRUE(result.value("hostname", "") == "127.0.0.1");
-  ASSERT_TRUE(result.value("port", "") == "5999");
+  auto result =
+      run_safe(*control, "connect", R"({"address":"127.0.0.1:5999"})");
+  ASSERT_TRUE(is_ok(result));
+  auto *connect = std::get_if<connect_result_t>(&result);
+  ASSERT_TRUE(connect != nullptr);
+  ASSERT_EQUAL(connect->hostname.value_or(""), "127.0.0.1");
+  ASSERT_EQUAL(connect->port.value_or(""), "5999");
   auto entry = find_device(list(*control, "network"),
                            "rtpmidi:127.0.0.1:5999:127.0.0.1:5999");
-  ASSERT_TRUE(entry.value("status", "") == "available");
-  ASSERT_TRUE(entry.value("imported", false));
-  ASSERT_TRUE(entry["local"].is_object());
-  ASSERT_TRUE(entry["local"].value("name", "") == "127.0.0.1:5999");
-  ASSERT_TRUE(entry["config"].value("hostname", "") == "127.0.0.1");
-  ASSERT_TRUE(entry["config"].value("port", "") == "5999");
+  ASSERT_TRUE(entry.status == "available");
+  ASSERT_TRUE(entry.imported);
+  ASSERT_TRUE(std::holds_alternative<local_device_info_t>(entry.local));
+  const auto &local_info = std::get<local_device_info_t>(entry.local);
+  ASSERT_TRUE(local_info.name == "127.0.0.1:5999");
+  ASSERT_EQUAL(config_string(entry, "hostname"), "127.0.0.1");
+  ASSERT_EQUAL(config_string(entry, "port"), "5999");
 
-  // Default port is 5004.
-  auto default_port = run_control_command(*control, "connect",
-                                          json_t{{"address", "127.0.0.2"}});
-  ASSERT_TRUE(default_port.value("ok", false));
-  ASSERT_TRUE(default_port.value("port", "") == "5004");
+  auto default_port =
+      run_safe(*control, "connect", R"({"address":"127.0.0.2"})");
+  ASSERT_TRUE(is_ok(default_port));
+  auto *default_connect = std::get_if<connect_result_t>(&default_port);
+  ASSERT_TRUE(default_connect != nullptr);
+  ASSERT_EQUAL(default_connect->port.value_or(""), "5004");
   auto default_entry = find_device(list(*control, "network"),
                                    "rtpmidi:127.0.0.2:5004:127.0.0.2");
-  ASSERT_TRUE(default_entry.value("status", "") == "available");
+  ASSERT_TRUE(default_entry.status == "available");
 
-  auto repeated = run_control_command(*control, "connect",
-                                      json_t{{"address", "127.0.0.1:5999"}});
-  ASSERT_TRUE(repeated.value("ok", false));
-  ASSERT_TRUE(repeated.value("already", false));
+  auto repeated =
+      run_safe(*control, "connect", R"({"address":"127.0.0.1:5999"})");
+  ASSERT_TRUE(is_ok(repeated));
+  ASSERT_TRUE(is_already(repeated));
 
-  auto invalid = run_control_command(*control, "connect",
-                                     json_t{{"address", "127.0.0.1:notaport"}});
-  ASSERT_TRUE(invalid.contains("error"));
-}
-
-json_t find_alsa_port(const json_t &listing, const std::string &address) {
-  if (!listing.is_object() || !listing["clients"].is_array())
-    return json_t::object();
-  for (const auto &client : listing["clients"]) {
-    if (!client.contains("ports") || !client["ports"].is_array())
-      continue;
-    for (const auto &port : client["ports"]) {
-      if (port.value("address", "") == address)
-        return port;
-    }
-  }
-  return json_t::object();
-}
-
-bool json_array_contains(const json_t &array, const std::string &value) {
-  if (!array.is_array())
-    return false;
-  for (const auto &item : array) {
-    if (item.is_string() && item.get<std::string>() == value)
-      return true;
-  }
-  return false;
+  auto invalid =
+      run_safe(*control, "connect", R"({"address":"127.0.0.1:notaport"})");
+  ASSERT_TRUE(is_error(invalid));
 }
 
 void test_alsa_list_connect_disconnect() {
@@ -433,9 +463,9 @@ void test_alsa_list_connect_disconnect() {
   auto ext_port = external->create_port("Keyboard Out");
   const auto ext_address = FMT::format("{}:{}", external->client_id, ext_port);
 
-  auto connected = run_control_command(*control, "connect",
-                                       json_t{{"address", "127.0.0.1:5999"}});
-  ASSERT_TRUE(connected.value("ok", false));
+  auto connected =
+      run_safe(*control, "connect", R"({"address":"127.0.0.1:5999"})");
+  ASSERT_TRUE(is_ok(connected));
   local_alsa_listener_t *remote_listener = nullptr;
   router->for_each_peer<local_alsa_listener_t>([&](auto *listener) {
     if (listener->remote_name == "127.0.0.1:5999")
@@ -447,136 +477,155 @@ void test_alsa_list_connect_disconnect() {
   const auto export_address =
       FMT::format("{}:{}", internal->client_id, export_multi->port);
 
-  auto listing = run_control_command(*control, "alsa.list", json_t::object());
-  ASSERT_TRUE(listing.contains("clients"));
-  ASSERT_TRUE(listing.contains("daemon_client"));
+  auto listing_result = run_safe(*control, "alsa.list", "{}");
+  auto *listing_ptr = std::get_if<alsa_list_t>(&listing_result);
+  ASSERT_TRUE(listing_ptr != nullptr);
+  auto &listing = *listing_ptr;
+  ASSERT_EQUAL(listing.clients.size() > 0, true);
   auto ext_entry = find_alsa_port(listing, ext_address);
-  ASSERT_TRUE(ext_entry.is_object());
-  ASSERT_TRUE(ext_entry["capabilities"].value("subs_read", false));
-  ASSERT_TRUE(ext_entry["capabilities"].value("subs_write", false));
+  ASSERT_TRUE(ext_entry.has_value());
+  ASSERT_TRUE(ext_entry->capabilities.subs_read);
+  ASSERT_TRUE(ext_entry->capabilities.subs_write);
   auto remote_entry = find_alsa_port(listing, remote_address);
-  ASSERT_TRUE(remote_entry.is_object());
-  ASSERT_TRUE(remote_entry.value("daemon", false));
-  ASSERT_TRUE(remote_entry.value("role", "") == "remote_peer");
-  ASSERT_TRUE(remote_entry.value("role_name", "") == "127.0.0.1:5999");
+  ASSERT_TRUE(remote_entry.has_value());
+  ASSERT_TRUE(remote_entry->daemon.value_or(false));
+  ASSERT_TRUE(remote_entry->role.value_or("") == "remote_peer");
+  ASSERT_TRUE(remote_entry->role_name.value_or("") == "127.0.0.1:5999");
   auto export_entry = find_alsa_port(listing, export_address);
-  ASSERT_TRUE(export_entry.value("role", "") == "network_export");
-  ASSERT_TRUE(export_entry.value("role_name", "") == "Network Export");
+  ASSERT_TRUE(export_entry.has_value());
+  ASSERT_TRUE(export_entry->role.value_or("") == "network_export");
+  ASSERT_TRUE(export_entry->role_name.value_or("") == "Network Export");
 
-  // Invalid and self connections are rejected.
   auto invalid =
-      run_control_command(*control, "alsa.connect",
-                          json_t{{"from", "bad"}, {"to", remote_address}});
-  ASSERT_TRUE(invalid.contains("error"));
-  auto self = run_control_command(
-      *control, "alsa.connect",
-      json_t{{"from", remote_address}, {"to", remote_address}});
-  ASSERT_TRUE(self.contains("error"));
+      run_safe(*control, "alsa.connect",
+               FMT::format(R"({{"from":"bad","to":"{}"}})", remote_address));
+  ASSERT_TRUE(is_error(invalid));
+  auto self = run_safe(*control, "alsa.connect",
+                       FMT::format(R"({{"from":"{}","to":"{}"}})",
+                                   remote_address, remote_address));
+  ASSERT_TRUE(is_error(self));
 
-  // Bidirectional connection to an imported remote peer starts its RTP client.
-  auto result = run_control_command(
+  auto result = run_safe(
       *control, "alsa.connect",
-      json_t{{"from", ext_address}, {"to", remote_address}});
-  ASSERT_TRUE(result.value("ok", false));
-  ASSERT_EQUAL(result["results"].size(), 2u);
-  ASSERT_TRUE(result["results"][0].value("ok", false));
-  ASSERT_TRUE(result["results"][1].value("ok", false));
+      FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address, remote_address));
+  ASSERT_TRUE(is_ok(result));
+  const auto *op = as_alsa_operation(result);
+  ASSERT_TRUE(op != nullptr);
+  ASSERT_TRUE(op->results.has_value());
+  ASSERT_EQUAL(op->results->size(), 2u);
+  ASSERT_TRUE((*op->results)[0].ok.value_or(false));
+  ASSERT_TRUE((*op->results)[1].ok.value_or(false));
   ASSERT_TRUE(remote_listener->connection_count > 0);
   ASSERT_TRUE(remote_listener->rtpmidiclientworker_peer_id !=
               MIDIPEER_ID_INVALID);
   ASSERT_TRUE(!remote_listener->local_name.empty());
 
-  auto after_connect =
-      run_control_command(*control, "alsa.list", json_t::object());
-  auto remote_after = find_alsa_port(after_connect, remote_address);
-  ASSERT_TRUE(remote_after.is_object());
+  auto after_connect_result = run_safe(*control, "alsa.list", "{}");
+  auto *after_connect_ptr = std::get_if<alsa_list_t>(&after_connect_result);
+  ASSERT_TRUE(after_connect_ptr != nullptr);
+  auto remote_after = find_alsa_port(*after_connect_ptr, remote_address);
+  ASSERT_TRUE(remote_after.has_value());
+  ASSERT_TRUE(string_list_contains(remote_after->connections.to, ext_address));
   ASSERT_TRUE(
-      json_array_contains(remote_after["connections"]["to"], ext_address));
+      string_list_contains(remote_after->connections.from, ext_address));
+  auto ext_after = find_alsa_port(*after_connect_ptr, ext_address);
+  ASSERT_TRUE(ext_after.has_value());
+  ASSERT_TRUE(string_list_contains(ext_after->connections.to, remote_address));
   ASSERT_TRUE(
-      json_array_contains(remote_after["connections"]["from"], ext_address));
-  auto ext_after = find_alsa_port(after_connect, ext_address);
-  ASSERT_TRUE(
-      json_array_contains(ext_after["connections"]["to"], remote_address));
-  ASSERT_TRUE(
-      json_array_contains(ext_after["connections"]["from"], remote_address));
+      string_list_contains(ext_after->connections.from, remote_address));
 
-  // Repeating is idempotent.
-  auto repeat = run_control_command(
+  auto repeat = run_safe(
       *control, "alsa.connect",
-      json_t{{"from", ext_address}, {"to", remote_address}});
-  ASSERT_TRUE(repeat.value("ok", false));
-  ASSERT_TRUE(repeat["results"][0].value("already", false));
-  ASSERT_TRUE(repeat["results"][1].value("already", false));
+      FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address, remote_address));
+  ASSERT_TRUE(is_ok(repeat));
+  const auto *repeat_op = as_alsa_operation(repeat);
+  ASSERT_TRUE(repeat_op != nullptr);
+  ASSERT_TRUE(repeat_op->results.has_value());
+  ASSERT_TRUE((*repeat_op->results)[0].already.value_or(false));
+  ASSERT_TRUE((*repeat_op->results)[1].already.value_or(false));
 
-  auto disconnected = run_control_command(
+  auto disconnected_result = run_safe(
       *control, "alsa.disconnect",
-      json_t{{"from", ext_address}, {"to", remote_address}});
-  ASSERT_TRUE(disconnected.value("ok", false));
-  ASSERT_TRUE(disconnected["results"][0].value("removed", false));
-  ASSERT_TRUE(disconnected["results"][1].value("removed", false));
+      FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address, remote_address));
+  ASSERT_TRUE(is_ok(disconnected_result));
+  const auto *disconnected_op = as_alsa_operation(disconnected_result);
+  ASSERT_TRUE(disconnected_op != nullptr);
+  ASSERT_TRUE(disconnected_op->results.has_value());
+  ASSERT_TRUE((*disconnected_op->results)[0].removed.value_or(false));
+  ASSERT_TRUE((*disconnected_op->results)[1].removed.value_or(false));
   ASSERT_EQUAL(remote_listener->connection_count, 0);
   ASSERT_TRUE(remote_listener->rtpmidiclientworker_peer_id ==
               MIDIPEER_ID_INVALID);
-  auto after_disconnect =
-      run_control_command(*control, "alsa.list", json_t::object());
-  auto ext_final = find_alsa_port(after_disconnect, ext_address);
-  ASSERT_EQUAL(ext_final["connections"]["to"].size(), 0u);
-  ASSERT_EQUAL(ext_final["connections"]["from"].size(), 0u);
+  auto after_disconnect_result = run_safe(*control, "alsa.list", "{}");
+  auto *after_disconnect_ptr =
+      std::get_if<alsa_list_t>(&after_disconnect_result);
+  ASSERT_TRUE(after_disconnect_ptr != nullptr);
+  auto ext_final = find_alsa_port(*after_disconnect_ptr, ext_address);
+  ASSERT_TRUE(ext_final.has_value());
+  ASSERT_EQUAL(ext_final->connections.to.size(), 0u);
+  ASSERT_EQUAL(ext_final->connections.from.size(), 0u);
 
-  // "As much as possible": a port with READ/SUBS_READ can send but cannot
-  // receive, so only its outgoing direction is connected.
   int read_only_port = snd_seq_create_simple_port(
       external->seq, "Read Only",
       SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ, SND_SEQ_TYPE_INET);
   ASSERT_TRUE(read_only_port >= 0);
   const auto read_only_address =
       FMT::format("{}:{}", external->client_id, read_only_port);
-  auto partial = run_control_command(
-      *control, "alsa.connect",
-      json_t{{"from", ext_address}, {"to", read_only_address}});
-  ASSERT_TRUE(partial.value("ok", false));
-  ASSERT_TRUE(partial.contains("warnings"));
-  ASSERT_EQUAL(partial["warnings"].size(), 1u);
-  bool one_ok = (partial["results"][0].value("ok", false) &&
-                 partial["results"][1].contains("error")) ||
-                (partial["results"][1].value("ok", false) &&
-                 partial["results"][0].contains("error"));
+  auto partial = run_safe(*control, "alsa.connect",
+                          FMT::format(R"({{"from":"{}","to":"{}"}})",
+                                      ext_address, read_only_address));
+  ASSERT_TRUE(is_ok(partial));
+  const auto *partial_op = as_alsa_operation(partial);
+  ASSERT_TRUE(partial_op != nullptr);
+  ASSERT_TRUE(partial_op->warnings.has_value());
+  ASSERT_EQUAL(partial_op->warnings->size(), 1u);
+  ASSERT_TRUE(partial_op->results.has_value());
+  bool one_ok = ((*partial_op->results)[0].ok.value_or(false) &&
+                 (*partial_op->results)[1].error.has_value()) ||
+                ((*partial_op->results)[1].ok.value_or(false) &&
+                 (*partial_op->results)[0].error.has_value());
   ASSERT_TRUE(one_ok);
-  auto partial_disconnect = run_control_command(
-      *control, "alsa.disconnect",
-      json_t{{"from", ext_address}, {"to", read_only_address}});
-  ASSERT_TRUE(partial_disconnect.value("ok", false));
-  ASSERT_FALSE(partial_disconnect["results"][0].value("removed", true));
-  ASSERT_TRUE(partial_disconnect["results"][1].value("removed", false));
+  auto partial_disconnect =
+      run_safe(*control, "alsa.disconnect",
+               FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address,
+                           read_only_address));
+  ASSERT_TRUE(is_ok(partial_disconnect));
+  const auto *partial_disconnect_op = as_alsa_operation(partial_disconnect);
+  ASSERT_TRUE(partial_disconnect_op != nullptr);
+  ASSERT_TRUE(partial_disconnect_op->results.has_value());
+  ASSERT_FALSE((*partial_disconnect_op->results)[0].removed.value_or(true));
+  ASSERT_TRUE((*partial_disconnect_op->results)[1].removed.value_or(false));
 
-  // One-way connections are supported with bidirectional=false.
-  auto one_way = run_control_command(*control, "alsa.connect",
-                                     json_t{{"from", read_only_address},
-                                            {"to", ext_address},
-                                            {"bidirectional", false}});
-  ASSERT_TRUE(one_way.value("ok", false));
-  ASSERT_EQUAL(one_way["results"].size(), 1u);
+  auto one_way =
+      run_safe(*control, "alsa.connect",
+               FMT::format(R"({{"from":"{}","to":"{}","bidirectional":false}})",
+                           read_only_address, ext_address));
+  ASSERT_TRUE(is_ok(one_way));
+  const auto *one_way_op = as_alsa_operation(one_way);
+  ASSERT_TRUE(one_way_op != nullptr);
+  ASSERT_TRUE(one_way_op->results.has_value());
+  ASSERT_EQUAL(one_way_op->results->size(), 1u);
   auto one_way_disconnect =
-      run_control_command(*control, "alsa.disconnect",
-                          json_t{{"from", read_only_address},
-                                 {"to", ext_address},
-                                 {"bidirectional", false}});
-  ASSERT_TRUE(one_way_disconnect.value("ok", false));
-  ASSERT_TRUE(one_way_disconnect["results"][0].value("removed", false));
+      run_safe(*control, "alsa.disconnect",
+               FMT::format(R"({{"from":"{}","to":"{}","bidirectional":false}})",
+                           read_only_address, ext_address));
+  ASSERT_TRUE(is_ok(one_way_disconnect));
+  const auto *one_way_disconnect_op = as_alsa_operation(one_way_disconnect);
+  ASSERT_TRUE(one_way_disconnect_op != nullptr);
+  ASSERT_TRUE(one_way_disconnect_op->results.has_value());
+  ASSERT_TRUE((*one_way_disconnect_op->results)[0].removed.value_or(false));
 
-  // Connecting bidi to the Network Export port creates one RTP listener and
-  // disconnecting removes it.
   const size_t peers_before = router->peers.size();
-  auto export_connect = run_control_command(
+  auto export_connect = run_safe(
       *control, "alsa.connect",
-      json_t{{"from", ext_address}, {"to", export_address}});
-  ASSERT_TRUE(export_connect.value("ok", false));
+      FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address, export_address));
+  ASSERT_TRUE(is_ok(export_connect));
   ASSERT_EQUAL(export_multi->aseqpeers.size(), 1u);
   ASSERT_GT(router->peers.size(), peers_before);
-  auto export_disconnect = run_control_command(
+  auto export_disconnect = run_safe(
       *control, "alsa.disconnect",
-      json_t{{"from", ext_address}, {"to", export_address}});
-  ASSERT_TRUE(export_disconnect.value("ok", false));
+      FMT::format(R"({{"from":"{}","to":"{}"}})", ext_address, export_address));
+  ASSERT_TRUE(is_ok(export_disconnect));
   ASSERT_EQUAL(export_multi->aseqpeers.size(), 0u);
   ASSERT_EQUAL(router->peers.size(), peers_before);
 
@@ -593,48 +642,33 @@ void test_malformed_command_params_do_not_crash() {
   std::shared_ptr<control_socket_t> control;
   setup_control(router, control);
 
-  const std::vector<json_t> bad_payloads = {
-      json_t::array(), json_t::object(),        json_t("x"),
-      json_t(123),     json_t{{"id", nullptr}}, json_t{{"from", 1}},
+  const std::vector<std::string> bad_payloads = {
+      "[]", "{}", "\"x\"", "123", R"({"id":null})", R"({"from":1})",
   };
   for (const auto &payload : bad_payloads) {
     for (const auto &command : control_commands()) {
-      // Must return an error/result or throw a handled exception, never abort
-      // on missing or malformed keys.
       try {
         auto result = run_control_command(*control, command.name, payload);
-        ASSERT_FALSE(result.is_null());
+        ASSERT_TRUE(!result.valueless_by_exception());
       } catch (const std::exception &) {
-        // The HTTP and control-socket dispatchers convert exceptions to 400.
       }
     }
   }
   for (const auto &payload : bad_payloads) {
-    auto removed = run_control_command(*control, "router.remove", payload);
-    ASSERT_TRUE(removed.is_object());
-    auto connected = run_control_command(*control, "router.connect", payload);
-    ASSERT_TRUE(connected.is_object());
-    auto disconnected =
-        run_control_command(*control, "router.disconnect", payload);
-    ASSERT_TRUE(disconnected.is_object());
+    ASSERT_TRUE(is_error(run_safe(*control, "router.remove", payload)));
+    ASSERT_TRUE(is_error(run_safe(*control, "router.connect", payload)));
+    ASSERT_TRUE(is_error(run_safe(*control, "router.disconnect", payload)));
   }
 
-  // Malformed control socket JSON must return an error, not crash.
   for (const char *line :
        {"{}", "[]", R"({"method":"router.remove","params":[]})",
         R"({"method":"router.remove","params":{}})",
         R"({"method":"router.connect","params":{}})",
         R"({"method":"router.disconnect","params":{}})"}) {
-    auto response = json_t::parse(control->parse_command(line));
-    ASSERT_TRUE(response.is_object());
-    const bool has_error =
-        response.contains("error") ||
-        (response.contains("result") && response["result"].is_object() &&
-         response["result"].contains("error"));
-    ASSERT_TRUE(has_error);
+    auto response = control->parse_command(line);
+    ASSERT_TRUE(response.find("\"error\"") != std::string::npos);
   }
 
-  // Peer commands with missing arguments must return an error, not crash.
   std::shared_ptr<aseq_t> internal;
   try {
     internal = std::make_shared<aseq_t>("rtpmidid-test-devices-malformed");
@@ -646,27 +680,29 @@ void test_malformed_command_params_do_not_crash() {
   auto listener = std::make_shared<local_alsa_listener_t>(
       "Malformed Peer", "127.0.0.1", "5999", internal, "0");
   for (const char *cmd : {"add_endpoint", "remove_endpoint"}) {
-    auto result = listener->command(cmd, json_t::object());
-    ASSERT_TRUE(result.is_object());
-    ASSERT_TRUE(result.contains("error"));
+    peer_command_params_t params = endpoint_command_params_t{};
+    auto result = listener->command(cmd, params);
+    ASSERT_TRUE(std::holds_alternative<error_result_t>(result));
   }
   listener.reset();
 
-  // Rawmidi peers only accept real rawmidi device paths.
   bool rawmidi_rejected = false;
   try {
-    run_control_command(*control, "router.create",
-                        json_t{{"type", "local_rawmidi_t"},
-                               {"name", "evil"},
-                               {"device", "/tmp/not-a-rawmidi"}});
+    auto result = run_control_command(
+        *control, "router.create",
+        R"({"type":"local_rawmidi_t","name":"evil","device":"/tmp/not-a-rawmidi"})");
+    rawmidi_rejected = is_error(result);
   } catch (const std::exception &) {
     rawmidi_rejected = true;
   }
   ASSERT_TRUE(rawmidi_rejected);
   rawmidi_rejected = false;
   try {
-    run_control_command(*control, "export.rawmidi",
-                        json_t{{"device", "/dev/null"}});
+    auto result = run_control_command(*control, "export.rawmidi",
+                                      R"({"device":"/dev/null"})");
+    rawmidi_rejected = is_error(result) ||
+                       std::holds_alternative<export_error_t>(result) ||
+                       !std::holds_alternative<ok_result_t>(result);
   } catch (const std::exception &) {
     rawmidi_rejected = true;
   }

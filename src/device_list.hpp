@@ -27,7 +27,13 @@
 namespace rtpmididns {
 class control_socket_t;
 
-/// [[json]]
+/// [[json/ro]]
+struct list_params_t {
+  std::optional<std::string> location;
+  std::optional<std::string> type;
+};
+
+/// [[json/wo]]
 struct device_config_t {
   std::optional<int> client;
   std::optional<std::variant<int, std::string>> port;
@@ -38,13 +44,13 @@ struct device_config_t {
   std::optional<std::string> remote_udp_port;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct share_info_t {
   std::vector<std::string> addresses;
   int port = 0;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct local_device_info_t {
   std::string type;
   std::string name;
@@ -55,7 +61,7 @@ struct local_device_info_t {
   std::optional<playout_status_t> playout;
 };
 
-/// [[json]]
+/// [[json/wo]]
 struct device_entry_t {
   std::string id;
   std::string name;
@@ -98,7 +104,7 @@ std::optional<device_entry_t> find_device_entry(control_socket_t &control,
 /// Build the local + network device list, optionally filtered by
 /// `location` and `type`.
 std::vector<device_entry_t> list_devices(control_socket_t &control,
-                                         const json::value_t &params);
+                                         const list_params_t &params);
 } // namespace rtpmididns
 
 // Generated serializer/deserializer specializations for these models.

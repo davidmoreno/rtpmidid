@@ -71,9 +71,7 @@ std::string snippet(std::string_view input, size_t pos) {
   return out;
 }
 
-std::string escape_string(std::string_view text) {
-  std::string out;
-  out.reserve(text.size() + 2);
+void quote_string_impl(std::string &out, std::string_view text) {
   out += '"';
   static const char *hex = "0123456789abcdef";
   for (unsigned char c : text) {
@@ -111,227 +109,23 @@ std::string escape_string(std::string_view text) {
     }
   }
   out += '"';
-  return out;
-}
-
-void append_escaped(std::string &out, std::string_view text) {
-  out += escape_string(text);
-}
-
-void dump_value(const value_t &v, std::string &out, int indent, int level) {
-  auto newline = [&]() {
-    if (indent >= 0) {
-      out += '\n';
-      out.append(static_cast<size_t>(indent * level), ' ');
-    }
-  };
-  if (v.is_null()) {
-    out += "null";
-  } else if (v.is_boolean()) {
-    out += v.get<bool>() ? "true" : "false";
-  } else if (v.is_number_unsigned()) {
-    out += std::to_string(v.get<uint64_t>());
-  } else if (v.is_number_integer()) {
-    out += std::to_string(v.get<int64_t>());
-  } else if (v.is_number_float()) {
-    Writer w(out);
-    w.floating(v.get<double>());
-  } else if (v.is_string()) {
-    out += escape_string(v.get<std::string>());
-  } else if (v.is_array()) {
-    const auto &a = v.as_array();
-    out += '[';
-    bool first = true;
-    for (const auto &item : a) {
-      if (!first)
-        out += ',';
-      first = false;
-      if (indent >= 0) {
-        out += '\n';
-        out.append(static_cast<size_t>(indent * (level + 1)), ' ');
-      }
-      dump_value(item, out, indent, level + 1);
-    }
-    if (!a.empty())
-      newline();
-    out += ']';
-  } else if (v.is_object()) {
-    const auto &o = v.as_object();
-    out += '{';
-    bool first = true;
-    for (const auto &[key, item] : o) {
-      if (!first)
-        out += ',';
-      first = false;
-      if (indent >= 0) {
-        out += '\n';
-        out.append(static_cast<size_t>(indent * (level + 1)), ' ');
-      }
-      append_escaped(out, key);
-      out += ':';
-      if (indent >= 0)
-        out += ' ';
-      dump_value(item, out, indent, level + 1);
-    }
-    if (!o.empty())
-      newline();
-    out += '}';
-  }
 }
 } // namespace
-
-value_t::value_t(std::initializer_list<value_t> init) {
-  bool is_object = init.size() > 0;
-  if (is_object) {
-    for (const auto &item : init) {
-      if (!item.is_array() || item.as_array().size() != 2 ||
-          !item.as_array()[0].is_string()) {
-        is_object = false;
-        break;
-      }
-    }
-  }
-  if (is_object) {
-    object_t object;
-    object.reserve(init.size());
-    for (const auto &item : init) {
-      const auto &pair = item.as_array();
-      object.emplace_back(pair[0].get<std::string>(), pair[1]);
-    }
-    data_ = std::move(object);
-  } else {
-    array_t array(init.begin(), init.end());
-    data_ = std::move(array);
-  }
-}
-
-value_t value_t::parse(std::string_view input) {
-  Reader reader(input);
-  value_t result;
-  reader.read_value(result);
-  reader.finish();
-  return result;
-}
-
-value_t &value_t::operator[](const std::string &key) {
-  if (is_null())
-    data_ = object_t{};
-  if (!is_object())
-    throw exception("JSON value is not an object");
-  auto &object = std::get<object_t>(data_);
-  for (auto &entry : object) {
-    if (entry.first == key)
-      return entry.second;
-  }
-  object.emplace_back(key, value_t{});
-  return object.back().second;
-}
-
-const value_t &value_t::operator[](const std::string &key) const {
-  static const value_t null_value;
-  if (!is_object())
-    return null_value;
-  for (const auto &entry : std::get<object_t>(data_)) {
-    if (entry.first == key)
-      return entry.second;
-  }
-  return null_value;
-}
-
-value_t &value_t::operator[](size_t index) { return at(index); }
-const value_t &value_t::operator[](size_t index) const { return at(index); }
-
-value_t &value_t::at(const std::string &key) {
-  if (auto *found = find(key))
-    return *found;
-  throw exception("JSON key not found: {}", key);
-}
-
-const value_t &value_t::at(const std::string &key) const {
-  if (auto *found = find(key))
-    return *found;
-  throw exception("JSON key not found: {}", key);
-}
-
-value_t &value_t::at(size_t index) {
-  auto &array = as_array();
-  if (index >= array.size())
-    throw exception("JSON array index {} out of range", index);
-  return array[index];
-}
-
-const value_t &value_t::at(size_t index) const {
-  const auto &array = as_array();
-  if (index >= array.size())
-    throw exception("JSON array index {} out of range", index);
-  return array[index];
-}
-
-bool value_t::contains(std::string_view key) const {
-  return find(key) != nullptr;
-}
-
-value_t *value_t::find(std::string_view key) {
-  if (!is_object())
-    return nullptr;
-  for (auto &entry : std::get<object_t>(data_)) {
-    if (entry.first == key)
-      return &entry.second;
-  }
-  return nullptr;
-}
-
-const value_t *value_t::find(std::string_view key) const {
-  if (!is_object())
-    return nullptr;
-  for (const auto &entry : std::get<object_t>(data_)) {
-    if (entry.first == key)
-      return &entry.second;
-  }
-  return nullptr;
-}
-
-std::string value_t::value(const std::string &key, const char *def) const {
-  const auto *found = find(key);
-  if (!found)
-    return def;
-  try {
-    return found->get<std::string>();
-  } catch (const std::exception &) {
-    try {
-      if (found->is_number_integer())
-        return std::to_string(found->get<int64_t>());
-      if (found->is_number_float())
-        return std::to_string(found->get<double>());
-    } catch (const std::exception &) {
-    }
-    return def;
-  }
-}
-
-std::string value_t::value(const std::string &key,
-                           const std::string &def) const {
-  return value(key, def.c_str());
-}
-
-std::string value_t::dump(int indent) const {
-  std::string out;
-  dump_value(*this, out, indent, 0);
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // Writer
 // ---------------------------------------------------------------------------
 
 void quote_string(std::string &out, std::string_view text) {
-  append_escaped(out, text);
+  quote_string_impl(out, text);
 }
 
-void Writer::quote_string(std::string_view text) { append_escaped(out_, text); }
+void Writer::quote_string(std::string_view text) {
+  quote_string_impl(out_, text);
+}
 
 void Writer::key(std::string_view key) {
-  quote_string(key);
+  quote_string_impl(out_, key);
   out_ += ':';
 }
 
@@ -360,43 +154,6 @@ void Writer::floating(double value) {
   if (ec != std::errc{})
     throw exception("Cannot format JSON number");
   out_.append(buf, static_cast<size_t>(ptr - buf));
-}
-
-void Writer::write_value(const value_t &v) {
-  if (v.is_null()) {
-    null();
-  } else if (v.is_boolean()) {
-    boolean(v.get<bool>());
-  } else if (v.is_number_unsigned()) {
-    unsigned_integer(v.get<uint64_t>());
-  } else if (v.is_number_integer()) {
-    integer(v.get<int64_t>());
-  } else if (v.is_number_float()) {
-    floating(v.get<double>());
-  } else if (v.is_string()) {
-    quote_string(v.get<std::string>());
-  } else if (v.is_array()) {
-    start_array();
-    bool first = true;
-    for (const auto &item : v.as_array()) {
-      if (!first)
-        comma();
-      first = false;
-      write_value(item);
-    }
-    end_array();
-  } else if (v.is_object()) {
-    start_object();
-    bool first = true;
-    for (const auto &[key, item] : v.as_object()) {
-      if (!first)
-        comma();
-      first = false;
-      Writer::key(key);
-      write_value(item);
-    }
-    end_object();
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -750,90 +507,6 @@ void Reader::read_double(double &out) {
   out = result;
 }
 
-void Reader::read_value(value_t &out) {
-  skip_ws();
-  char c = peek_non_ws();
-  switch (c) {
-  case '{': {
-    out = value_t::object();
-    start_object();
-    std::string key;
-    while (next_object_key(key)) {
-      value_t item;
-      read_value(item);
-      out.as_object().emplace_back(std::move(key), std::move(item));
-    }
-    end_object();
-    break;
-  }
-  case '[': {
-    out = value_t::array();
-    start_array();
-    while (next_array_item()) {
-      value_t item;
-      read_value(item);
-      out.as_array().push_back(std::move(item));
-    }
-    end_array();
-    break;
-  }
-  case '"': {
-    std::string s;
-    read_string(s);
-    out = std::move(s);
-    break;
-  }
-  case 't':
-  case 'f': {
-    bool b = false;
-    read_bool(b);
-    out = b;
-    break;
-  }
-  case 'n': {
-    read_null();
-    out = nullptr;
-    break;
-  }
-  default:
-    if (c == '-' || (c >= '0' && c <= '9')) {
-      std::string text;
-      read_number_text(text);
-      const bool floating_point = text.find('.') != std::string::npos ||
-                                  text.find('e') != std::string::npos ||
-                                  text.find('E') != std::string::npos;
-      if (floating_point) {
-        double d = 0.0;
-        auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(),
-                                         d, std::chars_format::general);
-        if (ec != std::errc{} || ptr != text.data() + text.size())
-          throw exception("JSON parse error at offset {}: invalid number '{}'",
-                          pos_, text);
-        out = d;
-      } else if (text[0] == '-') {
-        int64_t i = 0;
-        auto [ptr, ec] =
-            std::from_chars(text.data(), text.data() + text.size(), i);
-        if (ec != std::errc{} || ptr != text.data() + text.size())
-          throw exception("JSON parse error at offset {}: invalid integer '{}'",
-                          pos_, text);
-        out = i;
-      } else {
-        uint64_t u = 0;
-        auto [ptr, ec] =
-            std::from_chars(text.data(), text.data() + text.size(), u);
-        if (ec != std::errc{} || ptr != text.data() + text.size())
-          throw exception("JSON parse error at offset {}: invalid integer '{}'",
-                          pos_, text);
-        out = u;
-      }
-    } else {
-      fail("JSON value");
-    }
-    break;
-  }
-}
-
 void Reader::skip_number() {
   std::string text;
   read_number_text(text);
@@ -879,6 +552,13 @@ void Reader::skip_value() {
       fail("JSON value");
     break;
   }
+}
+
+std::string_view Reader::read_raw_value() {
+  skip_ws();
+  const size_t start = pos_;
+  skip_value();
+  return input_.substr(start, pos_ - start);
 }
 
 void Reader::finish() {

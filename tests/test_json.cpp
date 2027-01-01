@@ -21,14 +21,26 @@
 #include "../src/device_list.hpp"
 #include "../src/json.hpp"
 #include "../src/peer_status_models.hpp"
+#include "../src/settings.hpp"
 #include "../src/web.hpp"
 #include "../tests/test_case.hpp"
 
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
+#include <rtpmidid/mdns_rtpmidi.hpp>
 #include <string>
 #include <vector>
+
+namespace rtpmididns {
+// NOLINTNEXTLINE
+settings_t settings;
+// NOLINTNEXTLINE
+std::shared_ptr<::rtpmidid::mdns_rtpmidi_t> mdns;
+// NOLINTNEXTLINE
+const char *VERSION = "TEST";
+} // namespace rtpmididns
 
 using namespace rtpmididns;
 namespace json = rtpmididns::json;
@@ -51,60 +63,11 @@ bool throws_json(const std::function<void()> &fn,
 
 } // namespace
 
-void test_value_parse_and_dump() {
-  auto parsed = json::value_t::parse(R"({
-    "name": "a\"b\nc",
-    "count": 42,
-    "ratio": 1.5,
-    "flag": true,
-    "nothing": null,
-    "items": [1, "two", false, {"x": 3}],
-    "unicode": "\ud83d\ude00"
-  })");
-  ASSERT_TRUE(parsed.is_object());
-  ASSERT_TRUE(throws_json([&] { (void)parsed.get<std::string>(); }));
-}
-
-void test_value_access_and_roundtrip() {
-  auto parsed = json::value_t::parse(
-      R"({"name":"a\"b\nc","count":42,"ratio":1.5,"flag":true,"nothing":null,"items":[1,"two",false,{"x":3}],"u":"\u00e9\ud83d\ude00"})");
-  ASSERT_TRUE(parsed.is_object());
-  ASSERT_EQUAL(parsed["name"].get<std::string>(), "a\"b\nc");
-  ASSERT_EQUAL(parsed["count"].get<int>(), 42);
-  ASSERT_EQUAL(parsed["flag"].get<bool>(), true);
-  ASSERT_TRUE(parsed["nothing"].is_null());
-  ASSERT_EQUAL(parsed["items"].size(), 4u);
-  ASSERT_EQUAL(parsed["items"][1].get<std::string>(), "two");
-  ASSERT_EQUAL(parsed["items"][3]["x"].get<int>(), 3);
-  ASSERT_EQUAL(parsed["u"].get<std::string>(), "\xC3\xA9\xF0\x9F\x98\x80");
-  ASSERT_TRUE(parsed.contains("name"));
-  ASSERT_FALSE(parsed.contains("missing"));
-  ASSERT_EQUAL(parsed.value("missing", "fallback"), "fallback");
-  ASSERT_EQUAL(parsed.value("count", 0), 42);
-
-  auto serialized = json::serialize(parsed);
-  auto reparsed = json::value_t::parse(serialized);
-  ASSERT_EQUAL(reparsed["name"].get<std::string>(), "a\"b\nc");
-  ASSERT_EQUAL(reparsed["u"].get<std::string>(), "\xC3\xA9\xF0\x9F\x98\x80");
-  ASSERT_EQUAL(reparsed["items"][3]["x"].get<int>(), 3);
-
-  auto pretty = parsed.dump(2);
-  ASSERT_TRUE(pretty.find("\n  \"name\"") != std::string::npos);
-  // Unknown keys are preserved by the dynamic value.
-  auto with_extra = json::value_t::parse(R"({"known":1,"future":[2,3]})");
-  ASSERT_TRUE(with_extra.contains("future"));
-  ASSERT_EQUAL(with_extra["future"][1].get<int>(), 3);
-}
-
-void test_typed_roundtrip() {
+void test_typed_serializers() {
   latency_ms_t latency{1.25, 2.5, 0.5};
   const auto encoded = json::serialize(latency);
   ASSERT_EQUAL(encoded,
                std::string(R"({"last":1.25,"average":2.5,"stddev":0.5})"));
-  auto decoded = json::parse<latency_ms_t>(encoded);
-  ASSERT_EQUAL(decoded.last, 1.25);
-  ASSERT_EQUAL(decoded.average, 2.5);
-  ASSERT_EQUAL(decoded.stddev, 0.5);
 
   peer_status_t status;
   status.id = 7;
@@ -116,16 +79,7 @@ void test_typed_roundtrip() {
   ASSERT_TRUE(status_json.find("\"id\":7") != std::string::npos);
   ASSERT_TRUE(status_json.find("\"send_to\":[1,2]") != std::string::npos);
   ASSERT_TRUE(status_json.find("\"playout\"") == std::string::npos);
-  auto parsed_status = json::parse<peer_status_t>(
-      R"({"id":7,"type":"x","unknown":{"nested":[1,2,3]},"send_to":[3]})");
-  ASSERT_EQUAL(parsed_status.id.value_or(0), 7u);
-  ASSERT_EQUAL(parsed_status.type.value_or(""), "x");
-  ASSERT_FALSE(parsed_status.name.has_value());
-  ASSERT_EQUAL(parsed_status.send_to.value().size(), 1u);
-  ASSERT_EQUAL(parsed_status.send_to->at(0), 3u);
-}
 
-void test_optional_variant_and_containers() {
   device_entry_t entry;
   entry.id = "rawmidi:/dev/snd/midiC0D0";
   entry.name = "Raw";
@@ -135,34 +89,23 @@ void test_optional_variant_and_containers() {
   entry.config.port = 3;
   entry.share = share_info_t{{"127.0.0.1", "::1"}, 5004};
   entry.peer_ids = {1, 2, 2, 3};
-  const auto encoded = json::serialize(entry);
-  ASSERT_TRUE(encoded.find("\"client\"") == std::string::npos);
-  ASSERT_TRUE(encoded.find("\"port\":3") != std::string::npos);
-  ASSERT_TRUE(
-      encoded.find(
-          "\"share\":{\"addresses\":[\"127.0.0.1\",\"::1\"],\"port\":5004}") !=
-      std::string::npos);
+  const auto entry_json = json::serialize(entry);
+  ASSERT_TRUE(entry_json.find("\"client\"") == std::string::npos);
+  ASSERT_TRUE(entry_json.find("\"port\":3") != std::string::npos);
+  ASSERT_TRUE(entry_json.find("\"share\":{\"addresses\":[\"127.0.0.1\","
+                              "\"::1\"],\"port\":5004}") != std::string::npos);
 
-  auto decoded = json::parse<device_entry_t>(encoded);
-  ASSERT_EQUAL(decoded.id, entry.id);
-  ASSERT_TRUE(decoded.config.port.has_value());
-  ASSERT_TRUE(std::holds_alternative<int>(*decoded.config.port));
-  ASSERT_EQUAL(std::get<int>(*decoded.config.port), 3);
-  ASSERT_TRUE(std::holds_alternative<share_info_t>(decoded.share));
-  ASSERT_EQUAL(std::get<share_info_t>(decoded.share).addresses.size(), 2u);
-  ASSERT_EQUAL(decoded.peer_ids.size(), 4u);
-
-  // A string port and a null share are also valid.
-  auto network = json::parse<device_entry_t>(
-      R"({"id":"connect:h:5999","name":"Remote","type":"rtpmidi","location":"network","config":{"hostname":"h","port":"5999"},"share":null,"local":null})");
-  ASSERT_EQUAL(network.id, "connect:h:5999");
-  ASSERT_TRUE(network.config.port.has_value());
-  ASSERT_TRUE(std::holds_alternative<std::string>(*network.config.port));
-  ASSERT_EQUAL(std::get<std::string>(*network.config.port), "5999");
-  ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(network.share));
-  ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(network.local));
-  ASSERT_TRUE(json::serialize(network).find("\"share\":null") !=
-              std::string::npos);
+  device_entry_t network;
+  network.id = "connect:h:5999";
+  network.name = "Remote";
+  network.type = "rtpmidi";
+  network.location = "network";
+  network.config.hostname = "h";
+  network.config.port = std::string("5999");
+  const auto network_json = json::serialize(network);
+  ASSERT_TRUE(network_json.find("\"port\":\"5999\"") != std::string::npos);
+  ASSERT_TRUE(network_json.find("\"share\":null") != std::string::npos);
+  ASSERT_TRUE(network_json.find("\"local\":null") != std::string::npos);
 
   alsa_list_t listing;
   alsa_client_t client;
@@ -179,12 +122,62 @@ void test_optional_variant_and_containers() {
   client.ports.push_back(port);
   listing.daemon_client = 128;
   listing.clients.push_back(client);
-  auto alsa_roundtrip = json::parse<alsa_list_t>(json::serialize(listing));
-  ASSERT_EQUAL(alsa_roundtrip.daemon_client, 128);
-  ASSERT_EQUAL(alsa_roundtrip.clients.size(), 1u);
-  ASSERT_EQUAL(alsa_roundtrip.clients[0].ports[0].capabilities.subs_read, true);
-  ASSERT_EQUAL(alsa_roundtrip.clients[0].ports[0].connections.to[0], "21:0");
+  const auto alsa_json = json::serialize(listing);
+  ASSERT_TRUE(alsa_json.find("\"daemon_client\":128") != std::string::npos);
+  ASSERT_TRUE(alsa_json.find("\"subs_read\":true") != std::string::npos);
+  ASSERT_TRUE(alsa_json.find("\"to\":[\"21:0\"]") != std::string::npos);
+}
 
+void test_typed_parsers() {
+  auto connect = json::parse<router_connect_params_t>(
+      R"({"from":7,"to":9,"future":{"nested":[1,2]}})");
+  ASSERT_EQUAL(connect.from.value_or(0), 7u);
+  ASSERT_EQUAL(connect.to.value_or(0), 9u);
+
+  auto list = json::parse<list_params_t>(
+      R"({"location":"local","type":"rawmidi","unknown":1})");
+  ASSERT_EQUAL(list.location.value_or(""), "local");
+  ASSERT_EQUAL(list.type.value_or(""), "rawmidi");
+
+  auto endpoint = json::parse<endpoint_command_params_t>(
+      R"({"hostname":"127.0.0.1","port":5004})");
+  ASSERT_EQUAL(endpoint.hostname.value_or(""), "127.0.0.1");
+  ASSERT_TRUE(endpoint.port.has_value());
+  ASSERT_EQUAL(std::get<int64_t>(*endpoint.port), 5004);
+
+  auto endpoint_text = json::parse<endpoint_command_params_t>(
+      R"({"hostname":"localhost","port":"5004"})");
+  ASSERT_TRUE(endpoint_text.port.has_value());
+  ASSERT_EQUAL(std::get<std::string>(*endpoint_text.port), "5004");
+
+  auto connect_object = json::parse<connect_object_params_t>(
+      R"({"address":"127.0.0.1:5999","local_udp_port":5004})");
+  ASSERT_EQUAL(connect_object.address.value_or(""), "127.0.0.1:5999");
+  ASSERT_TRUE(connect_object.local_udp_port.has_value());
+  ASSERT_EQUAL(std::get<int64_t>(*connect_object.local_udp_port), 5004);
+
+  auto alsa = json::parse<alsa_endpoint_params_t>(
+      R"({"from":"20:0","to":"21:0","bidirectional":false})");
+  ASSERT_EQUAL(alsa.from.value_or(""), "20:0");
+  ASSERT_TRUE(alsa.bidirectional.has_value());
+  ASSERT_FALSE(std::get<bool>(*alsa.bidirectional));
+  auto alsa_text = json::parse<alsa_endpoint_params_t>(
+      R"({"from":"20:0","to":"21:0","bidirectional":"true"})");
+  ASSERT_TRUE(alsa_text.bidirectional.has_value());
+  ASSERT_EQUAL(std::get<std::string>(*alsa_text.bidirectional), "true");
+
+  auto remove_array = json::parse<router_remove_params_t>("[7]");
+  ASSERT_TRUE(std::holds_alternative<std::vector<uint32_t>>(remove_array));
+  ASSERT_EQUAL(std::get<std::vector<uint32_t>>(remove_array)[0], 7u);
+  auto remove_object = json::parse<router_remove_params_t>(R"({"id":8})");
+  ASSERT_TRUE(
+      std::holds_alternative<router_remove_object_params_t>(remove_object));
+  ASSERT_EQUAL(
+      std::get<router_remove_object_params_t>(remove_object).id.value_or(0),
+      8u);
+}
+
+void test_containers() {
   std::vector<int> ints{1, 2, 3};
   ASSERT_EQUAL(json::serialize(ints), std::string("[1,2,3]"));
   auto ints_back = json::parse<std::vector<int>>("[4,5,6]");
@@ -193,28 +186,53 @@ void test_optional_variant_and_containers() {
 
   std::map<std::string, int> map{{"a", 1}, {"b", 2}};
   ASSERT_EQUAL(json::serialize(map), std::string(R"({"a":1,"b":2})"));
+  auto map_back = json::parse<std::map<std::string, int>>(R"({"x":10,"y":20})");
+  ASSERT_EQUAL(map_back.at("y"), 20);
 }
 
-void test_control_envelope() {
-  auto request = json::parse<control_request_t>(
-      R"({"id":99,"method":"device.export","params":{"id":"rawmidi:/dev/snd/midiC0D0"}})");
-  ASSERT_EQUAL(request.method.value_or(""), "device.export");
-  ASSERT_TRUE(request.params.has_value());
-  ASSERT_EQUAL(request.params->value("id", ""), "rawmidi:/dev/snd/midiC0D0");
-  ASSERT_EQUAL(request.id->get<int>(), 99);
+void test_typed_command_calls() {
+  auto params = parse_command_params(control_command_e::device_export,
+                                     R"({"id":"rawmidi:/dev/snd/midiC0D0"})");
+  auto *device = std::get_if<device_export_params_t>(&params);
+  ASSERT_TRUE(device != nullptr);
+  ASSERT_TRUE(device->id.has_value());
+  ASSERT_EQUAL(*device->id, "rawmidi:/dev/snd/midiC0D0");
+
+  auto call = parse_control_call("router.connect", R"({"from":7,"to":9})");
+  auto *typed = std::get_if<typed_control_command_t>(&call);
+  ASSERT_TRUE(typed != nullptr);
+  ASSERT_EQUAL(static_cast<int>(typed->id),
+               static_cast<int>(control_command_e::router_connect));
+  auto *connect = std::get_if<router_connect_params_t>(&typed->params);
+  ASSERT_TRUE(connect != nullptr);
+  ASSERT_EQUAL(connect->from.value_or(0), 7u);
+  ASSERT_EQUAL(connect->to.value_or(0), 9u);
+
+  auto peer = parse_control_call("42.add_endpoint",
+                                 R"({"hostname":"127.0.0.1","port":5004})");
+  auto *peer_call = std::get_if<peer_command_call_t>(&peer);
+  ASSERT_TRUE(peer_call != nullptr);
+  ASSERT_EQUAL(peer_call->peer_id, 42u);
+  ASSERT_EQUAL(peer_call->command, "add_endpoint");
+  auto *endpoint = std::get_if<endpoint_command_params_t>(&peer_call->params);
+  ASSERT_TRUE(endpoint != nullptr);
+  ASSERT_EQUAL(endpoint->hostname.value_or(""), "127.0.0.1");
+  ASSERT_TRUE(endpoint->port.has_value());
+  ASSERT_EQUAL(std::get<int64_t>(*endpoint->port), 5004);
+
+  ASSERT_TRUE(
+      throws_json([] { (void)parse_control_call("does.not.exist", "{}"); }));
 
   control_response_t response;
-  response.id = 99;
-  response.result = json::value_t::parse(R"({"ok":true})");
+  response.id = int64_t{99};
+  response.result = api_result_t{ok_result_t{true, std::nullopt}};
   auto encoded = json::serialize(response);
-  auto decoded = json::parse<control_response_t>(encoded);
-  ASSERT_EQUAL(decoded.id.get<int>(), 99);
-  ASSERT_TRUE(decoded.result.has_value());
-  ASSERT_TRUE(decoded.result->value("ok", false));
-  ASSERT_FALSE(decoded.error.has_value());
+  ASSERT_TRUE(encoded.find("\"id\":99") != std::string::npos);
+  ASSERT_TRUE(encoded.find("\"result\":{\"ok\":true}") != std::string::npos);
+  ASSERT_TRUE(encoded.find("\"error\"") == std::string::npos);
 
   control_response_t error;
-  error.id = json::value_t(nullptr);
+  error.id = nullptr;
   error.error = "Need a JSON object with a string method";
   auto error_encoded = json::serialize(error);
   ASSERT_TRUE(error_encoded.find("\"id\":null") != std::string::npos);
@@ -255,15 +273,18 @@ void test_numbers_and_strings() {
 
 void test_parse_errors() {
   std::string message;
-  ASSERT_TRUE(throws_json([] { (void)json::value_t::parse("{"); }, &message));
-  ASSERT_TRUE(message.find("offset") != std::string::npos);
-  ASSERT_TRUE(throws_json(
-      [] { (void)json::parse<health_t>(R"({"status":"ok","version":})"); }));
   ASSERT_TRUE(
-      throws_json([] { (void)json::parse<health_t>(R"({"status":1})"); }));
+      throws_json([] { (void)json::parse<list_params_t>("{"); }, &message));
+  ASSERT_TRUE(message.find("offset") != std::string::npos);
+  ASSERT_TRUE(throws_json([] {
+    (void)json::parse<list_params_t>(R"({"location":"ok","type":})");
+  }));
   ASSERT_TRUE(throws_json(
-      [] { (void)json::parse<health_t>(R"({"status":"ok"} trailing)"); }));
-  ASSERT_TRUE(throws_json([] { (void)json::parse<health_t>(R"([])"); }));
+      [] { (void)json::parse<list_params_t>(R"({"location":1})"); }));
+  ASSERT_TRUE(throws_json([] {
+    (void)json::parse<list_params_t>(R"({"location":"ok"} trailing)");
+  }));
+  ASSERT_TRUE(throws_json([] { (void)json::parse<list_params_t>(R"([])"); }));
   ASSERT_TRUE(throws_json([] { (void)json::parse<std::string>(R"("\x")"); }));
   ASSERT_TRUE(throws_json([] { (void)json::parse<double>("12abc"); }));
   ASSERT_TRUE(
@@ -274,13 +295,9 @@ void test_parse_errors() {
 
 int main(int argc, char **argv) {
   test_case_t tests{
-      TEST(test_value_parse_and_dump),
-      TEST(test_value_access_and_roundtrip),
-      TEST(test_typed_roundtrip),
-      TEST(test_optional_variant_and_containers),
-      TEST(test_control_envelope),
-      TEST(test_numbers_and_strings),
-      TEST(test_parse_errors),
+      TEST(test_typed_serializers),   TEST(test_typed_parsers),
+      TEST(test_containers),          TEST(test_typed_command_calls),
+      TEST(test_numbers_and_strings), TEST(test_parse_errors),
   };
   return tests.run(argc, argv) ? 0 : 1;
 }

@@ -2,8 +2,12 @@
 """
 json-parser code generator.
 
-Scans C++ headers for structs immediately preceded by a `/// [[json]]` comment
-and emits a serializer/deserializer specialization pair for each one.
+Scans C++ headers for structs immediately preceded by a `/// [[json/...]]`
+comment and emits the required serializer and/or deserializer specializations:
+  /// [[json/ro]]  - parse only (deserializer)
+  /// [[json/wo]]  - serialize only (serializer)
+  /// [[json/rw]]  - both directions
+A plain `/// [[json]]` marker defaults to `rw` for backward compatibility.
 
 Output: one generated pair per input header containing decorated structs:
     <header>/<stem>_json.hpp  - serializer/deserializer declarations
@@ -532,7 +536,13 @@ def find_markers(text):
     for m in re.finditer(r"^[ \t]*///[ \t]*(\[\[[^\]]*\]\])[ \t]*$", text, re.M):
         token = m.group(1)
         if token == "[[json]]":
-            yield m.start(1), m.end(1)
+            yield m.start(1), m.end(1), "rw"
+        elif token.startswith("[[json/") and token.endswith("]]"):
+            direction = token[len("[[json/"):-2]
+            if direction in ("ro", "wo", "rw"):
+                yield m.start(1), m.end(1), direction
+            else:
+                raise ParseError(f"unknown json marker: {token!r}")
         elif "json" in token.lower():
             raise ParseError(f"unknown json marker: {token!r}")
 
@@ -542,12 +552,23 @@ class StructInfo:
     simple_name: str
     full_name: str
     source_file: str
+    direction: str = "rw"
     marker_end: int = 0
     members: list = field(default_factory=list)
 
 
+def has_serializer(si):
+    return si.direction in ("rw", "wo")
+
+
+def has_deserializer(si):
+    return si.direction in ("rw", "ro")
+
+
 def emit_serializer(si, indent="    "):
-    lines = [f"{indent}w.start_object();", f"{indent}bool first = true;"]
+    lines = [f"{indent}w.start_object();"]
+    if si.members:
+        lines.append(f"{indent}bool first = true;")
     for m in si.members:
         if m.category == "optional":
             lines.append(f"{indent}if (v.{m.name}) {{")
@@ -574,12 +595,15 @@ def emit_deserializer(si, indent="    "):
             lines.append(f"{indent}v.{m.name}.reset();")
     lines.append(f"{indent}std::string key;")
     lines.append(f"{indent}while (r.next_object_key(key)) {{")
-    for k, m in enumerate(si.members):
-        op = "if" if k == 0 else "else if"
-        lines.append(
-            f'{indent}  {op} (key == "{m.name}") {{ json::read(r, v.{m.name}); }}'
-        )
-    lines.append(f"{indent}  else r.skip_value();")
+    if not si.members:
+        lines.append(f"{indent}  r.skip_value();")
+    else:
+        for k, m in enumerate(si.members):
+            op = "if" if k == 0 else "else if"
+            lines.append(
+                f'{indent}  {op} (key == "{m.name}") {{ json::read(r, v.{m.name}); }}'
+            )
+        lines.append(f"{indent}  else r.skip_value();")
     lines.append(f"{indent}}}")
     lines.append(f"{indent}r.end_object();")
     return "\n".join(lines)
@@ -597,16 +621,18 @@ def generate_header(structs):
     ]
     for s in structs:
         t = f"::{s.full_name}"
-        lines.append(
-            f"template <> struct serializer<{t}> {{\n"
-            f"  static void write(Writer &w, const {t} &v);\n"
-            f"}};"
-        )
-        lines.append(
-            f"template <> struct deserializer<{t}> {{\n"
-            f"  static void read(Reader &r, {t} &v);\n"
-            f"}};"
-        )
+        if has_serializer(s):
+            lines.append(
+                f"template <> struct serializer<{t}> {{\n"
+                f"  static void write(Writer &w, const {t} &v);\n"
+                f"}};"
+            )
+        if has_deserializer(s):
+            lines.append(
+                f"template <> struct deserializer<{t}> {{\n"
+                f"  static void read(Reader &r, {t} &v);\n"
+                f"}};"
+            )
     lines.extend(["", "} // namespace json", "} // namespace rtpmididns", ""])
     return "\n".join(lines)
 
@@ -623,18 +649,20 @@ def generate_source(structs, owner_header, generated_header):
     ]
     for s in structs:
         t = f"::{s.full_name}"
-        lines.append(
-            f"void serializer<{t}>::write(Writer &w, const {t} &v) {{\n"
-            f"{emit_serializer(s)}\n"
-            f"}}"
-        )
-        lines.append("")
-        lines.append(
-            f"void deserializer<{t}>::read(Reader &r, {t} &v) {{\n"
-            f"{emit_deserializer(s)}\n"
-            f"}}"
-        )
-        lines.append("")
+        if has_serializer(s):
+            lines.append(
+                f"void serializer<{t}>::write(Writer &w, const {t} &v) {{\n"
+                f"{emit_serializer(s)}\n"
+                f"}}"
+            )
+            lines.append("")
+        if has_deserializer(s):
+            lines.append(
+                f"void deserializer<{t}>::read(Reader &r, {t} &v) {{\n"
+                f"{emit_deserializer(s)}\n"
+                f"}}"
+            )
+            lines.append("")
     lines.extend(["} // namespace json", "} // namespace rtpmididns", ""])
     return "\n".join(lines)
 
@@ -649,14 +677,18 @@ def scan_inputs(inputs):
         if not markers:
             continue
         all_aliases.update(collect_aliases(text))
-        contexts = compute_struct_context(text, [start for start, _ in markers])
+        contexts = compute_struct_context(
+            text, [start for start, _, _ in markers]
+        )
         namespace_files[path] = text
 
     simple_to_full = {}
     for path, text in namespace_files.items():
         markers = list(find_markers(text))
-        contexts = compute_struct_context(text, [start for start, _ in markers])
-        for start, end in markers:
+        contexts = compute_struct_context(
+            text, [start for start, _, _ in markers]
+        )
+        for start, end, direction in markers:
             name, body_open = find_struct_after(text, end)
             prefix = contexts.get(start, [])
             full_name = "::".join(prefix + [name]) if prefix else name
@@ -670,6 +702,7 @@ def scan_inputs(inputs):
                     simple_name=name,
                     full_name=full_name,
                     source_file=path,
+                    direction=direction,
                     marker_end=end,
                 )
             )
@@ -687,6 +720,44 @@ def parse_members_for(structs, simple_to_full, aliases):
                 si.members.append(m)
 
 
+def member_struct_refs(member):
+    refs = []
+    if member.category == "struct":
+        refs.append(member.type_text.split("::")[-1])
+    if member.element is not None:
+        refs.extend(member_struct_refs(member.element))
+    if member.map_value is not None:
+        refs.extend(member_struct_refs(member.map_value))
+    for alternative in member.alternatives:
+        refs.extend(member_struct_refs(alternative))
+    return refs
+
+
+def validate_directions(structs):
+    by_name = {s.simple_name: s for s in structs}
+    for si in structs:
+        for member in si.members:
+            for ref in member_struct_refs(member):
+                target = by_name.get(ref)
+                if target is None:
+                    raise ParseError(
+                        f"member '{member.name}' of {si.full_name} references "
+                        f"unknown or unmarked json struct '{ref}'"
+                    )
+                if has_serializer(si) and not has_serializer(target):
+                    raise ParseError(
+                        f"{si.full_name} needs serializer for member "
+                        f"'{member.name}', but {target.full_name} is marked "
+                        f"{target.direction}"
+                    )
+                if has_deserializer(si) and not has_deserializer(target):
+                    raise ParseError(
+                        f"{si.full_name} needs deserializer for member "
+                        f"'{member.name}', but {target.full_name} is marked "
+                        f"{target.direction}"
+                    )
+
+
 def main():
     parser = argparse.ArgumentParser(description="json struct code generator")
     parser.add_argument("--input", action="append", nargs="+", required=True,
@@ -698,6 +769,7 @@ def main():
     inputs = [item for group in args.inputs for item in group]
     structs, simple_to_full, aliases = scan_inputs(inputs)
     parse_members_for(structs, simple_to_full, aliases)
+    validate_directions(structs)
 
     by_input = {}
     for s in structs:

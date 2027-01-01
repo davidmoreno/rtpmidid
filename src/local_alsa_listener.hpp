@@ -81,8 +81,8 @@ public:
   void connect_to_remote_server(const std::string &portname);
   void disconnect_from_remote_server();
 
-  json::value_t command(const std::string &cmd,
-                        const json::value_t &data) override;
+  peer_command_result_t command(const std::string &cmd,
+                                const peer_command_params_t &data) override;
 };
 
 } // namespace rtpmididns

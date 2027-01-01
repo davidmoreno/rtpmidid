@@ -46,194 +46,6 @@ public:
   const char *what() const noexcept override { return msg_.c_str(); }
 };
 
-/// Dynamic JSON value. This is the untyped escape hatch used for command
-/// parameters, arbitrary request bodies and forward-compatible unknown data.
-/// Typed structs are serialized/deserialized directly by the generated code.
-class value_t {
-public:
-  using array_t = std::vector<value_t>;
-  using object_t = std::vector<std::pair<std::string, value_t>>;
-  using storage_t = std::variant<std::nullptr_t, bool, int64_t, uint64_t,
-                                 double, std::string, array_t, object_t>;
-
-private:
-  storage_t data_ = nullptr;
-
-public:
-  value_t() = default;
-  value_t(std::nullptr_t) : data_(nullptr) {}
-  value_t(bool v) : data_(v) {}
-  template <typename T, std::enable_if_t<std::is_integral_v<T> &&
-                                             !std::is_same_v<T, bool> &&
-                                             std::is_signed_v<T>,
-                                         int> = 0>
-  value_t(T v) : data_(static_cast<int64_t>(v)) {}
-  template <typename T, std::enable_if_t<std::is_integral_v<T> &&
-                                             !std::is_same_v<T, bool> &&
-                                             std::is_unsigned_v<T>,
-                                         int> = 0>
-  value_t(T v) : data_(static_cast<uint64_t>(v)) {}
-  template <typename T, std::enable_if_t<std::is_floating_point_v<T>, int> = 0>
-  value_t(T v) : data_(static_cast<double>(v)) {}
-  value_t(const char *v) : data_(std::string(v ? v : "")) {}
-  value_t(const std::string &v) : data_(v) {}
-  value_t(std::string &&v) : data_(std::move(v)) {}
-  value_t(std::string_view v) : data_(std::string(v)) {}
-  value_t(const array_t &v) : data_(v) {}
-  value_t(array_t &&v) : data_(std::move(v)) {}
-  value_t(const object_t &v) : data_(v) {}
-  value_t(object_t &&v) : data_(std::move(v)) {}
-  value_t(std::initializer_list<value_t> init);
-
-  static value_t object() {
-    value_t v;
-    v.data_ = object_t{};
-    return v;
-  }
-  static value_t array() {
-    value_t v;
-    v.data_ = array_t{};
-    return v;
-  }
-  static value_t parse(std::string_view input);
-
-  bool is_null() const { return std::holds_alternative<std::nullptr_t>(data_); }
-  bool is_boolean() const { return std::holds_alternative<bool>(data_); }
-  bool is_number_integer() const {
-    return std::holds_alternative<int64_t>(data_) ||
-           std::holds_alternative<uint64_t>(data_);
-  }
-  bool is_number_unsigned() const {
-    return std::holds_alternative<uint64_t>(data_);
-  }
-  bool is_number_float() const { return std::holds_alternative<double>(data_); }
-  bool is_number() const { return is_number_integer() || is_number_float(); }
-  bool is_string() const { return std::holds_alternative<std::string>(data_); }
-  bool is_array() const { return std::holds_alternative<array_t>(data_); }
-  bool is_object() const { return std::holds_alternative<object_t>(data_); }
-
-  size_t size() const {
-    if (auto *a = std::get_if<array_t>(&data_))
-      return a->size();
-    if (auto *o = std::get_if<object_t>(&data_))
-      return o->size();
-    return 0;
-  }
-  bool empty() const { return size() == 0; }
-
-  array_t &as_array() {
-    if (!is_array())
-      throw exception("JSON value is not an array");
-    return std::get<array_t>(data_);
-  }
-  const array_t &as_array() const {
-    static const array_t empty;
-    if (auto *a = std::get_if<array_t>(&data_))
-      return *a;
-    return empty;
-  }
-  object_t &as_object() {
-    if (!is_object())
-      throw exception("JSON value is not an object");
-    return std::get<object_t>(data_);
-  }
-  const object_t &as_object() const {
-    static const object_t empty;
-    if (auto *o = std::get_if<object_t>(&data_))
-      return *o;
-    return empty;
-  }
-
-  value_t &operator[](const std::string &key);
-  const value_t &operator[](const std::string &key) const;
-  value_t &operator[](size_t index);
-  const value_t &operator[](size_t index) const;
-  value_t &at(const std::string &key);
-  const value_t &at(const std::string &key) const;
-  value_t &at(size_t index);
-  const value_t &at(size_t index) const;
-
-  bool contains(std::string_view key) const;
-  value_t *find(std::string_view key);
-  const value_t *find(std::string_view key) const;
-
-  void push_back(const value_t &v) { as_array().push_back(v); }
-  void push_back(value_t &&v) { as_array().push_back(std::move(v)); }
-
-  template <typename T> T get() const {
-    if constexpr (std::is_same_v<T, value_t>) {
-      return *this;
-    } else if constexpr (std::is_same_v<T, std::string>) {
-      if (auto *s = std::get_if<std::string>(&data_))
-        return *s;
-      throw exception("JSON value is not a string");
-    } else if constexpr (std::is_same_v<T, bool>) {
-      if (auto *b = std::get_if<bool>(&data_))
-        return *b;
-      if (auto *i = std::get_if<int64_t>(&data_))
-        return *i != 0;
-      if (auto *u = std::get_if<uint64_t>(&data_))
-        return *u != 0;
-      throw exception("JSON value is not a boolean");
-    } else if constexpr (std::is_floating_point_v<T>) {
-      if (auto *d = std::get_if<double>(&data_))
-        return static_cast<T>(*d);
-      if (auto *i = std::get_if<int64_t>(&data_))
-        return static_cast<T>(*i);
-      if (auto *u = std::get_if<uint64_t>(&data_))
-        return static_cast<T>(*u);
-      throw exception("JSON value is not a number");
-    } else if constexpr (std::is_integral_v<T> && std::is_unsigned_v<T>) {
-      if (auto *u = std::get_if<uint64_t>(&data_))
-        return static_cast<T>(*u);
-      if (auto *i = std::get_if<int64_t>(&data_)) {
-        if (*i < 0)
-          throw exception("JSON value is negative, cannot convert to unsigned");
-        return static_cast<T>(*i);
-      }
-      throw exception("JSON value is not an integer");
-    } else if constexpr (std::is_integral_v<T>) {
-      if (auto *i = std::get_if<int64_t>(&data_))
-        return static_cast<T>(*i);
-      if (auto *u = std::get_if<uint64_t>(&data_))
-        return static_cast<T>(*u);
-      throw exception("JSON value is not an integer");
-    } else {
-      static_assert(!sizeof(T), "unsupported json::value::get<T>");
-    }
-  }
-  template <typename T> T value_or(const std::string &key, const T &def) const {
-    const auto *found = find(key);
-    if (!found)
-      return def;
-    try {
-      return found->get<T>();
-    } catch (const std::exception &) {
-      return def;
-    }
-  }
-  std::string value(const std::string &key, const char *def) const;
-  std::string value(const std::string &key, const std::string &def) const;
-  template <typename T> T value(const std::string &key, const T &def) const {
-    return value_or<T>(key, def);
-  }
-
-  array_t::iterator begin() { return as_array().begin(); }
-  array_t::iterator end() { return as_array().end(); }
-  array_t::const_iterator begin() const { return as_array().begin(); }
-  array_t::const_iterator end() const { return as_array().end(); }
-
-  std::string dump(int indent = -1) const;
-
-private:
-  const storage_t &storage() const { return data_; }
-  storage_t &storage() { return data_; }
-  friend class Writer;
-  friend class Reader;
-  template <typename T, typename Enable> friend struct serializer;
-  template <typename T, typename Enable> friend struct deserializer;
-};
-
 // ---------------------------------------------------------------------------
 // Minimal streaming writer components
 // ---------------------------------------------------------------------------
@@ -257,7 +69,6 @@ public:
   void integer(int64_t value);
   void unsigned_integer(uint64_t value);
   void floating(double value);
-  void write_value(const value_t &v);
   std::string &string() { return out_; }
 };
 
@@ -300,8 +111,9 @@ public:
   void read_signed_integer(int64_t &out);
   void read_unsigned_integer(uint64_t &out);
   void read_double(double &out);
-  void read_value(value_t &out);
   void skip_value();
+  /// Return the raw JSON text span of the next value without interpreting it.
+  std::string_view read_raw_value();
 
   void finish();
   mark_t mark() const { return {pos_, stack_.size()}; }
@@ -374,9 +186,6 @@ template <> struct serializer<std::nullptr_t> {
 };
 template <> struct serializer<std::monostate> {
   static void write(Writer &w, const std::monostate &) { w.null(); }
-};
-template <> struct serializer<value_t> {
-  static void write(Writer &w, const value_t &v) { w.write_value(v); }
 };
 template <typename T> struct serializer<std::vector<T>> {
   static void write(Writer &w, const std::vector<T> &v) {
@@ -478,9 +287,6 @@ template <> struct deserializer<std::nullptr_t> {
 };
 template <> struct deserializer<std::monostate> {
   static void read(Reader &r, std::monostate &) { r.read_null(); }
-};
-template <> struct deserializer<value_t> {
-  static void read(Reader &r, value_t &v) { r.read_value(v); }
 };
 template <typename T> struct deserializer<std::vector<T>> {
   static void read(Reader &r, std::vector<T> &v) {
@@ -598,11 +404,6 @@ template <typename T> void parse(std::string_view input, T &out) {
   Reader r(input);
   read(r, out);
   r.finish();
-}
-
-/// Convert a typed value into the dynamic JSON value.
-template <typename T> value_t to_value(const T &v) {
-  return parse<value_t>(serialize(v));
 }
 
 } // namespace json

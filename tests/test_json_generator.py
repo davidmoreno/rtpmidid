@@ -137,10 +137,69 @@ def test_generator_emits_one_pair_per_input_header():
         assert "serializer<::demo::Two>" not in first_cpp
 
 
+def test_direction_markers_emit_only_requested_direction():
+    result, hpp, cpp = run_generator(
+        """
+namespace demo {
+/// [[json/rw]]
+struct Both { int a; };
+/// [[json/ro]]
+struct ReadOnly { int b; };
+/// [[json/wo]]
+struct WriteOnly { int c; };
+}
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert "struct serializer<::demo::Both>" in hpp
+    assert "struct deserializer<::demo::Both>" in hpp
+    assert "struct deserializer<::demo::ReadOnly>" in hpp
+    assert "struct serializer<::demo::ReadOnly>" not in hpp
+    assert "struct serializer<::demo::WriteOnly>" in hpp
+    assert "struct deserializer<::demo::WriteOnly>" not in hpp
+    assert "void serializer<::demo::Both>::write" in cpp
+    assert "void deserializer<::demo::Both>::read" in cpp
+    assert "void deserializer<::demo::ReadOnly>::read" in cpp
+    assert "void serializer<::demo::ReadOnly>::write" not in cpp
+    assert "void serializer<::demo::WriteOnly>::write" in cpp
+    assert "void deserializer<::demo::WriteOnly>::read" not in cpp
+
+
+def test_generator_fails_loudly_on_unknown_direction():
+    result, hpp, cpp = run_generator(
+        """
+namespace demo {
+/// [[json/xx]]
+struct Bad { int x; };
+}
+"""
+    )
+    assert result.returncode != 0
+    assert "unknown json marker" in result.stderr
+
+
+def test_generator_fails_loudly_on_direction_mismatch():
+    result, hpp, cpp = run_generator(
+        """
+namespace demo {
+/// [[json/ro]]
+struct Inner { int x; };
+/// [[json/wo]]
+struct Outer { Inner inner; };
+}
+"""
+    )
+    assert result.returncode != 0
+    assert "needs serializer" in result.stderr
+
+
 if __name__ == "__main__":
     test_object_struct_generates_serializer_and_deserializer()
     test_generator_ignores_undeclared_structs_and_supports_variants()
     test_generator_fails_loudly_on_unsupported_member()
     test_generator_fails_loudly_on_unknown_marker()
     test_generator_emits_one_pair_per_input_header()
+    test_direction_markers_emit_only_requested_direction()
+    test_generator_fails_loudly_on_unknown_direction()
+    test_generator_fails_loudly_on_direction_mismatch()
     print("json generator tests passed")

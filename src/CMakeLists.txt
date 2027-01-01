@@ -14,7 +14,6 @@ add_library(
   alsa_commands.cpp
   device_commands.cpp
   device_list.cpp
-  json_helpers.cpp
   command_queue.cpp
   web.cpp
   web_connection_tracker.cpp

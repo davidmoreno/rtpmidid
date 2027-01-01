@@ -197,66 +197,51 @@ peer_status_t local_alsa_listener_t::status() {
   return status;
 }
 
-json::value_t local_alsa_listener_t::command(const std::string &cmd,
-                                             const json::value_t &data) {
+peer_command_result_t
+local_alsa_listener_t::command(const std::string &cmd,
+                               const peer_command_params_t &data) {
   auto endpoint_args =
       [&]() -> std::optional<std::pair<std::string, std::string>> {
-    if (!data.is_object() || !data.contains("hostname") ||
-        !data["hostname"].is_string() || !data.contains("port"))
+    const auto *params = std::get_if<endpoint_command_params_t>(&data);
+    if (!params || !params->hostname || !params->port)
       return std::nullopt;
-    const auto &hostname_json = data.at("hostname");
-    const auto &port_json = data.at("port");
-    std::string hostname = hostname_json.get<std::string>();
+    std::string hostname = *params->hostname;
     std::string port;
-    if (port_json.is_string())
-      port = port_json.get<std::string>();
-    else if (port_json.is_number())
-      port = std::to_string(port_json.get<int>());
+    if (auto *text = std::get_if<std::string>(&*params->port))
+      port = *text;
+    else if (auto *number = std::get_if<int64_t>(&*params->port))
+      port = std::to_string(*number);
     else
       return std::nullopt;
     return std::make_pair(std::move(hostname), std::move(port));
   };
   if (cmd == "add_endpoint") {
     auto args = endpoint_args();
-    if (!args) {
-      json::value_t result = json::value_t::object();
-      result["error"] = "Need hostname and port";
-      return result;
-    }
+    if (!args)
+      return error_result_t{"Need hostname and port"};
     add_endpoint(args->first, args->second);
-    return json::value_t("ok");
+    return ok_result_t{true, std::nullopt};
   }
   if (cmd == "remove_endpoint") {
     auto args = endpoint_args();
-    if (!args) {
-      json::value_t result = json::value_t::object();
-      result["error"] = "Need hostname and port";
-      return result;
-    }
+    if (!args)
+      return error_result_t{"Need hostname and port"};
     std::string hostname = args->first;
     std::string port = args->second;
     auto old_size = endpoints.size();
     remove_endpoint(hostname, port);
     if (endpoints.size() != old_size) {
       DEBUG("Removed endpoint {}:{} from {}", hostname, port, remote_name);
-      return json::value_t("ok");
+      return ok_result_t{true, std::nullopt};
     }
     ERROR("Tried to remove endpoint {}:{} but not found", hostname, port);
-    json::value_t result = json::value_t::object();
-    result["error"] = "Endpoint not found";
-    return result;
+    return error_result_t{"Endpoint not found"};
   }
   if (cmd == "help") {
-    json::value_t result = json::value_t::array();
-    json::value_t add = json::value_t::object();
-    add["name"] = "add_endpoint";
-    add["description"] = "Add an endpoint to connect to";
-    result.push_back(add);
-    json::value_t remove = json::value_t::object();
-    remove["name"] = "remove_endpoint";
-    remove["description"] = "Remove an endpoint to connect to";
-    result.push_back(remove);
-    return result;
+    return std::vector<help_entry_t>{
+        {"add_endpoint", "Add an endpoint to connect to"},
+        {"remove_endpoint", "Remove an endpoint to connect to"},
+    };
   }
 
   return midipeer_t::command(cmd, data);

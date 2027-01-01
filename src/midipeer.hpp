@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "command_results.hpp"
 #include "peer_status_models.hpp"
 #include "rtpmidid/formatterhelper.hpp"
 #include "rtpmidid/logger.hpp"
@@ -33,6 +34,21 @@ constexpr midipeer_id_t MIDIPEER_ID_INVALID =
 
 class mididata_t;
 class midirouter_t;
+
+/// Parameters for peer-level commands. Only commands that need them inspect
+/// the endpoint alternative; commands like `status`/`help` receive monostate.
+/// [[json/ro]]
+struct endpoint_command_params_t {
+  std::optional<std::string> hostname;
+  std::optional<std::variant<std::string, int64_t>> port;
+};
+
+using peer_command_params_t =
+    std::variant<std::monostate, endpoint_command_params_t>;
+
+using peer_command_result_t =
+    std::variant<error_result_t, empty_result_t, ok_result_t, peer_status_t,
+                 std::vector<help_entry_t>>;
 
 enum midipeer_event_e {
   CONNECTED_ROUTER = 1,
@@ -104,11 +120,11 @@ public:
    * @brief Command as sent by the control interface
    *
    * @param cmd The command
-   * @param data The data
-   * @return json::value_t The response
+   * @param data Typed command parameters
+   * @return Typed command response
    */
-  virtual json::value_t command(const std::string &cmd,
-                                const json::value_t &data);
+  virtual peer_command_result_t command(const std::string &cmd,
+                                        const peer_command_params_t &data);
   /**
    * @brief Get the type of the peer
    */
@@ -117,3 +133,6 @@ public:
 } // namespace rtpmididns
 
 const char *format_as(rtpmididns::midipeer_event_e event);
+
+// Generated serializer/deserializer specializations for these models.
+#include "midipeer_json.hpp"

@@ -142,11 +142,13 @@ endif(NOT LIBS_ONLY)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(JSON_GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
 set(JSON_MODEL_HEADERS
+    ${CMAKE_SOURCE_DIR}/src/command_results.hpp
     ${CMAKE_SOURCE_DIR}/src/peer_status_models.hpp
+    ${CMAKE_SOURCE_DIR}/src/midipeer.hpp
     ${CMAKE_SOURCE_DIR}/src/device_list.hpp
     ${CMAKE_SOURCE_DIR}/src/alsa_commands.hpp
-    ${CMAKE_SOURCE_DIR}/src/control_commands.hpp
     ${CMAKE_SOURCE_DIR}/src/device_commands.hpp
+    ${CMAKE_SOURCE_DIR}/src/control_commands.hpp
     ${CMAKE_SOURCE_DIR}/src/control_socket.hpp
     ${CMAKE_SOURCE_DIR}/src/web.hpp)
 set(JSON_GENERATED_OUTPUTS)
