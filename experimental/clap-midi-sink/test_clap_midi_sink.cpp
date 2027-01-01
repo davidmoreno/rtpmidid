@@ -322,8 +322,14 @@ void test_clap_plugin_dso(const char *plugin_path) {
 
   // Exercise actual window creation when an X display is available.
   if (Display *x_display = XOpenDisplay(nullptr)) {
-    const uint32_t parent_width = interactive ? gui_width : 640;
-    const uint32_t parent_height = interactive ? gui_height : 480;
+    ASSERT_TRUE(gui->create(plugin, CLAP_WINDOW_API_X11, false));
+    uint32_t current_width = gui_width;
+    uint32_t current_height = gui_height;
+    if (interactive) {
+      ASSERT_TRUE(gui->get_size(plugin, &current_width, &current_height));
+    }
+    const uint32_t parent_width = interactive ? current_width : 640;
+    const uint32_t parent_height = interactive ? current_height : 480;
     Window parent =
         XCreateSimpleWindow(x_display, DefaultRootWindow(x_display), 0, 0,
                             parent_width, parent_height, 0, 0, 0);
@@ -350,7 +356,6 @@ void test_clap_plugin_dso(const char *plugin_path) {
       XFlush(x_display);
     }
     XSync(x_display, False);
-    ASSERT_TRUE(gui->create(plugin, CLAP_WINDOW_API_X11, false));
     clap_window_t clap_window{};
     clap_window.api = CLAP_WINDOW_API_X11;
     clap_window.x11 = parent;

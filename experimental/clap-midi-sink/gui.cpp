@@ -351,6 +351,9 @@ struct gui_t::impl_t {
   uint32_t height = kDefaultHeight;
   bool created = false;
   bool shown = false;
+  bool has_saved_size = false;
+  bool window_size_dirty = false;
+  std::chrono::steady_clock::time_point window_size_dirty_since{};
   bool manual_focused = false;
   std::string manual_text;
   std::string manual_error;
@@ -378,7 +381,65 @@ struct gui_t::impl_t {
     if (load_saved_window_size(saved_width, saved_height)) {
       width = saved_width;
       height = saved_height;
+      has_saved_size = true;
     }
+  }
+
+  void mark_window_size_dirty() {
+    window_size_dirty = true;
+    window_size_dirty_since = std::chrono::steady_clock::now();
+  }
+
+  void persist_window_size() {
+    if (!window_state_enabled()) {
+      return;
+    }
+    save_window_size(width, height);
+    window_size_dirty = false;
+  }
+
+  void flush_window_size() {
+    if (!window_size_dirty) {
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window_size_dirty_since < std::chrono::milliseconds(300)) {
+      return;
+    }
+    persist_window_size();
+  }
+
+  void apply_initial_screen_size() {
+    if (!display || has_saved_size) {
+      return;
+    }
+    const int screen = DefaultScreen(display);
+    const double screen_w = double(DisplayWidth(display, screen));
+    const double screen_h = double(DisplayHeight(display, screen));
+    if (screen_w <= 0.0 || screen_h <= 0.0) {
+      return;
+    }
+    double dpi = 96.0;
+    if (const char *dpi_value = XGetDefault(display, "Xft", "dpi");
+        dpi_value && *dpi_value) {
+      const double parsed = std::atof(dpi_value);
+      if (parsed >= 48.0 && parsed <= 480.0) {
+        dpi = parsed;
+      }
+    }
+    const double resolution_scale =
+        std::max(1.0, std::min(screen_w / 1920.0, screen_h / 1080.0));
+    const double dpi_scale = std::clamp(dpi / 96.0, 1.0, 4.0);
+    double scale = std::max(resolution_scale, dpi_scale);
+    const double min_scale = std::max(double(kMinWidth) / kDefaultWidth,
+                                      double(kMinHeight) / kDefaultHeight);
+    scale = std::min(scale, screen_w * 0.85 / kDefaultWidth);
+    scale = std::min(scale, screen_h * 0.85 / kDefaultHeight);
+    scale = std::clamp(scale, min_scale, double(kMaxWidth) / kDefaultWidth);
+    width = std::clamp(uint32_t(std::lround(double(kDefaultWidth) * scale)),
+                       kMinWidth, kMaxWidth);
+    height = std::clamp(uint32_t(std::lround(double(kDefaultHeight) * scale)),
+                        kMinHeight, kMaxHeight);
   }
 
   connect_callback_t on_connect;
@@ -777,6 +838,7 @@ struct gui_t::impl_t {
            uint32_t(event.xconfigure.height) != height)) {
         width = uint32_t(event.xconfigure.width);
         height = uint32_t(event.xconfigure.height);
+        mark_window_size_dirty();
         if (surface) {
           cairo_xlib_surface_set_size(surface, int(width), int(height));
         }
@@ -1408,6 +1470,7 @@ bool gui_t::create(const char *api, bool is_floating) {
   if (!impl_->display) {
     return false;
   }
+  impl_->apply_initial_screen_size();
   impl_->created = true;
   return true;
 }
@@ -1433,7 +1496,7 @@ void gui_t::destroy() {
     impl_->surface = nullptr;
   }
   if (impl_->created) {
-    save_window_size(impl_->width, impl_->height);
+    impl_->persist_window_size();
   }
   if (impl_->display) {
     // Closing the display releases the child window created on it.
@@ -1487,7 +1550,7 @@ bool gui_t::hide() {
   }
   XUnmapWindow(impl_->display, impl_->window);
   XFlush(impl_->display);
-  save_window_size(impl_->width, impl_->height);
+  impl_->persist_window_size();
   impl_->shown = false;
   return true;
 }
@@ -1497,6 +1560,7 @@ bool gui_t::set_size(uint32_t width, uint32_t height) {
   height = std::clamp(height, kMinHeight, kMaxHeight);
   impl_->width = width;
   impl_->height = height;
+  impl_->mark_window_size_dirty();
   if (impl_->display && impl_->window) {
     XResizeWindow(impl_->display, impl_->window, width, height);
     if (impl_->surface) {
@@ -1540,6 +1604,7 @@ void gui_t::on_timer() {
     impl_->handle_event(event);
   }
   impl_->draw();
+  impl_->flush_window_size();
 }
 
 bool gui_t::visible() const { return impl_->shown; }
