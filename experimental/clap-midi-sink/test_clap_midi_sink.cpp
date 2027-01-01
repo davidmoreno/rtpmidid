@@ -309,9 +309,7 @@ void test_clap_plugin_dso(const char *plugin_path) {
   ASSERT_TRUE(gui->get_resize_hints(plugin, &hints));
   ASSERT_TRUE(hints.can_resize_horizontally);
   ASSERT_TRUE(hints.can_resize_vertically);
-  ASSERT_TRUE(hints.preserve_aspect_ratio);
-  ASSERT_EQUAL(hints.aspect_ratio_width, 540U);
-  ASSERT_EQUAL(hints.aspect_ratio_height, 560U);
+  ASSERT_FALSE(hints.preserve_aspect_ratio);
   uint32_t adjusted_width = 1000;
   uint32_t adjusted_height = 600;
   ASSERT_TRUE(gui->adjust_size(plugin, &adjusted_width, &adjusted_height));
@@ -342,15 +340,11 @@ void test_clap_plugin_dso(const char *plugin_path) {
       XSetWMProtocols(x_display, parent, &wm_delete, 1);
       XSelectInput(x_display, parent, StructureNotifyMask);
       XSizeHints size_hints{};
-      size_hints.flags = PAspect | PMinSize | PMaxSize;
+      size_hints.flags = PMinSize | PMaxSize;
       size_hints.min_width = 360;
       size_hints.min_height = 374;
       size_hints.max_width = 2160;
       size_hints.max_height = 2240;
-      size_hints.min_aspect.x = int(hints.aspect_ratio_width);
-      size_hints.min_aspect.y = int(hints.aspect_ratio_height);
-      size_hints.max_aspect.x = int(hints.aspect_ratio_width);
-      size_hints.max_aspect.y = int(hints.aspect_ratio_height);
       XSetWMNormalHints(x_display, parent, &size_hints);
       XMapWindow(x_display, parent);
       XFlush(x_display);
@@ -425,6 +419,39 @@ void test_clap_plugin_dso(const char *plugin_path) {
       ASSERT_TRUE(gui->get_size(plugin, &resized_width, &resized_height));
       ASSERT_EQUAL(resized_width, 480U);
       ASSERT_EQUAL(resized_height, 374U);
+
+      // Bitwig-style resize: the host grows its embed parent window directly
+      // and does not call the plugin resize API with the new size. The GUI
+      // must mirror the parent's new size onto its child window by watching
+      // the parent's ConfigureNotify.
+      auto *plugin_timer = static_cast<const clap_plugin_timer_support_t *>(
+          plugin->get_extension(plugin, CLAP_EXT_TIMER_SUPPORT));
+      ASSERT_TRUE(plugin_timer != nullptr);
+      ASSERT_TRUE(plugin_timer->on_timer != nullptr);
+      XResizeWindow(x_display, parent, 800, 600);
+      XSync(x_display, False);
+      bool mirrored = wait_until([&]() {
+        plugin_timer->on_timer(plugin, fake_host.timer_id);
+        uint32_t w = 0;
+        uint32_t h = 0;
+        return gui->get_size(plugin, &w, &h) && w == 800U && h == 600U;
+      });
+      ASSERT_TRUE(mirrored);
+      uint32_t mirrored_width = 0;
+      uint32_t mirrored_height = 0;
+      ASSERT_TRUE(gui->get_size(plugin, &mirrored_width, &mirrored_height));
+      ASSERT_EQUAL(mirrored_width, 800U);
+      ASSERT_EQUAL(mirrored_height, 600U);
+
+      // Bitwig also echoes the pre-resize size back through set_size() after
+      // growing the parent. The parent must win, otherwise the child
+      // oscillates between the echoed size and the parent's size.
+      ASSERT_TRUE(gui->set_size(plugin, 480, 360));
+      uint32_t after_echo_width = 0;
+      uint32_t after_echo_height = 0;
+      ASSERT_TRUE(gui->get_size(plugin, &after_echo_width, &after_echo_height));
+      ASSERT_EQUAL(after_echo_width, 800U);
+      ASSERT_EQUAL(after_echo_height, 600U);
     }
     ASSERT_TRUE(gui->hide(plugin));
     gui->destroy(plugin);

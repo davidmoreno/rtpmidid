@@ -33,10 +33,10 @@ outlines.
 - Embedded X11/Cairo GUI (`clap.gui`): shows the build version
   (`RTPMIDID_VERSION`, compiled into the `.clap`) and a clickable GitHub project
   link (opens via `xdg-open`/`gio open`), plus:
-  - resizable window: the logical 540x560 layout is uniformly scaled to the
-    host-provided size, preserving aspect ratio; the first open picks a
-    readable size from the screen resolution/Xft DPI (capped to 85% of the
-    screen), and later opens remember the last size
+  - resizable window: the logical 540x560 layout is uniformly scaled to fit
+    any host-provided size (letterboxed when the aspect ratio differs); the
+    first open picks a readable size from the screen resolution/Xft DPI
+    (capped to 85% of the screen), and later opens remember the last size
   - connection status, active target, latency, loss/out-of-order/repairs,
     MIDI counters, journal/guard counters and TX/RX activity indicators
   - discovered endpoint list with click-to-connect, mouse-drag scrollbar

@@ -1067,9 +1067,7 @@ public:
     std::memset(hints, 0, sizeof(*hints));
     hints->can_resize_horizontally = true;
     hints->can_resize_vertically = true;
-    hints->preserve_aspect_ratio = true;
-    gui_t::get_resize_aspect(hints->aspect_ratio_width,
-                             hints->aspect_ratio_height);
+    hints->preserve_aspect_ratio = false;
     return true;
   }
 

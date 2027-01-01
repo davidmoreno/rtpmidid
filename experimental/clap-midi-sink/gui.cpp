@@ -342,6 +342,9 @@ uint32_t connection_color(uint32_t status) {
 struct gui_t::impl_t {
   Display *display = nullptr;
   Window window = 0;
+  Window parent = 0;         // host-provided embed window (tracked for resize)
+  uint32_t parent_width = 0; // last known size of the embed parent
+  uint32_t parent_height = 0;
   cairo_surface_t *surface = nullptr; // X11 window surface
   cairo_t *window_cr = nullptr;       // blit context for the window surface
   cairo_surface_t *back_surface = nullptr; // image back buffer
@@ -528,6 +531,30 @@ struct gui_t::impl_t {
     back_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, int(width),
                                               int(height));
     cr = cairo_create(back_surface);
+  }
+
+  // Resize the child window to new_width x new_height. Does NOT paint; the
+  // caller repaints (set_size() paints immediately, on_timer() paints once
+  // after draining events so a resize drag does not redraw per event).
+  // Returns true if the size actually changed.
+  bool resize_to(uint32_t new_width, uint32_t new_height) {
+    if (new_width == 0 || new_height == 0) {
+      return false;
+    }
+    if (new_width == width && new_height == height) {
+      return false;
+    }
+    width = new_width;
+    height = new_height;
+    mark_window_size_dirty();
+    if (display && window) {
+      XResizeWindow(display, window, width, height);
+      if (surface) {
+        cairo_xlib_surface_set_size(surface, int(width), int(height));
+      }
+      create_back_buffer();
+    }
+    return true;
   }
 
   int scrollbar_max_scroll(const snapshot_t &snap) const {
@@ -833,16 +860,25 @@ struct gui_t::impl_t {
   void handle_event(const XEvent &event) {
     switch (event.type) {
     case ConfigureNotify:
-      if (event.xconfigure.width > 0 && event.xconfigure.height > 0 &&
-          (uint32_t(event.xconfigure.width) != width ||
-           uint32_t(event.xconfigure.height) != height)) {
-        width = uint32_t(event.xconfigure.width);
-        height = uint32_t(event.xconfigure.height);
-        mark_window_size_dirty();
-        if (surface) {
-          cairo_xlib_surface_set_size(surface, int(width), int(height));
-        }
-        create_back_buffer();
+      if (event.xconfigure.window == parent) {
+        // Some hosts (Bitwig on Linux) resize their embed window directly
+        // during an interactive resize instead of calling the plugin resize
+        // API, and X11 does not auto-resize a child when its parent changes
+        // size. Mirror the parent's new size onto our child window so the
+        // GUI follows the host's resize.
+        parent_width = uint32_t(event.xconfigure.width);
+        parent_height = uint32_t(event.xconfigure.height);
+        resize_to(parent_width, parent_height);
+      }
+      // The child's own ConfigureNotify is intentionally ignored: the child
+      // is only resized by set_size() or the parent mirror above, both of
+      // which already update width/height. Re-resizing from the child's
+      // (possibly stale) ConfigureNotify would fight the parent and make the
+      // window oscillate between the old and new sizes.
+      break;
+    case DestroyNotify:
+      if (event.xdestroywindow.window == parent) {
+        parent = 0;
       }
       break;
     case ButtonPress:
@@ -1504,6 +1540,9 @@ void gui_t::destroy() {
     impl_->display = nullptr;
   }
   impl_->window = 0;
+  impl_->parent = 0;
+  impl_->parent_width = 0;
+  impl_->parent_height = 0;
   impl_->shown = false;
   impl_->created = false;
 }
@@ -1516,6 +1555,11 @@ bool gui_t::set_parent(unsigned long x11_parent) {
     return true;
   }
   const int screen = DefaultScreen(impl_->display);
+  impl_->parent = Window(x11_parent);
+  // Watch the host's embed window so we can follow a host that resizes it
+  // directly (Bitwig) rather than driving the plugin resize API. This is
+  // per-connection, so it does not disturb the host's own event mask.
+  XSelectInput(impl_->display, impl_->parent, StructureNotifyMask);
   impl_->window = XCreateSimpleWindow(impl_->display, Window(x11_parent), 0, 0,
                                       impl_->width, impl_->height, 0, kBg, kBg);
   if (!impl_->window) {
@@ -1558,15 +1602,16 @@ bool gui_t::hide() {
 bool gui_t::set_size(uint32_t width, uint32_t height) {
   width = std::clamp(width, kMinWidth, kMaxWidth);
   height = std::clamp(height, kMinHeight, kMaxHeight);
-  impl_->width = width;
-  impl_->height = height;
-  impl_->mark_window_size_dirty();
-  if (impl_->display && impl_->window) {
-    XResizeWindow(impl_->display, impl_->window, width, height);
-    if (impl_->surface) {
-      cairo_xlib_surface_set_size(impl_->surface, int(width), int(height));
-    }
-    impl_->create_back_buffer();
+  // When embedded, the host's window is the source of truth for the child
+  // size. Bitwig resizes its embed window directly during a drag and only
+  // echoes the pre-resize size back through set_size(); in that case follow
+  // the parent's actual size so the child does not oscillate between sizes.
+  if (impl_->parent_width > 0 && impl_->parent_height > 0 &&
+      (impl_->parent_width != width || impl_->parent_height != height)) {
+    width = impl_->parent_width;
+    height = impl_->parent_height;
+  }
+  if (impl_->resize_to(width, height)) {
     impl_->draw();
   }
   return true;
@@ -1580,18 +1625,7 @@ void gui_t::get_size(uint32_t &width, uint32_t &height) const {
 bool gui_t::adjust_size(uint32_t &width, uint32_t &height) {
   width = std::clamp(width, kMinWidth, kMaxWidth);
   height = std::clamp(height, kMinHeight, kMaxHeight);
-  const double scale = std::min(double(width) / double(kDefaultWidth),
-                                double(height) / double(kDefaultHeight));
-  width = std::clamp(uint32_t(std::lround(double(kDefaultWidth) * scale)),
-                     kMinWidth, kMaxWidth);
-  height = std::clamp(uint32_t(std::lround(double(kDefaultHeight) * scale)),
-                      kMinHeight, kMaxHeight);
   return true;
-}
-
-void gui_t::get_resize_aspect(uint32_t &width, uint32_t &height) {
-  width = kDefaultWidth;
-  height = kDefaultHeight;
 }
 
 void gui_t::on_timer() {
