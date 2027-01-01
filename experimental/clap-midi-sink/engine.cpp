@@ -498,7 +498,7 @@ void session_impl_t::apply_desired_target() {
     if (applied_target) {
       teardown_client();
       applied_target.reset();
-      INFO("RTP-MIDI sink: no active peer");
+      INFO("RTP-MIDI bridge: no active peer");
     }
     return;
   }
@@ -555,7 +555,7 @@ void session_impl_t::apply_desired_target() {
     return;
   }
   try {
-    client = std::make_unique<rtpmidid::rtpclient_t>("CLAP MIDI Sink");
+    client = std::make_unique<rtpmidid::rtpclient_t>("CLAP MIDI Bridge");
     last_error.clear();
     last_attempt_phase.clear();
     retries = 0;
@@ -565,7 +565,7 @@ void session_impl_t::apply_desired_target() {
     client->reconnect_timeout = std::chrono::seconds(10);
     client_status_conn = client->peer.status_change_event.connect(
         [this](rtpmidid::rtppeer_t::status_e status) {
-          INFO("RTP-MIDI sink: peer status {}", status);
+          INFO("RTP-MIDI bridge: peer status {}", status);
           publish_snapshot();
         });
     client_ck_conn = client->peer.ck_event.connect([this](float ms) {
@@ -585,7 +585,7 @@ void session_impl_t::apply_desired_target() {
             push_received_midi(events.start, events.size());
           }
         });
-    INFO("RTP-MIDI sink: connecting to {}:{} ({} candidate{})", resolved.host,
+    INFO("RTP-MIDI bridge: connecting to {}:{} ({} candidate{})", resolved.host,
          resolved.port, candidates.size(), candidates.size() == 1 ? "" : "s");
     // rtpclient tries pending addresses LIFO, so enqueue in reverse order.
     std::vector<rtpmidid::rtpclient_t::endpoint_t> addresses;
@@ -595,8 +595,8 @@ void session_impl_t::apply_desired_target() {
     }
     client->add_server_addresses(addresses);
   } catch (const std::exception &e) {
-    ERROR("RTP-MIDI sink: could not create client for {}:{}: {}", resolved.host,
-          resolved.port, e.what());
+    ERROR("RTP-MIDI bridge: could not create client for {}:{}: {}",
+          resolved.host, resolved.port, e.what());
     teardown_client();
   }
 }
@@ -670,11 +670,12 @@ void engine_manager_t::on_discovered(const std::string &name,
     return;
   }
   if (discovered.size() >= kMaxDiscovered) {
-    WARNING_RATE_LIMIT(30, "RTP-MIDI sink: too many discovered endpoints");
+    WARNING_RATE_LIMIT(30, "RTP-MIDI bridge: too many discovered endpoints");
     return;
   }
   discovered.push_back({name, address, port_number});
-  INFO("RTP-MIDI sink: discovered \"{}\" at {}:{}", name, address, port_number);
+  INFO("RTP-MIDI bridge: discovered \"{}\" at {}:{}", name, address,
+       port_number);
   process_sessions(false);
 }
 
@@ -697,7 +698,7 @@ void engine_manager_t::on_removed(const std::string &name,
     return;
   }
   discovered.erase(it);
-  INFO("RTP-MIDI sink: removed \"{}\" at {}:{}", name, address, port_number);
+  INFO("RTP-MIDI bridge: removed \"{}\" at {}:{}", name, address, port_number);
   process_sessions(false);
 }
 
@@ -737,7 +738,7 @@ void engine_manager_t::worker_main() {
           [this](const std::string &name, const std::string &address,
                  const std::string &port) { on_removed(name, address, port); });
     } catch (const std::exception &e) {
-      ERROR("RTP-MIDI sink: mDNS discovery unavailable: {}", e.what());
+      ERROR("RTP-MIDI bridge: mDNS discovery unavailable: {}", e.what());
       mdns.reset();
     }
   }
@@ -756,7 +757,7 @@ void engine_manager_t::worker_main() {
     try {
       rtpmidid::poller.wait();
     } catch (const std::exception &e) {
-      ERROR("RTP-MIDI sink: poller error: {}", e.what());
+      ERROR("RTP-MIDI bridge: poller error: {}", e.what());
     }
   }
 
@@ -794,7 +795,8 @@ bool engine_manager_t::start() {
   }
   const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   if (fd < 0) {
-    ERROR("RTP-MIDI sink: could not create wake eventfd: {}", strerror(errno));
+    ERROR("RTP-MIDI bridge: could not create wake eventfd: {}",
+          strerror(errno));
     return false;
   }
   wake_fd = fd;
@@ -813,7 +815,7 @@ bool engine_manager_t::start() {
   try {
     thread = std::thread([this]() { worker_main(); });
   } catch (const std::exception &e) {
-    ERROR("RTP-MIDI sink: could not start worker thread: {}", e.what());
+    ERROR("RTP-MIDI bridge: could not start worker thread: {}", e.what());
     ::close(wake_fd);
     wake_fd = -1;
     return false;

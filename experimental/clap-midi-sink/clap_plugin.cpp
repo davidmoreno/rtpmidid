@@ -923,7 +923,7 @@ public:
       return true;
     }
     if (!acquire_engine()) {
-      self->log(CLAP_LOG_ERROR, "RTP-MIDI sink: could not start engine");
+      self->log(CLAP_LOG_ERROR, "RTP-MIDI bridge: could not start engine");
       return false;
     }
     self->session = engine().create_session();
@@ -931,8 +931,8 @@ public:
     self->apply_target_to_engine();
     self->log(CLAP_LOG_INFO,
               self->target_host.empty()
-                  ? "RTP-MIDI sink active (no peer selected)"
-                  : ("RTP-MIDI sink active: " + self->target_host + ":" +
+                  ? "RTP-MIDI bridge active (no peer selected)"
+                  : ("RTP-MIDI bridge active: " + self->target_host + ":" +
                      (self->target_port.empty() ? "5004" : self->target_port)));
     return true;
   }

@@ -29,7 +29,16 @@ target_link_libraries(rtpmidid-clap-midi-sink-engine
     pthread
 )
 
-add_library(rtpmidid-clap-midi-sink MODULE clap_plugin.cpp gui.cpp)
+add_library(rtpmidid-clap-midi-sink MODULE
+  clap_plugin.cpp
+  gui.cpp
+  gui_input.cpp
+  gui_layout.cpp
+  gui_scroll.cpp
+  gui_style.cpp
+  gui_view.cpp
+  gui_window_state.cpp
+)
 set_target_properties(rtpmidid-clap-midi-sink PROPERTIES
   PREFIX ""
   OUTPUT_NAME "rtpmidid-clap-midi-sink"

@@ -19,11 +19,9 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <string>
 
-#include "engine.hpp"
+#include "gui_types.hpp"
 
 namespace rtpmidid::clapsink {
 
@@ -35,16 +33,13 @@ namespace rtpmidid::clapsink {
 /// extension (the host calls on_timer()).
 class gui_t {
 public:
-  using connect_callback_t =
-      std::function<void(const std::string &name, const std::string &host,
-                         const std::string &port)>;
-  using disconnect_callback_t = std::function<void()>;
-  using channel_getter_t = std::function<int()>;
-  using channel_setter_t = std::function<void(int)>;
-  // Behavior index: 0 = sink, 1 = source, 2 = thru.
-  using behavior_getter_t = std::function<bool(int)>;
-  using behavior_setter_t = std::function<void(int, bool)>;
-  using snapshot_getter_t = std::function<snapshot_t()>;
+  using connect_callback_t = ::rtpmidid::clapsink::connect_callback_t;
+  using disconnect_callback_t = ::rtpmidid::clapsink::disconnect_callback_t;
+  using channel_getter_t = ::rtpmidid::clapsink::channel_getter_t;
+  using channel_setter_t = ::rtpmidid::clapsink::channel_setter_t;
+  using behavior_getter_t = ::rtpmidid::clapsink::behavior_getter_t;
+  using behavior_setter_t = ::rtpmidid::clapsink::behavior_setter_t;
+  using snapshot_getter_t = ::rtpmidid::clapsink::snapshot_getter_t;
 
   gui_t();
   ~gui_t();
